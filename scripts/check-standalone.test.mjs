@@ -38,8 +38,27 @@ test('no unit that runs has a file: dependency (gui-projects.md §3)', () => {
   }
 });
 
+// .gitignore is the one list of build output; these are paths the units and
+// build/web.mk write, which it must cover.
+const buildOutput = [
+  'node_modules/x',
+  'cmd/platformctl/frontend/dist/index.html',
+  'web/.next/x',
+  'web/out/index.html',
+  'playwright-report/index.html',
+  'test-results/x',
+  'build/trusted-platform-console-desktop-0.0.0.tar.gz',
+  'build/trusted-platform-console-desktop-0.0.0.tar.gz.sha256',
+  '.core/server/platformd',
+];
+
+test('.gitignore covers the build output', () => {
+  for (const f of buildOutput) {
+    assert.doesNotThrow(() => run('git', ['check-ignore', '-q', '--no-index', f]), f);
+  }
+});
+
 test('no build output is committed', () => {
-  const output = /(^|\/)(node_modules|\.next|out|playwright-report|test-results|\.core)\/|(^|\/)dist\/(?!\.gitkeep$)|^build\/.*\.tar\.gz/;
-  const tracked = run('git', ['ls-files']).split('\n').filter(Boolean);
-  assert.deepEqual(tracked.filter((f) => output.test(f)), []);
+  const tracked = run('git', ['ls-files', '-ci', '--exclude-standard']).split('\n').filter(Boolean);
+  assert.deepEqual(tracked, []);
 });
