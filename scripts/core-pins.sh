@@ -12,6 +12,6 @@
 #                        <core>-server-<version>-linux-amd64.tar.gz, from
 #                        the release's .sha256 asset; empty with `none`
 
-export CORE_REPO=automate-the-things/CUSTOMIZE
+export CORE_REPO=automate-the-things/go-trusted-platform
 export CORE_SERVER_VERSION=none
 export CORE_SERVER_SHA256_X64=

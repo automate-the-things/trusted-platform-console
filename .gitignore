@@ -1,0 +1,13 @@
+# Build output and dependencies: never committed (issue #1).
+# scripts/check-standalone.test.mjs checks that nothing tracked matches these.
+node_modules/
+cmd/platformctl/frontend/dist/*
+!cmd/platformctl/frontend/dist/.gitkeep
+web/.next/
+web/out/
+playwright-report/
+test-results/
+# What build/web.mk writes: make dist, make e2e.
+/build/*.tar.gz
+/build/*.tar.gz.sha256
+/.core/
