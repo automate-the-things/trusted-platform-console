@@ -1,0 +1,10 @@
+# Build output and dependencies: never committed (issue #1).
+node_modules/
+cmd/platformctl/frontend/dist/*
+!cmd/platformctl/frontend/dist/.gitkeep
+web/.next/
+web/out/
+playwright-report/
+test-results/
+*.tar.gz
+*.tar.gz.sha256

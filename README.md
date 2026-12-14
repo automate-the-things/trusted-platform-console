@@ -16,4 +16,4 @@ Imported from go-trusted-platform at commit `e3db832c0173a6e9253e3f961a20678068c
 
 ## Status
 
-Alpha. The console does not yet build or test from this repository alone: it still expects the JavaScript SDK at `sdk/javascript` and a platform server built from source.
+Alpha. `make deps lint typecheck test build` builds and tests every unit that stands alone (see `CLAUDE.md`). The web console is skipped until go-trusted-platform releases its JavaScript SDK, and the end-to-end suites still need a released platform server (`CLAUDE.md`, Pending upstream releases).
