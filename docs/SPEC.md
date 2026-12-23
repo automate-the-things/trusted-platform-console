@@ -1,9 +1,53 @@
-# trusted-platform-console SPEC
+# trusted-platform-console: project specification
 
-The requirements contract of trusted-platform-console: the web UI and desktop GUI of [go-trusted-platform](https://github.com/automate-the-things/go-trusted-platform). Format and rules: handbook `software/conventions/project-spec.md`.
+> **Status: NORMATIVE** · Scope: trusted-platform-console · Last verified: 2026-12-23
+> Conflicts with this document are defects. Fix them here first.
+
+## Purpose
+
+trusted-platform-console holds the graphical user interfaces of [go-trusted-platform](https://github.com/automate-the-things/go-trusted-platform): the web console and the front end of the desktop app.
+It is a presentation layer. The platform does the work, and the console shows its state and sends the operator's requests.
+Platform administrators, tenant owners and device operators use it. go-trusted-platform supplies the APIs and the desktop shell.
+
+## Boundaries
+
+- Owns the web console in `web/`, with its unit tests and end-to-end suites.
+- Owns the desktop front end in `cmd/platformctl/frontend/`. The desktop shell and its Go bindings belong to go-trusted-platform.
+- Never implements a platform capability. A missing server or SDK call is added in go-trusted-platform first.
+- Never depends on a source checkout of go-trusted-platform, only on its published SDK packages and server releases.
+- Never implements cryptography, and never stores a private key or other secret in the browser. Browser-native ceremonies such as WebAuthn use the browser's own functions.
+- Never decides an attestation result. It shows the verdict that the platform stored.
 
 ## Features
 
-| Feature | Status | Issue | Summary |
+| Feature | Status | Requirements | Detail |
 |---|---|---|---|
-| standalone-build | in progress | #1 | The repository builds, lints, type-checks, tests and releases on its own, in the handbook web toolchain image, with a green CI Gate. |
+| standalone-build | in progress | The repository builds, lints, type-checks, tests and releases on its own, in the pinned web toolchain image, with a green CI Gate. No unit that runs depends on a path outside the repository. The web unit builds, tests and releases against one exact release of the platform's JavaScript SDK ([#1](../../../issues/1)). Existing code that has no unit test gets one ([#16](../../../issues/16)). | none |
+| desktop | in progress | The front end connects to a platform daemon and shows its status. It offers views for device identity, BMC control, the container registry, EAB credentials and invitation details. An area that has no view says so. The front end builds, tests and releases from this repository ([#1](../../../issues/1)). | none |
+| attestation | in progress | The console lists manifests, quotes, event logs, device reports, verdicts and callers, and starts a collection. The verify page shows only a verdict that the platform stored, never one worked out in the browser. An unknown PCR baseline source shows its raw name, never a wrong label ([#7](../../../issues/7)). | none |
+| ca | in progress | An operator lists, issues, renews, revokes and downloads certificates, and reads the CA bundle and the revocation list. An operator manages EAB credentials. The console gains a CA overview, a CSR signing page and a certificate verify page ([#8](../../../issues/8), wiring [#15](../../../issues/15)). | none |
+| devices | in progress | An operator manages devices, profiles and templates, finds a device by serial number or MAC address, and follows a provisioning session. The console covers IDevID, IAK, vTPM bundle and BMC operations. A failed request shows an error, not an empty list ([#14](../../../issues/14)). | none |
+| tpm | in progress | An operator reads TPM status, keys, PCRs, the event log and lockout state, and verifies a quote. An operator seals and unseals data and manages NV RAM. The lockout, seal and NV RAM pages report errors clearly and keep text intact ([#13](../../../issues/13)). | none |
+| kms | in progress | An operator lists, generates, rotates, exports and deletes keys. A key's page encrypts, decrypts, signs and verifies with that key. The separate encrypt page offers no working action yet. The pages release with the web unit ([#1](../../../issues/1)). | none |
+| iam | in progress | An administrator manages users, roles, groups, policies and apps, and checks permissions. A user signs in and manages their own security factors, WebAuthn included. An administrator edits a group's name and description ([#11](../../../issues/11), wiring [#15](../../../issues/15)). Error states and forms behave correctly ([#14](../../../issues/14)). | none |
+| tenants | in progress | A tenant owner sees the tenant, its members, invitations and quotas. A platform administrator lists, creates and deletes tenants, opens a tenant's detail and edits it ([#9](../../../issues/9)). A tenant owner has a lifecycle page ([#10](../../../issues/10)). Shared wiring is in [#15](../../../issues/15). | none |
+| networking | in progress | An operator manages SDN bridges, ports, flows, VLANs, zones and overlays, and DNS zones. The console also covers IPAM, the gateway, proxy, VPN, PXE, NTP and switches. A bridge has a detail page that shows the state of its ports ([#12](../../../issues/12), wiring [#15](../../../issues/15)). | none |
+| compute | in progress | An operator lists virtual machines and containers, controls them and opens their detail. The console covers snapshots, migrations, images and the container registry. Error states and forms behave correctly ([#14](../../../issues/14)). | none |
+| platform-operations | in progress | The dashboard summarizes the platform. An operator reads health, services, metrics, events and logs, and reads and reloads the configuration. A service that the server does not enable is shown as not enabled. The pages release with the web unit ([#1](../../../issues/1)). | none |
+| storage | in progress | An operator manages object storage buckets and objects, key-value entries, time series and vector collections. An operator creates, restores and deletes backups. The pages release with the web unit ([#1](../../../issues/1)). | none |
+| docs-match-main | in progress | Every document states what main does today: each command, path, setting and security claim matches the source. A document that is wrong is corrected or removed ([#17](../../../issues/17)). | none |
+| sbom | planned | Every release carries a signed CycloneDX JSON SBOM for each artifact, listing every resolved dependency with its version and licence. Every pull request checks the licences of all resolved dependencies against `docs/licence-allowlist`, and a licence that is not on it fails the check. | none |
+
+## Interfaces
+
+- Web console: a browser application, built from [web/](../web/).
+- Desktop front end: static files for the desktop shell in go-trusted-platform, built from [cmd/platformctl/frontend/](../cmd/platformctl/frontend/).
+- Release assets: one `<unit>-<version>.tar.gz` with its `.sha256` for each unit that is not skipped, from [release.yml](../.github/workflows/release.yml).
+- Consumed: the platform's JavaScript SDK and server release. [README.md](../README.md#pending-upstream-releases) lists what is pending.
+- The repository exposes no SDK, no command-line tool and no API of its own.
+
+## Release criteria
+
+No release-candidate milestone is open, so no milestone criteria are set.
+
+- CI conforms to the common CI standard: lint, type check, unit tests, build and end-to-end tests all run in the pinned toolchain image.

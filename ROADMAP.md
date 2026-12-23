@@ -1,0 +1,54 @@
+# trusted-platform-console: roadmap
+
+> **Status: REFERENCE** · Scope: the order of the features in [docs/SPEC.md](docs/SPEC.md) · Last verified: 2026-12-23
+
+## Mission
+
+Give administrators, tenant owners and device operators a graphical interface to the Trusted Platform.
+Build, test and release the web console and the desktop front end from this repository alone.
+Use only the platform's published SDK packages and server releases.
+
+## Milestones
+
+No milestone is open.
+
+## Complete
+
+No feature is shipped.
+
+## Now
+
+- **standalone-build** — the web unit builds, tests and releases here — [#1](../../issues/1) — open
+- **standalone-build** — unit tests for existing code that has none — [#16](../../issues/16) — open
+- **docs-match-main** — the documents match the source — [#17](../../issues/17) — open
+- **desktop** — the front end releases from this repository — [#1](../../issues/1) — open
+- **attestation** — the verify page shows only stored verdicts; PCR baseline labels are guarded — [#7](../../issues/7) — open
+- **tpm** — clear errors and intact text on the lockout, seal and NV RAM pages — [#13](../../issues/13) — open
+- **devices** — error-state and form fixes — [#14](../../issues/14) — open
+- **iam** — edit a group's name and description; error-state and form fixes — [#11](../../issues/11), [#14](../../issues/14) — open
+- **compute** — error-state and form fixes — [#14](../../issues/14) — open
+
+## Next
+
+- **ca** — overview, CSR signing and certificate verify pages — [#8](../../issues/8), wiring [#15](../../issues/15) — blocked: CSR signing waits for an SDK release; the other pages do not
+- **tenants** — tenant list, detail and edit for platform administrators — [#9](../../issues/9), wiring [#15](../../issues/15) — blocked: barrier calls wait for an SDK release; the other pages do not
+- **tenants** — lifecycle page for the tenant owner — [#10](../../issues/10) — open
+- **networking** — SDN bridge detail with port state — [#12](../../issues/12), wiring [#15](../../issues/15) — blocked: needs an SDK call that is not released
+- **kms** — the key pages release with the web unit — [#1](../../issues/1) — open
+- **platform-operations** — the dashboard and platform pages release with the web unit — [#1](../../issues/1) — open
+- **storage** — the storage pages release with the web unit — [#1](../../issues/1) — open
+
+## Later
+
+- **sbom** — signed SBOM for each release artifact, and a licence check on every pull request — no issue yet — open
+
+## Future
+
+No feature is listed.
+
+## Dependencies
+
+- Upstream, go-trusted-platform JavaScript SDK `trusted-platform-sdk`: pinned none; released as a tarball on go-trusted-platform's releases. The web unit adopts it in [#1](../../issues/1).
+- Upstream, go-trusted-platform server release: pinned none; released as binaries on go-trusted-platform's releases. The end-to-end suites adopt it in [#1](../../issues/1).
+- Downstream, go-trusted-platform: its desktop shell and its server need released front ends to use in place of their own copies.
+- Standards watch: no draft standard is pinned here.
