@@ -1,563 +1,87 @@
-# Frontend Testing Guide
+# Web console: testing
 
-This document describes the testing strategy, setup, and best practices for the Trusted Platform web frontend.
+> **Status: NORMATIVE** · Scope: the unit and browser tests of `web/` · Last verified: 2026-12-23
+> Conflicts with this document are defects. Fix them here first.
 
-## Table of Contents
+The console cannot be installed from a clean checkout until `web/` pins a release of `trusted-platform-sdk` ([#1](https://github.com/automate-the-things/trusted-platform-console/issues/1)), so none of these tests runs from the root `make` targets yet. See [web/README.md](../README.md#build).
 
-- [Overview](#overview)
-- [Playwright Setup](#playwright-setup)
-- [Running Tests](#running-tests)
-- [CI Integration](#ci-integration)
-- [WebAuthn Mocking](#webauthn-mocking)
-- [Test Patterns](#test-patterns)
-- [Best Practices](#best-practices)
+## Suites
 
-## Overview
+| Suite | Tool and configuration | Location | Needs |
+|---|---|---|---|
+| Unit | Vitest, `web/vitest.config.ts` | `web/src/**/*.test.ts(x)` | nothing |
+| Mocked browser | Playwright, `web/playwright.config.ts` | `web/e2e/`, except `real-server/` | nothing; the API is mocked |
+| Real server | Playwright, `web/playwright.real-server.config.ts` | `web/e2e/real-server/` | the platform daemon, built with the `e2e_seed` tag; it has its own TPM simulator |
+| Integration | Playwright, `web/playwright.integration.config.ts` | `test/integration/web/` | a running server |
 
-The frontend uses Playwright for end-to-end (E2E) testing, providing cross-browser testing capabilities and built-in support for modern web features.
+## Run the tests
 
-### Testing Stack
-
-| Tool | Purpose |
-|------|---------|
-| Playwright | E2E testing framework |
-| Next.js | React framework |
-| TypeScript | Type-safe test code |
-| WebAuthn | Passwordless authentication |
-
-### Test Types
-
-| Type | Location | Purpose |
-|------|----------|---------|
-| E2E | `web/e2e/` | Full user flow testing |
-| Component | `web/src/**/*.test.tsx` | Individual component testing |
-| Integration | `web/e2e/integration/` | API integration testing |
-
-## Playwright Setup
-
-### Installation
-
-Playwright is included as a dev dependency. Install browsers after initial setup:
+In `web/`:
 
 ```bash
-cd web
-npm install
-npx playwright install
+npm test                      # unit tests
+npm run e2e                   # mocked browser suite
+npm run test:e2e:ui           # the same, interactive
+npm run test:e2e:headed       # the same, visible browser
+npx playwright test e2e/iam.spec.ts --project=chromium
+npx playwright test -c playwright.real-server.config.ts
+npx playwright test -c playwright.integration.config.ts
 ```
 
-### Configuration
+Do not add browsers or packages by hand in CI. The toolchain image has the system libraries, and `make e2e` installs the pinned browsers.
 
-Playwright configuration is defined in `playwright.config.ts`:
+## Unit tests
 
-```typescript
-import { defineConfig, devices } from '@playwright/test';
+Vitest runs in jsdom with the setup file `web/src/test/setup.ts`. A test sits beside the file that it tests.
 
-export default defineConfig({
-  testDir: './e2e',
-  fullyParallel: true,
-  forbidOnly: !!process.env.CI,
-  retries: process.env.CI ? 2 : 0,
-  workers: process.env.CI ? 1 : undefined,
-  reporter: process.env.CI ? 'github' : 'html',
+Some tests in `web/src/lib/` check the whole console: `capability-gate-coverage.test.ts` and the `coverage-matrix-*.test.ts` files check that controls are gated and that server operations are covered. When you add a control that calls the server, expect to update them.
 
-  use: {
-    baseURL: 'http://localhost:3000',
-    trace: 'on-first-retry',
-    screenshot: 'only-on-failure',
-  },
+## Mocked browser suite
 
-  timeout: 30000,
-  expect: {
-    timeout: 5000,
-  },
+- It starts the Next.js development server itself.
+- It uses one worker, a test timeout of 60 seconds and an `expect` timeout of 10 seconds.
+- Locally it runs Chromium only. With `CI` set it runs all five browser projects.
 
-  projects: [
-    {
-      name: 'chromium',
-      use: { ...devices['Desktop Chrome'] },
-    },
-    {
-      name: 'firefox',
-      use: { ...devices['Desktop Firefox'] },
-    },
-    {
-      name: 'webkit',
-      use: { ...devices['Desktop Safari'] },
-    },
-    {
-      name: 'mobile-chrome',
-      use: { ...devices['Pixel 5'] },
-    },
-    {
-      name: 'mobile-safari',
-      use: { ...devices['iPhone 12'] },
-    },
-  ],
+`web/e2e/api-routes-regression.spec.ts` reads `BACKEND_URL` and `E2E_SESSION_COOKIE`.
 
-  webServer: {
-    command: 'npm run dev',
-    url: 'http://localhost:3000',
-    reuseExistingServer: !process.env.CI,
-    timeout: 120000,
-  },
-});
-```
+Use the fixtures in `web/e2e/fixtures/`:
 
-### Configuration Options
+| File | Purpose |
+|---|---|
+| `auth-setup.ts` | Sessions, for example `createTenantOwnerSession`, `createTenantMemberSession`, `createNoTenantSession` |
+| `capabilities-mock.ts` | `mockCapabilities(page, ops)`: the operations that the server offers |
+| `api-mock.ts` | API answers, for example `mockAllApis`, `mockTenantApi`, `mockInvitationApi` |
+| `dashboard-api-mocks.ts`, `device-api-mock.ts` | Answers for the dashboard and device pages |
+| `webauthn-mock.ts` | Passkey registration and login |
 
-| Option | Description | Default |
-|--------|-------------|---------|
-| `testDir` | Directory containing test files | `./e2e` |
-| `fullyParallel` | Run tests in parallel | `true` |
-| `retries` | Number of retries on failure | 0 (local), 2 (CI) |
-| `workers` | Parallel worker count | auto (local), 1 (CI) |
-| `timeout` | Test timeout in ms | 30000 |
-| `baseURL` | Base URL for navigation | `http://localhost:3000` |
+The capability gate fails closed. A test that does not mock the capabilities finds every gated control disabled.
 
-## Running Tests
+## Real server suite
 
-### NPM Scripts
+The global setup starts the daemon with a TPM simulator. The fixtures sign in through WebAuthn. The daemon serves the console itself, so the tests use one origin. The suite runs in Chromium with one worker and no retries.
 
-```bash
-# Run all E2E tests
-npm run test:e2e
+| Variable | Purpose | Default |
+|---|---|---|
+| `PLATFORMD_BIN` | The daemon binary | `bin/platformd` under the repository root |
+| `E2E_PORT` | The port on `localhost` | `18443` |
+| `E2E_KEEP_DATA` | Keep the daemon's data after the run | unset |
+| `E2E_READY_TIMEOUT_MS` | How long to wait for the daemon | `240000` |
 
-# Run tests with UI mode (interactive)
-npm run test:e2e:ui
+The daemon's source is not in this repository.
 
-# Run tests in headed mode (visible browser)
-npm run test:e2e:headed
-```
+## Integration suite
 
-### Playwright CLI
+| Variable | Purpose | Default |
+|---|---|---|
+| `FRONTEND_URL` | The console to test | `http://localhost:3000` |
+| `NO_WEB_SERVER` | Any value: do not start a development server. None is started either when `FRONTEND_URL` does not contain `localhost` | unset |
+| `HEADED` | `1` or `true`: show the browser | unset |
 
-```bash
-# Run specific test file
-npx playwright test e2e/auth.spec.ts
+It uses two workers and one retry, or one worker and two retries with `CI` set. Results go to `web/playwright.log`.
 
-# Run tests matching pattern
-npx playwright test -g "login"
+## Write a browser test
 
-# Run in specific browser
-npx playwright test --project=chromium
-
-# Run with debug mode
-npx playwright test --debug
-
-# Show test report
-npx playwright show-report
-```
-
-### Running with Local Backend
-
-Ensure the platform daemon is running before tests:
-
-```bash
-# Terminal 1: Start backend
-cd /path/to/go-trusted-platform
-make run
-
-# Terminal 2: Run tests
-cd web
-npm run test:e2e
-```
-
-### Environment Variables
-
-| Variable | Description | Default |
-|----------|-------------|---------|
-| `CI` | Running in CI environment | (unset) |
-| `BASE_URL` | Override base URL | `http://localhost:3000` |
-| `API_URL` | Backend API URL | `https://localhost:8443` |
-| `HEADLESS` | Run in headless mode | `true` in CI |
-
-## CI Integration
-
-### GitHub Actions Configuration
-
-```yaml
-# .github/workflows/e2e-tests.yml
-name: E2E Tests
-
-on:
-  push:
-    branches: [main]
-  pull_request:
-    branches: [main]
-
-jobs:
-  test:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: '20'
-          cache: 'npm'
-          cache-dependency-path: web/package-lock.json
-
-      - name: Install dependencies
-        working-directory: web
-        run: npm ci
-
-      - name: Install Playwright Browsers
-        working-directory: web
-        run: npx playwright install --with-deps
-
-      - name: Start backend
-        run: |
-          make build
-          make run &
-          sleep 10
-
-      - name: Run Playwright tests
-        working-directory: web
-        run: npx playwright test
-        env:
-          CI: true
-
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: playwright-report
-          path: web/playwright-report/
-          retention-days: 30
-```
-
-### CI Considerations
-
-| Aspect | Recommendation |
-|--------|----------------|
-| Parallelism | Use 1 worker to avoid race conditions |
-| Retries | Enable 2 retries for flaky tests |
-| Reporter | Use `github` reporter for PR annotations |
-| Artifacts | Upload reports and screenshots on failure |
-| Timeout | Increase timeouts for slower CI machines |
-
-## WebAuthn Mocking
-
-WebAuthn requires special handling in headless testing environments since hardware authenticators are not available.
-
-### Virtual Authenticator
-
-Playwright supports virtual authenticators via CDP (Chrome DevTools Protocol):
-
-```typescript
-// e2e/fixtures/webauthn.ts
-import { test as base, BrowserContext } from '@playwright/test';
-
-type WebAuthnFixtures = {
-  authenticatedContext: BrowserContext;
-};
-
-export const test = base.extend<WebAuthnFixtures>({
-  authenticatedContext: async ({ browser }, use) => {
-    const context = await browser.newContext();
-    const cdpSession = await context.newCDPSession(await context.newPage());
-
-    // Enable virtual authenticator
-    await cdpSession.send('WebAuthn.enable');
-
-    // Add virtual authenticator
-    const { authenticatorId } = await cdpSession.send('WebAuthn.addVirtualAuthenticator', {
-      options: {
-        protocol: 'ctap2',
-        transport: 'internal',
-        hasResidentKey: true,
-        hasUserVerification: true,
-        isUserVerified: true,
-      },
-    });
-
-    await use(context);
-
-    // Cleanup
-    await cdpSession.send('WebAuthn.removeVirtualAuthenticator', { authenticatorId });
-    await context.close();
-  },
-});
-
-export { expect } from '@playwright/test';
-```
-
-### Using the Virtual Authenticator
-
-```typescript
-// e2e/auth/registration.spec.ts
-import { test, expect } from '../fixtures/webauthn';
-
-test.describe('WebAuthn Registration', () => {
-  test('should register new user with passkey', async ({ authenticatedContext }) => {
-    const page = await authenticatedContext.newPage();
-
-    await page.goto('/register');
-
-    // Fill email
-    await page.fill('[data-testid="email-input"]', 'test@example.com');
-    await page.click('[data-testid="register-button"]');
-
-    // Virtual authenticator handles the WebAuthn ceremony automatically
-
-    // Verify redirect to dashboard
-    await expect(page).toHaveURL('/dashboard');
-    await expect(page.locator('[data-testid="user-email"]')).toHaveText('test@example.com');
-  });
-
-  test('should handle registration with invitation', async ({ authenticatedContext }) => {
-    const page = await authenticatedContext.newPage();
-    const invitationToken = 'test-invitation-token';
-
-    await page.goto(`/register?token=${invitationToken}`);
-
-    // Email should be pre-filled from invitation
-    await expect(page.locator('[data-testid="email-input"]')).toHaveValue('invited@example.com');
-
-    await page.click('[data-testid="register-button"]');
-
-    // Verify tenant assignment
-    await expect(page).toHaveURL('/dashboard');
-    await expect(page.locator('[data-testid="tenant-name"]')).toHaveText('Engineering');
-  });
-});
-```
-
-### Mock API Responses
-
-For tests that need specific API behavior:
-
-```typescript
-// e2e/auth/login.spec.ts
-import { test, expect } from '@playwright/test';
-
-test('should handle WebAuthn login', async ({ page }) => {
-  // Mock the WebAuthn begin endpoint
-  await page.route('**/api/v1/webauthn/login/begin', async (route) => {
-    await route.fulfill({
-      status: 200,
-      contentType: 'application/json',
-      body: JSON.stringify({
-        publicKey: {
-          challenge: 'mock-challenge',
-          timeout: 60000,
-          rpId: 'localhost',
-          allowCredentials: [
-            { type: 'public-key', id: 'mock-credential-id' }
-          ],
-        },
-      }),
-    });
-  });
-
-  // Mock the WebAuthn finish endpoint
-  await page.route('**/api/v1/webauthn/login/finish', async (route) => {
-    await route.fulfill({
-      status: 200,
-      contentType: 'application/json',
-      body: JSON.stringify({
-        access_token: 'mock-jwt-token',
-        token_type: 'Bearer',
-        expires_in: 3600,
-      }),
-    });
-  });
-
-  await page.goto('/login');
-  await page.fill('[data-testid="email-input"]', 'test@example.com');
-  await page.click('[data-testid="login-button"]');
-
-  await expect(page).toHaveURL('/dashboard');
-});
-```
-
-## Test Patterns
-
-### Page Object Model
-
-Organize tests using the Page Object Model pattern:
-
-```typescript
-// e2e/pages/LoginPage.ts
-import { Page, Locator } from '@playwright/test';
-
-export class LoginPage {
-  readonly page: Page;
-  readonly emailInput: Locator;
-  readonly loginButton: Locator;
-  readonly errorMessage: Locator;
-
-  constructor(page: Page) {
-    this.page = page;
-    this.emailInput = page.locator('[data-testid="email-input"]');
-    this.loginButton = page.locator('[data-testid="login-button"]');
-    this.errorMessage = page.locator('[data-testid="error-message"]');
-  }
-
-  async goto() {
-    await this.page.goto('/login');
-  }
-
-  async login(email: string) {
-    await this.emailInput.fill(email);
-    await this.loginButton.click();
-  }
-
-  async expectError(message: string) {
-    await expect(this.errorMessage).toContainText(message);
-  }
-}
-
-// Usage in test
-test('login page', async ({ page }) => {
-  const loginPage = new LoginPage(page);
-  await loginPage.goto();
-  await loginPage.login('user@example.com');
-});
-```
-
-### Test Data Factories
-
-Create reusable test data:
-
-```typescript
-// e2e/factories/user.ts
-export interface TestUser {
-  email: string;
-  displayName: string;
-  tenantId?: string;
-}
-
-export function createTestUser(overrides: Partial<TestUser> = {}): TestUser {
-  const timestamp = Date.now();
-  return {
-    email: `test-${timestamp}@example.com`,
-    displayName: `Test User ${timestamp}`,
-    ...overrides,
-  };
-}
-
-// e2e/factories/invitation.ts
-export function createTestInvitation(tenantId: string, email: string) {
-  return {
-    token: `test-token-${Date.now()}`,
-    tenantId,
-    email,
-    role: 'developer',
-    expiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString(),
-  };
-}
-```
-
-### API Helpers
-
-Abstract API interactions:
-
-```typescript
-// e2e/helpers/api.ts
-import { APIRequestContext } from '@playwright/test';
-
-export class ApiHelper {
-  constructor(private request: APIRequestContext, private baseUrl: string) {}
-
-  async createInvitation(email: string, role: string) {
-    const response = await this.request.post(`${this.baseUrl}/api/v1/invitations`, {
-      data: { email, role },
-    });
-    return response.json();
-  }
-
-  async deleteUser(userId: string) {
-    await this.request.delete(`${this.baseUrl}/api/v1/users/${userId}`);
-  }
-}
-```
-
-## Best Practices
-
-### Test Organization
-
-```
-web/
-  e2e/
-    fixtures/          # Custom fixtures (WebAuthn, auth, etc.)
-    helpers/           # API and utility helpers
-    pages/             # Page Object Models
-    factories/         # Test data factories
-    auth/              # Authentication tests
-      login.spec.ts
-      registration.spec.ts
-      logout.spec.ts
-    dashboard/         # Dashboard tests
-    tenant/            # Tenant management tests
-    global-setup.ts    # Global setup script
-    global-teardown.ts # Global teardown script
-```
-
-### Naming Conventions
-
-| Convention | Example |
-|------------|---------|
-| Test files | `*.spec.ts` |
-| Page objects | `*Page.ts` |
-| Fixtures | Descriptive names in `fixtures/` |
-| Test IDs | `data-testid="component-action"` |
-
-### Test Isolation
-
-Each test should:
-
-1. Set up its own state
-2. Not depend on other tests
-3. Clean up after itself
-4. Use unique test data (timestamps, UUIDs)
-
-```typescript
-test.beforeEach(async ({ page }) => {
-  // Clear cookies and storage
-  await page.context().clearCookies();
-});
-
-test.afterEach(async ({ page }) => {
-  // Cleanup test data if needed
-});
-```
-
-### Assertions
-
-Use specific assertions for better error messages:
-
-```typescript
-// Good: Specific assertion
-await expect(page.locator('[data-testid="user-email"]')).toHaveText('user@example.com');
-
-// Avoid: Generic assertion
-expect(await page.textContent('[data-testid="user-email"]')).toBe('user@example.com');
-```
-
-### Waiting Strategies
-
-Use Playwright's auto-waiting instead of explicit waits:
-
-```typescript
-// Good: Auto-waiting locator
-await page.locator('[data-testid="submit"]').click();
-
-// Avoid: Explicit waits
-await page.waitForTimeout(1000);
-await page.click('[data-testid="submit"]');
-```
-
-### Debugging Tips
-
-1. **Use UI mode** for interactive debugging: `npm run test:e2e:ui`
-2. **Enable traces** for failure analysis: `trace: 'on-first-retry'`
-3. **Use debug mode** for step-by-step execution: `npx playwright test --debug`
-4. **Take screenshots** on assertions: `screenshot: 'only-on-failure'`
-
-## Related Documentation
-
-- [Playwright Documentation](https://playwright.dev/docs/intro)
-- [WebAuthn API](../iam/authentication.md)
-- [User Registration](../iam/user-registration.md)
-- [API Reference](../api/rest-reference.md)
+- Find elements by role or label, or by `data-testid` where the page has one.
+- Wait for a visible result, not for a time.
+- Cover the refused case: the SDK reports a refusal without throwing, so check that the page shows it.
+- Cover the case where the server does not offer the operation.
