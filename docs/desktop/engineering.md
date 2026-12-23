@@ -68,7 +68,7 @@ Each store in `src/stores/` is one shared object, in memory only.
 
 ## Errors
 
-- A binding rejects its promise when the Go call fails †. The connection form shows the message of a failed `Connect`. The views show the message of a failed call, except a failed service start, stop or restart, which shows nothing.
+- A binding rejects its promise when the Go call fails †. The connection form shows the message of a failed `Connect`. The views show the message of a failed call, except a failed service start, stop or restart, which shows nothing. A failed `Disconnect` also shows nothing.
 - Outside the Wails window `window.go` is undefined, so every getter throws a `TypeError`.
 - The EAB view enables its controls from `Capabilities`, which says whether the connection serves EAB, not what the daemon allows per operation †. The daemon can still refuse a call, and the view shows that error.
 - Destructive actions in the BMC, Identity, Registry and EAB views ask for confirmation. Stopping and restarting a service do not.

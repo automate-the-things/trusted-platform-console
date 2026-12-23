@@ -67,8 +67,10 @@ Only a pending invitation can be accepted. What you typed here is cleared by **R
 
 - **Generate IAK** creates the attestation key. It is off when the key exists.
 - **Create IAK CSR** gives a request for your certificate authority to sign. Install the signed certificate in the same view.
+- **Install IDevID certificate** replaces the installed one. It asks you to confirm.
+- **Delete IAK certificate** removes the certificate. It asks you to confirm.
 - **Create LDevID** creates a local device identity.
-- **Credential activation** decrypts a challenge from a certificate authority. Paste the credential blob and the encrypted secret as base64.
+- **Credential activation** decrypts a challenge from a certificate authority. Paste the credential blob and the encrypted secret as base64. The view then shows the decrypted secret in base64.
 - **Flush transient contexts** frees temporary objects in the TPM. Loaded transient keys are lost.
 
 ## Manage artifacts
