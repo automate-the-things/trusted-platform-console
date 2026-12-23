@@ -125,6 +125,8 @@ Before the first release with the web console, make the release step find its bu
 
 To adopt the server, set `CORE_SERVER_VERSION` and `CORE_SERVER_SHA256_X64` in `scripts/core-pins.sh`, and add `CORE_SERVER_ASSET` there with the name of the release file. Adopt the SDK first or in the same change: `make e2e` fails while `web/` is skipped. Take the server and the SDK from the same release.
 
+The pin alone does not run the suites that need a server. `make e2e` runs `npm run e2e`, which is the mocked suite. The job must also run the real-server and integration suites, and give the real-server suite the path of the daemon in `PLATFORMD_BIN`.
+
 ## Configuration
 
 | Variable | Read by | Purpose | Default |
@@ -173,11 +175,13 @@ A release holds two files per GUI unit that is not skipped:
 
 The archive has one top directory, `<name>-<version>/`, with the unit's build output. Entries are sorted, owned by user 0 and dated with the commit time, so the same build output gives the same archive.
 
-To verify a download:
+To check a download for corruption:
 
 ```sh
 sha256sum -c trusted-platform-console-desktop-<version>.tar.gz.sha256
 ```
+
+The checksum does not prove who made the file: releases are not signed.
 
 ### Other workflows
 

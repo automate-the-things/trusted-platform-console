@@ -44,6 +44,8 @@ The registry calls are in `web/src/hooks/use-registry.ts`, the migration calls i
 
 A structured 503 means that the service is not configured on this node. The VM, container and snapshot pages show it as a state, not as a failure. The migrations, images and registry pages show it as an error.
 
+The snapshots page reads the snapshots of each VM separately. When the server refuses one of these reads, that VM is shown without snapshots and there is no error.
+
 ## Known limits
 
 - `VMForm` collects a description and an operating system type that `createVM` is not given. It has no network field, so `networks` is always empty. The disk path is fixed to `/data/<name>.qcow2`, and storage is rounded up to whole GB.

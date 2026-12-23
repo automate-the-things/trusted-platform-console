@@ -66,12 +66,12 @@ Both variables are optional and are read by `make docker-build-toolchain`. They 
 
 | Document | For |
 |---|---|
-| [docs/SPEC.md](docs/SPEC.md) | The features and their status |
+| [docs/SPEC.md](docs/SPEC.md) | The specification |
 | [docs/standalone-build/engineering.md](docs/standalone-build/engineering.md) | Contributors: build, checks, releases |
 | [docs/desktop/user.md](docs/desktop/user.md) | Users of the desktop GUI |
 | [docs/desktop/engineering.md](docs/desktop/engineering.md) | Contributors to the desktop front end |
-| Web console: [keys](docs/kms/user.md), [storage](docs/storage/user.md) | Users of the web console |
-| Web console: [keys](docs/kms/engineering.md), [storage](docs/storage/engineering.md), [compute](docs/compute/engineering.md), [platform operations](docs/platform-operations/engineering.md) | Contributors to the web console |
+| Web console: [identity and access](docs/iam/user.md), [keys](docs/kms/user.md), [platform operations](docs/platform-operations/user.md), [storage](docs/storage/user.md), [TPM](docs/tpm/user.md) | Users of the web console |
+| Web console: [attestation](docs/attestation/engineering.md) and its [design](docs/attestation/architecture.md), [certificate authority](docs/ca/engineering.md), [compute](docs/compute/engineering.md), [devices](docs/devices/engineering.md), [identity and access](docs/iam/engineering.md), [keys](docs/kms/engineering.md), [networking](docs/networking/engineering.md), [platform operations](docs/platform-operations/engineering.md), [storage](docs/storage/engineering.md), [tenants](docs/tenants/engineering.md), [TPM](docs/tpm/engineering.md) | Contributors to the web console |
 
 ## Development
 
