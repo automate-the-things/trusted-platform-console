@@ -31,9 +31,9 @@ No feature is shipped.
 ## Next
 
 - **ca** — overview, CSR signing and certificate verify pages — [#8](../../issues/8), wiring [#15](../../issues/15) — blocked: CSR signing waits for an SDK release; the other pages do not
-- **tenants** — tenant list, detail and edit for platform administrators — [#9](../../issues/9), wiring [#15](../../issues/15) — blocked: barrier calls wait for an SDK release; the other pages do not
+- **tenants** — tenant detail and edit for platform administrators; the tenant list is done — [#9](../../issues/9), wiring [#15](../../issues/15) — blocked: barrier calls wait for an SDK release; the other pages do not
 - **tenants** — lifecycle page for the tenant owner — [#10](../../issues/10) — open
-- **networking** — SDN bridge detail with port state — [#12](../../issues/12), wiring [#15](../../issues/15) — blocked: needs an SDK call that is not released
+- **networking** — SDN bridge detail with port state — [#12](../../issues/12), wiring [#15](../../issues/15) — open
 - **kms** — the key pages release with the web unit — [#1](../../issues/1) — open
 - **platform-operations** — the dashboard and platform pages release with the web unit — [#1](../../issues/1) — open
 - **storage** — the storage pages release with the web unit — [#1](../../issues/1) — open
