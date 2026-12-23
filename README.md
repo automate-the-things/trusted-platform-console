@@ -58,6 +58,8 @@ Both variables are optional and are read by `make docker-build-toolchain`. They 
 | [docs/standalone-build/engineering.md](docs/standalone-build/engineering.md) | Contributors: build, checks, releases |
 | [docs/desktop/user.md](docs/desktop/user.md) | Users of the desktop GUI |
 | [docs/desktop/engineering.md](docs/desktop/engineering.md) | Contributors to the desktop front end |
+| Web console: [keys](docs/kms/user.md), [storage](docs/storage/user.md) | Users of the web console |
+| Web console: [keys](docs/kms/engineering.md), [storage](docs/storage/engineering.md), [compute](docs/compute/engineering.md), [platform operations](docs/platform-operations/engineering.md) | Contributors to the web console |
 
 ## Pending upstream releases
 
