@@ -21,7 +21,7 @@ Pages are under `web/src/app/(dashboard)/kms/`, components under `web/src/compon
 
 ## Invariants
 
-- Rotate, export and the cryptographic operations are offered only on an active key.
+- Rotate, export and the cryptographic operations are offered only on an active key. The key page treats every status except `DISABLED` as active.
 - Sign and verify are offered only for an asymmetric key.
 
 ## Known limits
