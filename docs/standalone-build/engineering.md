@@ -103,7 +103,27 @@ Each running unit repeats the pins in `package.json`: `engines.node`, `packageMa
 
 The image hash is the first 16 characters of the sha256 over `build/docker/devcontainer/Dockerfile`, `scripts/tool-pins.sh`, `scripts/install-trivy.sh` and `.trivy-version`. A change to any of them gives a new image.
 
-`scripts/core-pins.sh` is the place to pin the go-trusted-platform server for the end-to-end job. `CORE_SERVER_VERSION` is `none`: go-trusted-platform releases the server, but this repository does not pin one, so the job runs no end-to-end suite. [README.md](../../README.md#pending-upstream-releases) has the steps to adopt the server and the SDK.
+`scripts/core-pins.sh` is the place to pin the go-trusted-platform server for the end-to-end job. `CORE_SERVER_VERSION` is `none`: go-trusted-platform releases the server, but this repository does not pin one, so the job runs no end-to-end suite. [Pending upstream releases](#pending-upstream-releases) has the steps to adopt the server and the SDK.
+
+## Pending upstream releases
+
+go-trusted-platform publishes both artefacts below on its [GitHub releases](https://github.com/automate-the-things/go-trusted-platform/releases), from v0.2.1-alpha on. This repository pins neither yet. [Issue #1](https://github.com/automate-the-things/trusted-platform-console/issues/1) tracks their adoption.
+
+| Needed by | Artefact | Published as | Here today |
+|---|---|---|---|
+| `web/` (deps, lint, typecheck, test, build) | `trusted-platform-sdk`, the JavaScript SDK (`sdk/javascript`, v0.1.0 when imported) | `go-trusted-platform-sdk-<version>.tgz` with its `.sha256`. It is not in the npm registry | not pinned: `web/` is skipped (`core-sdk-unpublished`) |
+| `web/e2e/real-server/` and `test/integration/web/` | the `platformd` server, linux-amd64 | `go-trusted-platform-server-<version>-linux-amd64.tar.gz` and `platformd-<version>-linux-amd64`, each with its `.sha256` | not pinned: `CORE_SERVER_VERSION` is `none` in `scripts/core-pins.sh` |
+
+`web/package.json` does not name the SDK, but the sources and the end-to-end fixtures in `web/` import it, and `web/package-lock.json` records it as a path that does not exist here. To adopt the SDK:
+
+1. Name it in `web/package.json` by its release URL, at one exact version: `https://github.com/automate-the-things/go-trusted-platform/releases/download/v<version>/go-trusted-platform-sdk-<version>.tgz`.
+2. Remove the aliases of `trusted-platform-sdk` and `trusted-platform-sdk/react` to `../sdk/javascript` in `web/next.config.mjs`.
+3. Remove the `WEB_SKIP` line from the `Makefile`. `make lock` runs only for units that are not skipped.
+4. Run `make lock` to regenerate `web/package-lock.json`.
+
+Before the first release with the web console, make the release step find its build: `make dist` packs `dist/` of each unit (`DIST_DIR`), and `web/` exports to `web/out/`.
+
+To adopt the server, set `CORE_SERVER_VERSION` and `CORE_SERVER_SHA256_X64` in `scripts/core-pins.sh`, and add `CORE_SERVER_ASSET` there with the name of the release file. Adopt the SDK first or in the same change: `make e2e` fails while `web/` is skipped. Take the server and the SDK from the same release.
 
 ## Configuration
 

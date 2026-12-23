@@ -1,6 +1,6 @@
 # trusted-platform-console
 
-The web console and the desktop GUI of [go-trusted-platform](https://github.com/automate-the-things/go-trusted-platform).
+The web console and the desktop GUI of [go-trusted-platform](https://github.com/automate-the-things/go-trusted-platform), for the people who operate a platform and for the tenants who use it.
 
 | Path | What |
 |---|---|
@@ -14,34 +14,46 @@ The three source directories have the same paths in go-trusted-platform, so a ch
 
 ## Status
 
-Alpha. The desktop front end builds and is tested here on its own. The web console is skipped and no end-to-end suite runs, because this repository does not pin the published JavaScript SDK and platform server yet. See [Pending upstream releases](#pending-upstream-releases).
+Alpha, with no release yet. The desktop front end builds and is tested here on its own. The web console is in the repository, but its build and tests are skipped and no end-to-end suite runs, because this repository does not pin the published JavaScript SDK and platform server yet. [Pending upstream releases](docs/standalone-build/engineering.md#pending-upstream-releases) has the details.
 
-## Build and test
+## Features
 
-You need Docker with BuildKit, `make` and `git`. The toolchain image holds the pinned Node, npm and the libraries the Playwright browsers need.
+[docs/SPEC.md](docs/SPEC.md) is the specification. The desktop GUI connects to a platform daemon, shows its status, and has views for device identity, BMC control, the container registry, EAB credentials and invitations.
+
+The web console has pages for:
+
+- **Keys:** list, generate, rotate, export and delete keys, and use one to encrypt, decrypt, sign and verify.
+- **Certificates:** list, issue, renew, revoke and download certificates.
+- **Attestation:** manifests, quotes, event logs and stored verdicts.
+- **Devices and TPM:** devices, profiles and provisioning; TPM status, keys and PCRs.
+- **Users and tenants:** users, roles, groups and policies; tenant members, invitations and quotas.
+- **Networking:** bridges, VLANs, overlays, DNS, VPN and the gateway.
+- **Compute:** virtual machines, containers, images and snapshots.
+- **Storage:** object buckets, key-value entries, time series, vector collections and backups.
+- **Platform operations:** health, services, metrics, logs and configuration.
+
+## Install
+
+There is no release to install yet, so build from source. You need Docker with BuildKit, `make` and `git`. The toolchain image holds the pinned Node, npm and the libraries the Playwright browsers need.
 
 ```sh
+git clone https://github.com/automate-the-things/trusted-platform-console.git
+cd trusted-platform-console
 make docker-build-toolchain
+```
+
+## Quick start
+
+Check, test and build the desktop front end in the toolchain image:
+
+```sh
 IN_IMAGE_NETWORK=bridge scripts/in-toolchain-image.sh "$(make -s toolchain-image)" \
   make deps lint typecheck test build
 ```
 
-The script copies the checkout into the container and removes the container when the command ends. Give it every target in one command, because installed packages do not survive to the next one.
+The script copies the checkout into a container and removes the container when the command ends, so the build output stays inside it. [Toolchain image](docs/standalone-build/engineering.md#toolchain-image) shows how to get the release files out.
 
-With the Node and npm versions of `scripts/tool-pins.sh` installed, run the targets directly:
-
-```sh
-make deps lint typecheck test build
-```
-
-| Unit | Directory | Runs today |
-|---|---|---|
-| `trusted-platform-console-desktop` | `cmd/platformctl/frontend/` | yes |
-| `trusted-platform-console-web` | `web/` | no: skipped as `core-sdk-unpublished` |
-
-[Standalone build](docs/standalone-build/engineering.md) lists every target, the pins, the workflows and the release files.
-
-### Build inputs
+## Configuration
 
 Both variables are optional and are read by `make docker-build-toolchain`. They reach the image build as secrets and are not stored in the image.
 
@@ -61,25 +73,15 @@ Both variables are optional and are read by `make docker-build-toolchain`. They 
 | Web console: [keys](docs/kms/user.md), [storage](docs/storage/user.md) | Users of the web console |
 | Web console: [keys](docs/kms/engineering.md), [storage](docs/storage/engineering.md), [compute](docs/compute/engineering.md), [platform operations](docs/platform-operations/engineering.md) | Contributors to the web console |
 
-## Pending upstream releases
+## Development
 
-go-trusted-platform publishes both artefacts below on its [GitHub releases](https://github.com/automate-the-things/go-trusted-platform/releases), from v0.2.1-alpha on. This repository pins neither yet. [Issue #1](https://github.com/automate-the-things/trusted-platform-console/issues/1) tracks their adoption.
+With the Node and npm versions of `scripts/tool-pins.sh` installed, run the targets directly:
 
-| Needed by | Artefact | Published as | Here today |
-|---|---|---|---|
-| `web/` (deps, lint, typecheck, test, build) | `trusted-platform-sdk`, the JavaScript SDK (`sdk/javascript`, v0.1.0 when imported) | `go-trusted-platform-sdk-<version>.tgz` with its `.sha256`. It is not in the npm registry | not pinned: `web/` is skipped (`core-sdk-unpublished`) |
-| `web/e2e/real-server/` and `test/integration/web/` | the `platformd` server, linux-amd64 | `go-trusted-platform-server-<version>-linux-amd64.tar.gz` and `platformd-<version>-linux-amd64`, each with its `.sha256` | not pinned: `CORE_SERVER_VERSION` is `none` in `scripts/core-pins.sh` |
+```sh
+make deps lint typecheck test build
+```
 
-`web/package.json` does not name the SDK, but the sources and the end-to-end fixtures in `web/` import it, and `web/package-lock.json` records it as a path that does not exist here. To adopt the SDK:
-
-1. Name it in `web/package.json` by its release URL, at one exact version: `https://github.com/automate-the-things/go-trusted-platform/releases/download/v<version>/go-trusted-platform-sdk-<version>.tgz`.
-2. Remove the aliases of `trusted-platform-sdk` and `trusted-platform-sdk/react` to `../sdk/javascript` in `web/next.config.mjs`.
-3. Remove the `WEB_SKIP` line from the `Makefile`. `make lock` runs only for units that are not skipped.
-4. Run `make lock` to regenerate `web/package-lock.json`.
-
-Before the first release with the web console, make the release step find its build: `make dist` packs `dist/` of each unit (`DIST_DIR`), and `web/` exports to `web/out/`.
-
-To adopt the server, set `CORE_SERVER_VERSION` and `CORE_SERVER_SHA256_X64` in `scripts/core-pins.sh`, and add `CORE_SERVER_ASSET` there with the name of the release file. Adopt the SDK first or in the same change: `make e2e` fails while `web/` is skipped. Take the server and the SDK from the same release.
+In the toolchain image, give the script every target in one command, because installed packages do not survive to the next one. [Standalone build](docs/standalone-build/engineering.md) lists every target, the pins, the workflows and the release files.
 
 ## Provenance
 
