@@ -29,7 +29,7 @@ The scripts in `web/package.json` do the work: `dev`, `build`, `lint`, `typechec
 | `API_URL` | `src/app/providers.tsx`, only when it runs on the server side | `https://localhost:8443/api` |
 | `ANALYZE` | `next.config.mjs`: the value `true` turns on the bundle report | unset |
 
-In the browser the console always calls `/api` on its own origin.
+In the browser the console calls `/api` on its own origin. The registry pages also call `/v2` there, for manifests and tags.
 
 ## Structure
 
@@ -67,7 +67,7 @@ A static export cannot know the IDs that exist. A route such as `/iam/users/[id]
 
 ### Session
 
-Pages under `app/(dashboard)/` need a session. A visitor without one is sent to `/auth/webauthn`. `storeSession` in `web/src/utils/session.ts` keeps the session in a cookie named `jwt`, and the refresh token, if there is one, in a cookie named `refresh`. Both have `Secure` and `SameSite=Strict`, and the expiry that the server gives, if any.
+Pages under `app/(dashboard)/` need a session. A visitor without one is sent to `/auth/webauthn`. `storeSession` in `web/src/utils/session.ts` keeps the session in a cookie named `jwt`, and the refresh token, if there is one, in a cookie named `refresh`. Both have `Secure` and `SameSite=Strict`, and the expiry that the server gives, if any. Registration on `/auth/webauthn` does not use `storeSession`: it writes the `jwt` cookie itself, with an expiry of seven days.
 
 ## License
 

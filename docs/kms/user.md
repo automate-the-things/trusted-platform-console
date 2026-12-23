@@ -25,7 +25,7 @@ Open the key and use the **Encrypt/Decrypt** tab. The decrypt form appears after
 
 ### Sign or verify
 
-Open an RSA or ECDSA key and use the **Sign/Verify** tab. The verify form appears after you sign something on the page. For an AES key the tab is greyed out. The key must be active.
+Open an RSA or ECDSA key and use the **Sign/Verify** tab. The verify form appears after you sign something on the page. For an AES key the tab is greyed out. The key must be active. The console creates every key for encryption and decryption only, so the server may refuse to sign with a key that was created here.
 
 ### Rotate a key
 
@@ -33,7 +33,7 @@ In the key list, choose **Rotate Key** and confirm. The console asks the server 
 
 ### Export a key
 
-In the key list, choose **Export Key** and confirm. The browser saves `key_export.json`, which holds the key ID, the format, the wrapped key material and the version. Only active keys can be exported. Store the file as a secret.
+In the key list, choose **Export Key** and confirm. The browser saves `key_export.json`, which holds the key ID, the format, the wrapped key material and the version. If the server returns no key material, nothing is saved and no message appears. Only active keys can be exported. Store the file as a secret.
 
 ### Delete a key
 

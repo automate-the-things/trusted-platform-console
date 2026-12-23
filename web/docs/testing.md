@@ -11,7 +11,7 @@ The console cannot be installed from a clean checkout until `web/` pins a releas
 |---|---|---|---|
 | Unit | Vitest, `web/vitest.config.ts` | `web/src/**/*.test.ts(x)` | nothing |
 | Mocked browser | Playwright, `web/playwright.config.ts` | `web/e2e/`, except `real-server/` | nothing; the API is mocked |
-| Real server | Playwright, `web/playwright.real-server.config.ts` | `web/e2e/real-server/` | the platform daemon, built with the `e2e_seed` tag; it has its own TPM simulator |
+| Real server | Playwright, `web/playwright.real-server.config.ts` | `web/e2e/real-server/` | the platform daemon, built with the console embedded (`WITH_WEB=1`) and the `e2e_seed` tag; it has its own TPM simulator |
 | Integration | Playwright, `web/playwright.integration.config.ts` | `test/integration/web/` | a running server |
 
 ## Run the tests
@@ -42,7 +42,7 @@ Some tests in `web/src/lib/` check the whole console: `capability-gate-coverage.
 - It uses one worker, a test timeout of 60 seconds and an `expect` timeout of 10 seconds.
 - Locally it runs Chromium only. With `CI` set it runs all five browser projects.
 
-`web/e2e/api-routes-regression.spec.ts` reads `BACKEND_URL` and `E2E_SESSION_COOKIE`.
+`web/e2e/api-routes-regression.spec.ts` reads `BACKEND_URL` and `E2E_SESSION_COOKIE`. Without `E2E_SESSION_COOKIE` it skips the pages that need a session.
 
 Use the fixtures in `web/e2e/fixtures/`:
 
@@ -74,6 +74,8 @@ The daemon's source is not in this repository.
 | Variable | Purpose | Default |
 |---|---|---|
 | `FRONTEND_URL` | The console to test | `http://localhost:3000` |
+| `BACKEND_URL` | The server that the global setup uses | `https://localhost:8443` |
+| `E2E_ADMIN_JWT` | The session token of an administrator, issued by the server. Tests that need an administrator are skipped without it | unset |
 | `NO_WEB_SERVER` | Any value: do not start a development server. None is started either when `FRONTEND_URL` does not contain `localhost` | unset |
 | `HEADED` | `1` or `true`: show the browser | unset |
 
