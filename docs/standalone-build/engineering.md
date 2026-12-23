@@ -1,0 +1,178 @@
+# Standalone build: engineering
+
+> **Status: NORMATIVE** · Scope: building, checking and releasing this repository · Last verified: 2026-12-23
+> Conflicts with this document are defects. Fix them here first.
+
+This repository builds, tests and releases its user interfaces without a checkout of go-trusted-platform.
+
+## Units
+
+A unit is a directory with its own `package.json` and `package-lock.json`. The `Makefile` lists the units in `WEB_UNITS`, each as `<directory>:<name>`, and includes `build/web.mk`, which defines the targets.
+
+| Unit | Directory | State |
+|---|---|---|
+| `trusted-platform-console-desktop` | `cmd/platformctl/frontend` | runs |
+| `trusted-platform-console-web` | `web` | skipped: `core-sdk-unpublished` |
+
+- A GUI unit is named after the repository, or after the repository and a suffix. Its name is also the name of its release file.
+- `WEB_SKIP.<unit>` skips a unit. The only accepted value is `core-sdk-unpublished`. `make web-skips` prints every skip with its reason. The SDK is published on the go-trusted-platform releases, but `web/package.json` does not pin it, so the skip stays.
+- `WEB_TEST_UNITS` lists units that hold only tests. It is empty.
+- `test/integration/web/` is not a unit. It has no lock file, and `make web-check` rejects a unit without one.
+
+## Targets
+
+### Without Node
+
+| Target | Does |
+|---|---|
+| `make web-check` | Checks the unit list, the unit names, the skips, and that each running unit has both package files |
+| `make web-name` | Prints the repository name, which every GUI unit's name starts with |
+| `make web-skips` | Prints each skipped unit and the reason |
+| `make web-assets VERSION=<v>` | Prints the release file names for a version |
+| `make toolchain-hash` | Prints the hash of the toolchain image's inputs |
+| `make toolchain-image` | Prints the local image tag, `trusted-platform-console-toolchain:<hash>` |
+| `make docker-build-toolchain` | Builds the toolchain image under that tag |
+
+### With the pinned toolchain
+
+These run for every unit that is not skipped.
+
+| Target | Does |
+|---|---|
+| `make deps` | Runs `web-check`, compares the installed Node and npm and each `package.json` with the pins, then runs `npm ci` |
+| `make lint` | Runs `check-standalone`, then each unit's `lint` script |
+| `make typecheck` | Runs each unit's `typecheck` script |
+| `make test` | Runs each GUI unit's `test` script |
+| `make build` | Runs each GUI unit's `build` script |
+| `make e2e` | Installs the pinned Playwright browsers and runs each `e2e` script |
+| `make lock` | Regenerates each `package-lock.json` |
+| `make dist VERSION=<v>` | Builds, then writes the release files to `build/` |
+| `make deps-tar` | Runs `deps` and writes the `node_modules` directories to stdout as a tar stream |
+| `make dist-tar VERSION=<v>` | Runs `dist` and writes the release files to stdout as a tar stream |
+| `make check-standalone` | Checks that the repository stands alone |
+
+`VERSION` is the release tag without its `v`.
+
+`make e2e` fails with `no unit defines an e2e script`, because the desktop unit has no such script and `web/` is skipped.
+
+`make check-standalone` runs `scripts/check-standalone.test.mjs`, which requires that:
+
+- at least one unit runs;
+- no running unit has a `file:` dependency;
+- `.gitignore` covers the build output;
+- no tracked file is ignored.
+
+## Toolchain image
+
+`build/docker/devcontainer/Dockerfile` defines the image, for amd64 and arm64. It holds Ubuntu, Node with its npm, `make`, `git`, Trivy and the system libraries of the Playwright browsers. It holds neither the browsers nor Go.
+
+```sh
+make docker-build-toolchain
+IN_IMAGE_NETWORK=bridge scripts/in-toolchain-image.sh "$(make -s toolchain-image)" \
+  make deps lint typecheck test build
+```
+
+`scripts/in-toolchain-image.sh <image> <command...>` runs a command in the image and returns its exit status:
+
+- It copies the checkout, `.git` included, into the container and removes the container afterwards. A file written in the container does not come back. The targets ending in `-tar` exist for this reason.
+- The command runs as an unprivileged user with every capability dropped.
+- The container has no network unless `IN_IMAGE_NETWORK=bridge` is set. `make deps` needs it.
+- The arguments are joined with spaces and run by `sh`. Pass a command that holds shell syntax as one quoted argument.
+- `IN_IMAGE_CPUS` and `IN_IMAGE_MEMORY` limit the container.
+
+To get the release files out of the container:
+
+```sh
+IN_IMAGE_NETWORK=bridge scripts/in-toolchain-image.sh "$(make -s toolchain-image)" \
+  'make -s deps >&2 && make -s dist-tar VERSION=0.1.0' > dist.tar
+```
+
+`make lock` writes to the checkout, so its result is lost in this script. Run it with the pinned Node and npm installed, or in a container that mounts the checkout.
+
+## Tool pins
+
+| Tool | Version | Pinned in |
+|---|---|---|
+| Node | 26.15.0 | `scripts/tool-pins.sh`, with a sha256 per architecture |
+| npm | 11.21.3 | `scripts/tool-pins.sh`; it comes with Node |
+| Playwright | 1.66.0 | `scripts/tool-pins.sh` |
+| Base image | `ubuntu:24.04`, by digest | `scripts/tool-pins.sh` |
+| Trivy | 0.77.0 | `.trivy-version`; installed by `scripts/install-trivy.sh` |
+
+Each running unit repeats the pins in `package.json`: `engines.node`, `packageManager`, and `@playwright/test` where it is used. `make deps` fails when they differ.
+
+The image hash is the first 16 characters of the sha256 over `build/docker/devcontainer/Dockerfile`, `scripts/tool-pins.sh`, `scripts/install-trivy.sh` and `.trivy-version`. A change to any of them gives a new image.
+
+`scripts/core-pins.sh` is the place to pin the go-trusted-platform server for the end-to-end job. `CORE_SERVER_VERSION` is `none`: go-trusted-platform releases the server, but this repository does not pin one, so the job runs no end-to-end suite. [README.md](../../README.md#pending-upstream-releases) has the steps to adopt the server and the SDK.
+
+## Configuration
+
+| Variable | Read by | Purpose | Default |
+|---|---|---|---|
+| `APT_PROXY` | `make docker-build-toolchain` | Proxy for Ubuntu packages | none |
+| `NPM_REGISTRY` | `make docker-build-toolchain` | npm registry for the image build | none |
+| `VERSION` | `dist`, `dist-tar`, `web-assets` | Release version | none; required |
+| `DIST_DIR` | `dist` | Build output directory inside each unit | `dist` |
+| `IN_IMAGE_NETWORK` | `scripts/in-toolchain-image.sh` | Container network | `none` |
+
+`APT_PROXY` and `NPM_REGISTRY` reach the image build as BuildKit secrets. They do not appear on a command line or in the image.
+
+## Workflows
+
+### Checks
+
+`.github/workflows/ci.yml` runs for a pull request to `main`, a push to `main`, a merge queue entry, and by hand.
+
+| Job | Runs |
+|---|---|
+| Toolchain image | Uses the published image, or builds it when there is none for the hash |
+| Dependencies | `make deps-tar` |
+| lint | `make lint` |
+| typecheck | `make typecheck` |
+| unit | `make test` |
+| build | `make build` |
+| e2e | `make e2e`; prints a skip notice while `CORE_SERVER_VERSION` is `none` |
+| CI Gate | Succeeds only when every other job succeeded |
+
+Only the dependency and end-to-end jobs give the container a network.
+
+### Toolchain image
+
+`.github/workflows/toolchain-image.yml` runs for a push to `main` and by hand. It publishes the image as `ghcr.io/<owner>/<repository>/toolchain:<hash>-main`, once per hash.
+
+It refuses an image in which Trivy finds a critical or high vulnerability that has a fix. The one exception is the `tar` package inside npm, recorded in `scripts/npm-tar-exception.json`. The exception ends when npm ships the fix.
+
+### Release
+
+`.github/workflows/release.yml` runs for a tag `v<major>.<minor>.<patch>`, with an optional pre-release suffix, on a commit that is on `main`. It builds the files in the toolchain image, compares their names with `make web-assets`, checks each sha256, and creates the GitHub release.
+
+A release holds two files per GUI unit that is not skipped:
+
+- `trusted-platform-console-desktop-<version>.tar.gz`
+- `trusted-platform-console-desktop-<version>.tar.gz.sha256`
+
+The archive has one top directory, `<name>-<version>/`, with the unit's build output. Entries are sorted, owned by user 0 and dated with the commit time, so the same build output gives the same archive.
+
+To verify a download:
+
+```sh
+sha256sum -c trusted-platform-console-desktop-<version>.tar.gz.sha256
+```
+
+### Other workflows
+
+| Workflow | Does |
+|---|---|
+| `.github/workflows/code-review.yml` | Runs the automated review of the code a pull request changes. It needs no label |
+| `.github/workflows/code-review-claude.yml` | Runs the fallback review of a given pull request and commit. `code-review.yml` starts it; it can also be started by hand |
+| `.github/workflows/failure-issue.yml` | Keeps one open issue while the calling workflow fails and closes it when the workflow passes. Only `toolchain-image.yml` calls it |
+
+## Errors
+
+| Message | Cause | Fix |
+|---|---|---|
+| `node <version> is not the pin <version>: run in the toolchain image` | Another Node is installed | Use the toolchain image or install the pinned version |
+| `engines.node is not <version>` | `package.json` and `scripts/tool-pins.sh` differ | Change them together |
+| `<directory>/package-lock.json is missing` | A running unit has no lock file | Commit one; `make lock` updates a lock file but cannot create the first |
+| `VERSION is not set (the release tag without its v)` | `dist`, `dist-tar` or `web-assets` ran without a version | Pass `VERSION=<v>` |
+| `no unit defines an e2e script` | No running unit has end-to-end tests | None while `web/` is skipped |

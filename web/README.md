@@ -1,171 +1,76 @@
-# Trusted Platform Web Frontend
+# Web console
 
-A Next.js 16 web application for the go-trusted-platform, providing WebAuthn authentication, tenant management, and invitation workflows.
+> **Status: NORMATIVE** · Scope: the web console unit in `web/`: how it is built, and what all its pages have in common · Last verified: 2026-12-23
+> Conflicts with this document are defects. Fix them here first.
 
-## Features
+The web console is a Next.js 16 and React 19 application. It is exported as static files and served next to the platform's API.
 
-- **WebAuthn Authentication**: Passwordless login using FIDO2/passkeys
-- **Multi-Tenant Support**: Automatic tenant creation on registration
-- **Invitation System**: Invite users to join your tenant
-- **Tenant Dashboard**: Manage workspace information and members
-- **TypeScript**: Full type safety across the codebase
+## Build
 
-## Getting Started
+The console imports `trusted-platform-sdk`, which [go-trusted-platform](https://github.com/automate-the-things/go-trusted-platform/releases) publishes as a release asset. `web/` does not pin that release yet ([#1](https://github.com/automate-the-things/trusted-platform-console/issues/1)). Until it does, a clean checkout cannot install or build `web/`, and every root `make` target skips this unit.
 
-### Prerequisites
+The versions are pinned in the repository: Node 26.15.0 and npm 11.21.3. Run the root targets with these versions installed or in the toolchain image:
 
-- Node.js 20+
-- npm or pnpm
-- Backend running at `https://localhost:8443`
+| Target | Purpose |
+|---|---|
+| `make deps` | Install the locked dependencies |
+| `make lint`, `make typecheck` | Check the source |
+| `make test` | Run the unit tests |
+| `make build` | Build the static files |
+| `make e2e` | Run the mocked browser tests |
+| `make lock` | Update the lockfiles. Do not change them in another way |
 
-### Installation
+The scripts in `web/package.json` do the work: `dev`, `build`, `lint`, `typecheck`, `test` and `e2e`. Tests are described in [docs/testing.md](docs/testing.md).
 
-```bash
-npm install
-```
+### Environment variables
 
-### Development
+| Variable | Read by | Default |
+|---|---|---|
+| `API_URL` | `src/app/providers.tsx`, only when it runs on the server side | `https://localhost:8443/api` |
+| `ANALYZE` | `next.config.mjs`: the value `true` turns on the bundle report | unset |
 
-```bash
-npm run dev
-```
+In the browser the console always calls `/api` on its own origin.
 
-Open [http://localhost:3000](http://localhost:3000) with your browser.
+## Structure
 
-### Build
+| Path under `web/src` | Content |
+|---|---|
+| `app/(dashboard)/` | The pages that need a session |
+| `app/auth/`, `app/logout/` | Sign-in and sign-out |
+| `app/admin/` | Two older tenant pages |
+| `components/features/` | Components of one feature |
+| `components/layout/` | The sidebar and header |
+| `hooks/` | Hooks for data access; import them from `@/hooks` |
+| `contexts/`, `lib/`, `types/`, `utils/` | Shared state and helpers |
 
-```bash
-npm run build
-```
+## Common behaviour
 
-## Project Structure
+### Access to the platform
 
-```
-web/
-├── src/
-│   ├── app/                    # Next.js App Router pages
-│   │   ├── auth/webauthn/      # WebAuthn authentication
-│   │   ├── admin/
-│   │   │   ├── invitations/    # Invitation management
-│   │   │   └── tenant/         # Tenant dashboard
-│   │   ├── dashboard/          # Main dashboard
-│   │   └── protected/          # Protected routes
-│   ├── contexts/               # React contexts
-│   │   └── AuthContext.tsx     # Authentication state
-│   ├── utils/                  # Utility functions
-│   └── styles/                 # Global styles
-├── e2e/                        # Playwright E2E tests
-│   ├── fixtures/               # Test fixtures
-│   │   ├── auth-setup.ts       # JWT session mocking
-│   │   ├── api-mock.ts         # API response mocking
-│   │   └── webauthn-mock.ts    # WebAuthn API mocking
-│   ├── auth.spec.ts            # Authentication tests
-│   ├── invitations.spec.ts     # Invitation management tests
-│   ├── tenant.spec.ts          # Tenant dashboard tests
-│   └── tenant-isolation.spec.ts # Multi-tenant isolation tests
-├── docs/
-│   └── testing.md              # Testing documentation
-├── playwright.config.ts        # Playwright configuration
-└── package.json
-```
+Pages call the platform through the SDK: a service hook such as `useTPM()`, wrapped by `useApi` for reads and `useMutation` for writes. Some pages still send raw requests.
 
-## Testing
+The SDK reports an HTTP refusal as a response with `success: false`. It does not throw. Code that awaits an SDK call itself must check the response before it reports success.
 
-### E2E Tests with Playwright
+### Capability gate
 
-The project includes comprehensive E2E tests using Playwright:
+The server publishes the operations that it offers. `web/src/hooks/use-capabilities.ts` reads the list once for each client.
 
-```bash
-# Install Playwright browsers (first time)
-npx playwright install
+- `<Gated op="METHOD /api/v1/path">` disables its control when the operation is not on the list. It never hides the control. The tooltip gives the reason.
+- The gate fails closed. The reasons are "checking server capabilities", "server capabilities unavailable" and "not offered by this server".
+- A page whose main read is not offered shows that it is not enabled on this server, and does not send the read.
 
-# Run all tests
-npm run test:e2e
+The gate says what the server offers, not what the user may do. The server still decides each request.
 
-# Run tests with UI mode (interactive)
-npm run test:e2e:ui
+### Dynamic routes
 
-# Run tests in headed mode (visible browser)
-npm run test:e2e:headed
+A static export cannot know the IDs that exist. A route such as `/iam/users/[id]` is exported once, with the ID `__placeholder__`. The page reads the real ID with `resolveDynamicId` from `web/src/utils/dynamic-route.ts`. A new dynamic route must do the same.
 
-# Run specific test file
-npx playwright test e2e/auth.spec.ts
+### Session
 
-# View test report
-npx playwright show-report
-```
-
-### Test Coverage
-
-| Test Suite | Tests | Coverage |
-|------------|-------|----------|
-| auth.spec.ts | 30 | Authentication flows, registration, login |
-| invitations.spec.ts | 48 | Invitation CRUD, access control |
-| tenant.spec.ts | 52 | Tenant dashboard, navigation |
-| tenant-isolation.spec.ts | 38 | Cross-tenant data isolation |
-| webauthn-flow.spec.ts | 14 | WebAuthn API integration |
-| **Total** | **182** | All critical user journeys |
-
-### Testing Documentation
-
-See [docs/testing.md](docs/testing.md) for:
-- Detailed Playwright setup
-- WebAuthn mocking strategies
-- CI integration guide
-- Best practices and patterns
-
-## Environment Variables
-
-| Variable | Description | Default |
-|----------|-------------|---------|
-| `NEXT_PUBLIC_API_URL` | Backend API URL | `https://localhost:8443` |
-| `NEXT_PUBLIC_APP_URL` | Frontend app URL | `http://localhost:3000` |
-
-## Authentication Flow
-
-### New User Registration
-1. User visits `/auth/webauthn`
-2. Enters username and initiates WebAuthn ceremony
-3. Backend creates new tenant automatically
-4. User becomes tenant owner
-5. JWT issued with `tenant_id` and `is_tenant_owner` claims
-
-### Invited User Registration
-1. Tenant owner creates invitation at `/admin/invitations`
-2. Invited user receives link: `/auth/webauthn?invitation=TOKEN`
-3. User registers and joins existing tenant
-4. JWT issued with existing `tenant_id`
-
-## Using from Makefile
-
-From the root `go-trusted-platform` directory:
-
-```bash
-# Install dependencies
-make web-install
-
-# Run development server
-make web-dev
-
-# Build for production
-make web-build
-
-# Run E2E tests
-make web-test
-
-# Run linting
-make web-lint
-```
-
-## Related Documentation
-
-- [User Registration](../docs/auth/api.md)
-- [Invitation Flow](../docs/tenant/architecture.md)
-- [Tenant Architecture](../docs/tenant/architecture.md)
-- [Testing Guide](docs/testing.md)
+Pages under `app/(dashboard)/` need a session. A visitor without one is sent to `/auth/webauthn`. `storeSession` in `web/src/utils/session.ts` keeps the session in a cookie named `jwt`, and the refresh token, if there is one, in a cookie named `refresh`. Both have `Secure` and `SameSite=Strict`, and the expiry that the server gives, if any.
 
 ## License
 
 Copyright (c) 2025 Jeremy Hahn / Automate The Things, LLC
 
-Dual-licensed under AGPL-3.0 and Commercial License.
+GNU Affero General Public License, version 3 (AGPL-3.0). See [LICENSE](../LICENSE).
