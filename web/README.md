@@ -73,4 +73,4 @@ Pages under `app/(dashboard)/` need a session. A visitor without one is sent to 
 
 Copyright (c) 2025 Jeremy Hahn / Automate The Things, LLC
 
-Dual-licensed under AGPL-3.0 and a commercial license. The AGPL text is in [LICENSE](../LICENSE).
+GNU Affero General Public License, version 3 (AGPL-3.0). See [LICENSE](../LICENSE).
