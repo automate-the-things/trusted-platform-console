@@ -10,7 +10,7 @@ Use only the platform's published SDK packages and server releases.
 
 ## Milestones
 
-No milestone is open.
+One milestone is open: "Dev complete". It holds the open row issues that this roadmap names.
 
 ## Complete
 
