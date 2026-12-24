@@ -73,4 +73,4 @@ Pages under `app/(dashboard)/` need a session. A visitor without one is sent to 
 
 Copyright (c) 2025 Jeremy Hahn / Automate The Things, LLC
 
-GNU Affero General Public License, version 3 (AGPL-3.0). See [LICENSE](../LICENSE).
+Dual-licensed: the GNU Affero General Public License, version 3 (AGPL-3.0), see [LICENSE](../LICENSE), or a commercial license, see [LICENSE-COMMERCIAL.md](../LICENSE-COMMERCIAL.md). [NOTICE](../NOTICE) lists the third-party components.
