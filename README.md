@@ -89,4 +89,4 @@ Imported from go-trusted-platform at commit `e3db832c0173a6e9253e3f961a20678068c
 
 ## License
 
-GNU Affero General Public License, version 3 (AGPL-3.0). See [LICENSE](LICENSE).
+Dual-licensed: the GNU Affero General Public License, version 3 (AGPL-3.0), see [LICENSE](LICENSE), or a commercial license, see [LICENSE-COMMERCIAL.md](LICENSE-COMMERCIAL.md). [NOTICE](NOTICE) lists the third-party components.
