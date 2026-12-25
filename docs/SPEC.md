@@ -43,7 +43,7 @@ Platform administrators, tenant owners and device operators use it. go-trusted-p
 - Web console: a browser application, built from [web/](../web/).
 - Desktop front end: static files for the desktop shell in go-trusted-platform, built from [cmd/platformctl/frontend/](../cmd/platformctl/frontend/).
 - Release assets: one `<unit>-<version>.tar.gz` with its `.sha256` for each unit that is not skipped, from [release.yml](../.github/workflows/release.yml).
-- Consumed: the platform's JavaScript SDK and server release. [README.md](../README.md#pending-upstream-releases) lists what is pending.
+- Consumed: the platform's JavaScript SDK and server release. [docs/standalone-build/engineering.md](standalone-build/engineering.md#pending-upstream-releases) lists what is pending.
 - The repository exposes no SDK, no command-line tool and no API of its own.
 
 ## Release criteria
