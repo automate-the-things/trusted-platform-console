@@ -51,3 +51,4 @@ Platform administrators, tenant owners and device operators use it. go-trusted-p
 No release-candidate milestone is open, so no milestone criteria are set.
 
 - CI conforms to the common CI standard: lint, type check, unit tests, build and end-to-end tests all run in the pinned toolchain image.
+- TLS conforms to the common TLS standard: every TLS connection is TLS 1.3, and no setting selects a version.
