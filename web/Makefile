@@ -28,13 +28,8 @@ COMPOSE_FILE            ?= docker-compose.yml
 
 default: dev
 
-# Build the SDK before installing dependencies
-sdk-build:
-	@echo "Building SDK..."
-	cd ../sdk/javascript && npm install && npm run build
-
-# Install dependencies (includes local SDK)
-install: sdk-build
+# Install dependencies
+install:
 	npm install
 
 # Development with devcontainer backend (recommended)
