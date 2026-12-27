@@ -1,74 +1,53 @@
 import { FullConfig } from '@playwright/test';
+import http from 'http';
 import https from 'https';
 
-// Allow self-signed certificates for backend health checks
-const agent = new https.Agent({ rejectUnauthorized: false });
-
-/** Fetch with self-signed cert support for HTTPS URLs. */
-async function safeFetch(url: string): Promise<{ ok: boolean; status: number }> {
-  // For HTTPS with self-signed certs, use Node https.get
-  if (url.startsWith('https://')) {
-    return new Promise((resolve) => {
-      const req = https.get(url, { agent }, (res) => {
-        resolve({ ok: (res.statusCode ?? 500) < 400, status: res.statusCode ?? 500 });
-        res.resume(); // drain
-      });
-      req.on('error', () => resolve({ ok: false, status: 0 }));
-      req.setTimeout(10000, () => { req.destroy(); resolve({ ok: false, status: 0 }); });
+/** GET url and return its status; 0 when it cannot be reached. Self-signed certificates pass. */
+function status(url: string): Promise<number> {
+  return new Promise((resolve) => {
+    const get = url.startsWith('https://') ? https.get : http.get;
+    const req = get(url, { rejectUnauthorized: false }, (res) => {
+      res.resume();
+      resolve(res.statusCode ?? 0);
     });
-  }
-  const res = await fetch(url);
-  return { ok: res.ok, status: res.status };
+    req.on('error', () => resolve(0));
+    req.setTimeout(10_000, () => {
+      req.destroy();
+      resolve(0);
+    });
+  });
 }
 
 /**
- * Global setup for integration tests
- *
- * This runs once before all tests. Use it to:
- * - Verify backend services are running
- * - Set up test database state
- * - Create test users/credentials
+ * Global setup for the integration suite: it fails, so that no test runs,
+ * when the server or the console cannot be reached (issue #1). The suite is
+ * given its server in BACKEND_URL; it does not start the pinned release in
+ * CORE_SERVER_DIR itself yet.
  */
 async function globalSetup(config: FullConfig): Promise<void> {
-  console.log('\n[Global Setup] Starting integration test setup...');
-
-  // Get the base URL from config
-  const baseURL = config.projects[0]?.use?.baseURL || 'http://localhost:3000';
-  const backendURL = process.env.BACKEND_URL || 'https://localhost:8443';
-
-  // Verify frontend is accessible
-  console.log(`[Global Setup] Checking frontend at ${baseURL}...`);
-  try {
-    const response = await safeFetch(baseURL);
-    if (response.ok) {
-      console.log('[Global Setup] Frontend is accessible');
-    } else {
-      console.warn(`[Global Setup] Frontend returned status ${response.status}`);
-    }
-  } catch (error) {
-    console.warn('[Global Setup] Frontend check failed:', error);
-    console.warn('[Global Setup] Tests may fail if frontend is not running');
+  const backendURL = process.env.BACKEND_URL?.replace(/\/+$/, '');
+  if (!backendURL) {
+    throw new Error(
+      '[integration] BACKEND_URL is not set: give the suite a running platform server. ' +
+        `It does not start the pinned release in CORE_SERVER_DIR (${process.env.CORE_SERVER_DIR || 'not set'}) itself yet.`,
+    );
   }
-
-  // Verify backend health
-  console.log(`[Global Setup] Checking backend at ${backendURL}...`);
-  try {
-    const response = await safeFetch(`${backendURL}/api/v1/status`);
-    if (response.ok) {
-      console.log('[Global Setup] Backend is healthy');
-    } else {
-      console.warn(`[Global Setup] Backend returned status ${response.status}`);
-    }
-  } catch (error) {
-    console.warn('[Global Setup] Backend health check failed:', error);
-    console.warn('[Global Setup] Some tests may be skipped if backend is unavailable');
+  const ready = `${backendURL}/health/ready`;
+  const code = await status(ready);
+  if (code !== 200) {
+    throw new Error(`[integration] the server is not ready: ${ready} answered ${code || 'nothing'}`);
   }
+  console.log(`[integration] server ready at ${backendURL}`);
 
-  // Store test context in environment
+  const baseURL = config.projects[0]?.use?.baseURL || backendURL;
+  const page = await status(baseURL);
+  if (page < 200 || page >= 400) {
+    throw new Error(`[integration] the console cannot be reached: ${baseURL} answered ${page || 'nothing'}`);
+  }
+  console.log(`[integration] console at ${baseURL}`);
+
   process.env.TEST_BACKEND_URL = backendURL;
   process.env.TEST_FRONTEND_URL = baseURL;
-
-  console.log('[Global Setup] Setup complete\n');
 }
 
 export default globalSetup;
