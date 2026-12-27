@@ -51,6 +51,21 @@ describe('DeviceProfileEditDialog', () => {
     vi.unstubAllGlobals();
   });
 
+  it('shows the fields of the profile it is given, replacing an edit when the profile changes', async () => {
+    stubControlPlane(routes());
+    const field = (label: string) => screen.getByLabelText(label) as HTMLInputElement;
+    const dialog = (profile: typeof PROFILE) =>
+      withControlPlane(<DeviceProfileEditDialog profile={profile as never} open onOpenChange={vi.fn()} />);
+    const { rerender } = render(dialog(PROFILE));
+    await screen.findByLabelText('Profile name');
+    fireEvent.change(field('Profile name'), { target: { value: 'typed' } });
+    rerender(dialog(PROFILE));
+    expect(field('Profile name').value).toBe('typed');
+    rerender(dialog({ ...PROFILE, id: '6', name: 'core-node', model: 'r750' }));
+    expect(field('Profile name').value).toBe('core-node');
+    expect(field('Profile model').value).toBe('r750');
+  });
+
   it('saves the edited name and model through PUT /api/v1/device/profiles/5', async () => {
     const onSaved = vi.fn();
     const onOpenChange = vi.fn();
