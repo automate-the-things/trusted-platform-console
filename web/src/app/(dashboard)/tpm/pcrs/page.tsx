@@ -127,7 +127,25 @@ export default function TPMPCRsPage() {
     }
   };
 
-\1  };
+  // The success toast shows only once the browser has taken the text; a
+  // refused clipboard write (no permission, no secure context) is reported.
+  const copyToClipboard = async (text: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch (err) {
+      toast({
+        title: "Copy failed",
+        description: err instanceof Error ? err.message : String(err),
+        variant: "destructive",
+      });
+      return;
+    }
+    toast({
+      title: "Copied to clipboard",
+      description: "PCR value has been copied to clipboard",
+      variant: "success",
+    });
+  };
 
   const copyAllPCRs = () => {
     if (!pcrValues) return;
