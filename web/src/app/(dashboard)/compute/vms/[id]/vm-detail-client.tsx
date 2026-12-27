@@ -111,9 +111,9 @@ export default function VMDetailPage() {
           return;
         }
         const loaded: VM = response.data.vm;
-        // The server reports a suspended VM as VM_STATE_PAUSED (#2044).
-        const status = vmStatus(loaded.state);
-        setVM({ ...loaded, status: (status as string) === 'paused' ? 'suspended' : status });
+        // The server reports a suspended VM as VM_STATE_PAUSED (#2044);
+        // vmStatus reads it as suspended.
+        setVM({ ...loaded, status: vmStatus(loaded.state) });
         setLoadError(null);
       })
       .catch((error: unknown) => {
@@ -294,17 +294,25 @@ export default function VMDetailPage() {
     startVMMutation.mutate(vmId);
   };
 
+  // Stop, Reboot and Suspend interrupt the running workload: ask first, as
+  // Delete does.
+  const confirmed = (verb: string, effect: string) =>
+    window.confirm(`${verb} VM "${vm?.config?.name || vmId}"? ${effect}`);
+
   const handleStop = () => {
+    if (!confirmed('Stop', 'Its workload stops running.')) return;
     setActionLoading(true);
     stopVMMutation.mutate(vmId);
   };
 
   const handleReboot = () => {
+    if (!confirmed('Reboot', 'Its workload is interrupted while it restarts.')) return;
     setActionLoading(true);
     rebootVMMutation.mutate(vmId);
   };
 
   const handleSuspend = () => {
+    if (!confirmed('Suspend', 'Its workload is paused until it is resumed.')) return;
     setActionLoading(true);
     suspendVMMutation.mutate(vmId);
   };
@@ -490,6 +498,14 @@ export default function VMDetailPage() {
           </Gated>
         </div>
       </div>
+
+      {loadError && (
+        <Alert variant="destructive" data-testid="vm-refresh-error">
+          <AlertDescription>
+            Could not refresh the VM: {loadError}. The state shown may be old.
+          </AlertDescription>
+        </Alert>
+      )}
 
       <div className="grid gap-6 md:grid-cols-2">
         <Card>

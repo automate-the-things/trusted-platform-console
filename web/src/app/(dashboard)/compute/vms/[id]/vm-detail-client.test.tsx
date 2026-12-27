@@ -1,5 +1,5 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ok, refused, stubControlPlane, withControlPlane, type Answer } from '@/test/control-plane-fetch';
 import VMDetailPage from './vm-detail-client';
@@ -103,6 +103,11 @@ async function click(name: string) {
 }
 
 describe('VMDetailPage Suspend / Resume', () => {
+  // Suspend asks first (#14); these cases accept the question.
+  beforeEach(() => {
+    vi.stubGlobal('confirm', vi.fn(() => true));
+  });
+
   it('suspends a running VM through POST /compute/vms/{id}/suspend', async () => {
     const routes: Record<string, Answer> = {
       'GET /api/v1/capabilities': caps(),
@@ -438,4 +443,58 @@ describe('VMDetailPage after a migration', () => {
 
     await waitFor(() => expect(push).toHaveBeenCalledWith('/compute/vms'));
   });
+});
+
+// #14: Stop, Reboot and Suspend interrupt the running workload, so the page
+// asks first, as its Delete does.
+describe('VMDetailPage Stop, Reboot and Suspend confirm', () => {
+  for (const name of ['Stop', 'Reboot', 'Suspend'] as const) {
+    const path = `/api/v1/compute/vms/vm-1/${name.toLowerCase()}`;
+    it.each([
+      [false, 0],
+      [true, 1],
+    ])(`${name}: a question answered %s sends %i calls`, async (answer, calls) => {
+      const confirm = vi.fn(() => answer);
+      vi.stubGlobal('confirm', confirm);
+      const sent = stubControlPlane({
+        'GET /api/v1/capabilities': caps(),
+        [VM_PATH]: storedVM('VM_STATE_RUNNING'),
+        [`POST ${path}`]: ok({ status: { code: 0, message: 'ok' } }),
+      });
+      await renderPage();
+
+      await click(name);
+
+      expect(confirm).toHaveBeenCalledTimes(1);
+      expect(String((confirm.mock.calls[0] as unknown[] | undefined)?.[0] ?? '')).toContain('web-1');
+      const count = () => sent.filter((r) => r.method === 'POST' && r.path === path).length;
+      if (calls === 0) {
+        await new Promise((r) => setTimeout(r, 50));
+      }
+      await waitFor(() => expect(count()).toBe(calls), WAIT);
+    });
+  }
+});
+
+// #14: a refused poll keeps the machine on the page, with the error beside it
+// and the words that its state may be old; a later good read clears them.
+describe('VMDetailPage failed refresh', () => {
+  it('keeps the VM with the error after a refused poll and clears it after a good one', async () => {
+    const routes: Record<string, Answer> = {
+      'GET /api/v1/capabilities': caps(),
+      [VM_PATH]: storedVM('VM_STATE_RUNNING'),
+    };
+    stubControlPlane(routes);
+    await renderPage();
+
+    routes[VM_PATH] = refused(403, 'permission denied');
+    const stale = await screen.findByTestId('vm-refresh-error', {}, { timeout: 8000 });
+    expect(stale.textContent).toContain('permission denied');
+    expect(stale.textContent).toContain('may be old');
+    expect(screen.getByRole('heading', { level: 1, name: 'web-1' })).toBeTruthy();
+
+    routes[VM_PATH] = storedVM('VM_STATE_RUNNING');
+    await waitFor(() => expect(screen.queryByTestId('vm-refresh-error')).toBeNull(), { timeout: 8000 });
+    expect(screen.getByRole('heading', { level: 1, name: 'web-1' })).toBeTruthy();
+  }, 20000);
 });
