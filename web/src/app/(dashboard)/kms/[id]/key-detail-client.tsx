@@ -120,7 +120,7 @@ export default function KeyDetailPage({ params }: { params: Promise<{ id: string
       onSuccess: () => {
         toast({
           title: "Success",
-          description: "Key disabled successfully",
+          description: "Key deleted successfully",
         });
         refetch();
       },
