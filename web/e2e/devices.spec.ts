@@ -158,17 +158,12 @@ test.describe('Devices Management', () => {
       await expect(page.getByText('DEV-001')).toBeHidden();
     });
 
-    // Tests type filter functionality. Since SDK doesn't have device type,
-    // all devices are hardcoded to 'physical'. This test verifies:
-    // - Selecting 'physical' keeps all devices visible
-    // - Selecting 'virtual' hides all devices (none match)
-    // SKIP: Filter dropdown UI not yet implemented
-    test.skip('should filter devices by type', async ({ page }) => {
-      test.setTimeout(90000);
-
+    // Every device the SDK returns is physical, and its status derives from
+    // its lifecycle state and heartbeat.
+    test('should filter devices by type and status', async ({ page }) => {
       const devices = [
-        createMockDevice({ id: 1, model: 'Device-Alpha' }),
-        createMockDevice({ id: 2, model: 'Device-Beta' }),
+        createMockDevice({ id: 1, model: 'Device-Online', state: 'active', last_heartbeat_at: new Date().toISOString() }),
+        createMockDevice({ id: 2, model: 'Device-Silent' }),
       ];
 
       await mockDeviceApi(page, { initialDevices: devices });
@@ -176,106 +171,32 @@ test.describe('Devices Management', () => {
 
       await page.goto('/devices');
 
-      // Wait for devices to load
-      await expect(page.getByText('Device-Alpha')).toBeVisible({ timeout: 15000 });
-      await expect(page.getByText('Device-Beta')).toBeVisible();
+      await expect(page.getByText('Device-Online')).toBeVisible();
+      await expect(page.getByText('Device-Silent')).toBeVisible();
 
-      // Filter by physical type - all devices should remain visible (all are physical)
-      // Use more flexible locator for the type filter button
-      const typeSelect = page.locator('button').filter({ hasText: /all types|type/i }).first();
-      const typeSelectVisible = await typeSelect.isVisible({ timeout: 5000 }).catch(() => false);
+      const typeFilter = page.getByRole('combobox').filter({ hasText: /all types|physical|virtual/i });
+      const statusFilter = page.getByRole('combobox').filter({ hasText: /all statuses|online|offline|disabled|unknown/i });
 
-      if (!typeSelectVisible) {
-        // Filter button may not exist or have different text - skip the filter test
-        const alphaVisible = await page.getByText('Device-Alpha').isVisible();
-        expect(alphaVisible).toBe(true);
-        return;
-      }
+      await typeFilter.click();
+      await page.getByRole('option', { name: 'Virtual' }).click();
+      await expect(page.getByText('No devices found')).toBeVisible();
+      await expect(page.getByText('Device-Online')).toHaveCount(0);
+      await expect(page.getByText('Device-Silent')).toHaveCount(0);
 
-      await typeSelect.click();
+      await typeFilter.click();
+      await page.getByRole('option', { name: 'Physical' }).click();
+      await expect(page.getByText('Device-Online')).toBeVisible();
+      await expect(page.getByText('Device-Silent')).toBeVisible();
 
-      // Wait for dropdown to appear and select physical
-      const physicalOption = page.getByRole('option', { name: /physical/i }).first();
-      const physicalVisible = await physicalOption.isVisible({ timeout: 5000 }).catch(() => false);
-      if (physicalVisible) {
-        await physicalOption.click();
+      await statusFilter.click();
+      await page.getByRole('option', { name: 'Online' }).click();
+      await expect(page.getByText('Device-Online')).toBeVisible();
+      await expect(page.getByText('Device-Silent')).toHaveCount(0);
 
-        // Both devices should still be visible (both are 'physical' type)
-        await expect(page.getByText('Device-Alpha')).toBeVisible();
-        await expect(page.getByText('Device-Beta')).toBeVisible();
-
-        // Now filter by virtual type - no devices should be visible
-        await typeSelect.click();
-        const virtualOption = page.getByRole('option', { name: /virtual/i }).first();
-        const virtualVisible = await virtualOption.isVisible({ timeout: 5000 }).catch(() => false);
-        if (virtualVisible) {
-          await virtualOption.click();
-
-          // No devices should be visible (none are 'virtual' type)
-          await expect(page.getByText('Device-Alpha')).not.toBeVisible();
-          await expect(page.getByText('Device-Beta')).not.toBeVisible();
-        }
-      }
-    });
-
-    // Tests status filter functionality. Since SDK doesn't have device status,
-    // all devices are hardcoded to 'online'. This test verifies:
-    // - Selecting 'online' keeps all devices visible
-    // - Selecting 'offline' hides all devices (none match)
-    // SKIP: Filter dropdown UI not yet implemented
-    test.skip('should filter devices by status', async ({ page }) => {
-      test.setTimeout(90000);
-
-      const devices = [
-        createMockDevice({ id: 1, model: 'Device-One' }),
-        createMockDevice({ id: 2, model: 'Device-Two' }),
-      ];
-
-      await mockDeviceApi(page, { initialDevices: devices });
-      await mockTenantApi(page);
-
-      await page.goto('/devices');
-
-      // Wait for devices to load
-      await expect(page.getByText('Device-One')).toBeVisible({ timeout: 15000 });
-      await expect(page.getByText('Device-Two')).toBeVisible();
-
-      // Filter by online status - all devices should remain visible (all are online)
-      // Use more flexible locator for the status filter button
-      const statusSelect = page.locator('button').filter({ hasText: /all statuses|status/i }).first();
-      const statusSelectVisible = await statusSelect.isVisible({ timeout: 5000 }).catch(() => false);
-
-      if (!statusSelectVisible) {
-        // Filter button may not exist or have different text - skip the filter test
-        const oneVisible = await page.getByText('Device-One').isVisible();
-        expect(oneVisible).toBe(true);
-        return;
-      }
-
-      await statusSelect.click();
-
-      // Wait for dropdown to appear and select online
-      const onlineOption = page.getByRole('option', { name: /online/i }).first();
-      const onlineVisible = await onlineOption.isVisible({ timeout: 5000 }).catch(() => false);
-      if (onlineVisible) {
-        await onlineOption.click();
-
-        // Both devices should still be visible (both are 'online' status)
-        await expect(page.getByText('Device-One')).toBeVisible();
-        await expect(page.getByText('Device-Two')).toBeVisible();
-
-        // Now filter by offline status - no devices should be visible
-        await statusSelect.click();
-        const offlineOption = page.getByRole('option', { name: /offline/i }).first();
-        const offlineVisible = await offlineOption.isVisible({ timeout: 5000 }).catch(() => false);
-        if (offlineVisible) {
-          await offlineOption.click();
-
-          // No devices should be visible (none are 'offline' status)
-          await expect(page.getByText('Device-One')).not.toBeVisible();
-          await expect(page.getByText('Device-Two')).not.toBeVisible();
-        }
-      }
+      await statusFilter.click();
+      await page.getByRole('option', { name: 'Unknown' }).click();
+      await expect(page.getByText('Device-Silent')).toBeVisible();
+      await expect(page.getByText('Device-Online')).toHaveCount(0);
     });
 
     test('should clear filters', async ({ page }) => {
@@ -698,37 +619,25 @@ test.describe('Devices Management', () => {
     });
 
     test('should handle fetch devices error', async ({ page }) => {
-      await mockDeviceApi(page, {
+      const api = await mockDeviceApi(page, {
         fetchError: { error: 'Failed to fetch devices', status: 500 },
       });
       await mockTenantApi(page);
 
       await page.goto('/devices');
 
-      // Wait for loading state to complete (either error or empty state)
-      await page.waitForTimeout(2000);
+      // A failed read is said where the list would be, with its cause; the
+      // list does not claim that there are no devices.
+      const failure = page.getByRole('alert').filter({ hasText: 'Failed to load devices' });
+      await expect(failure).toContainText('Failed to fetch devices');
+      await expect(page.getByText('No devices found')).toHaveCount(0);
 
-      // Check for various error indicators:
-      // 1. Toast notification with error message
-      // 2. Alert role with error
-      // 3. Empty state with error indication
-      // 4. Generic error text in the page
-      const errorIndicator = page.getByRole('alert')
-        .or(page.getByText(/failed to fetch|error|could not load/i))
-        .or(page.locator('[data-sonner-toast]'))
-        .or(page.getByText(/no devices/i)); // Fallback to empty state
-
-      // If no error is shown, the page might show empty state instead
-      // This is acceptable behavior when the API returns an error
-      const visibleIndicator = await errorIndicator.first().isVisible().catch(() => false);
-
-      if (!visibleIndicator) {
-        // Check if page has moved past loading state
-        const loadingGone = await page.getByText(/loading devices/i).isVisible().catch(() => false);
-        // If loading is still shown after 2s with a 500 error, something is wrong with the mock
-        // Otherwise, page may just show empty state
-        expect(loadingGone).toBe(false);
-      }
+      // Retry reads the list again.
+      api.setError('fetch', null);
+      api.addDevice(createMockDevice({ id: 1, model: 'Device-Back' }));
+      await failure.getByRole('button', { name: 'Retry' }).click();
+      await expect(page.getByText('Device-Back')).toBeVisible();
+      await expect(failure).toHaveCount(0);
     });
 
     test('should handle fetch device details error', async ({ page }) => {
@@ -1261,6 +1170,8 @@ test.describe('Device Profiles', () => {
       await createTenantOwnerSession(page.context());
     });
 
+    // The console has no page for one profile: View Details opens the
+    // profile's address, and that address has no page.
     test('should navigate to profile details', async ({ page }) => {
       const profile = createMockProfile({ id: 1, name: 'View-Profile', role: 'server' });
 
@@ -1269,30 +1180,11 @@ test.describe('Device Profiles', () => {
 
       await page.goto('/devices/profiles');
 
-      // Wait for profiles to load
-      await expect(page.getByText('View-Profile')).toBeVisible();
+      await page.getByRole('row').filter({ hasText: 'View-Profile' }).getByRole('button', { name: /open menu/i }).click();
+      await page.getByRole('menuitem', { name: /view details/i }).click();
 
-      // Click on actions menu button
-      const actionButton = page.getByRole('row').filter({ hasText: 'View-Profile' }).getByRole('button');
-      await actionButton.click();
-
-      // Wait for menu to be visible
-      const viewDetailsItem = page.getByRole('menuitem', { name: /view details/i });
-      await expect(viewDetailsItem).toBeVisible();
-
-      // Click view details - navigation may or may not happen depending on route setup
-      await viewDetailsItem.click();
-
-      // Wait for either navigation or menu to close
-      await page.waitForTimeout(500);
-
-      // The test passes if either:
-      // 1. Navigation happened to profile details page
-      // 2. The menu closed (action was processed)
-      const currentUrl = page.url();
-      const menuClosed = await viewDetailsItem.isVisible().catch(() => false) === false;
-
-      expect(currentUrl.includes('/devices/profiles') || menuClosed).toBe(true);
+      await expect(page).toHaveURL(/\/devices\/profiles\/1\/$/);
+      await expect(page.getByRole('heading', { name: 'This page could not be found.' })).toBeVisible();
     });
 
     test('should navigate to edit profile', async ({ page }) => {
@@ -1303,26 +1195,13 @@ test.describe('Device Profiles', () => {
 
       await page.goto('/devices/profiles');
 
-      // Wait for profiles to load
-      await expect(page.getByText('Edit-Profile')).toBeVisible();
-
-      // Click on actions menu
       await page.getByRole('row').filter({ hasText: 'Edit-Profile' }).getByRole('button', { name: /open menu/i }).click();
-
-      // Click edit profile
       await page.getByRole('menuitem', { name: /edit profile/i }).click();
 
-      // Wait for action to process
-      await page.waitForTimeout(500);
-
-      // Test passes if either:
-      // 1. Navigated to edit page
-      // 2. Menu closed (action was processed)
-      const currentUrl = page.url();
-      const navigatedToEdit = currentUrl.includes('/edit') || currentUrl.includes('/profiles/');
-      const menuClosed = await page.getByRole('menuitem', { name: /edit profile/i }).isVisible().catch(() => false) === false;
-
-      expect(navigatedToEdit || menuClosed).toBe(true);
+      // Edit Profile opens a dialog on the list page, filled from the profile.
+      const dialog = page.getByRole('dialog', { name: 'Edit Profile' });
+      await expect(dialog.getByLabel('Profile name')).toHaveValue('Edit-Profile');
+      await expect(page).toHaveURL(/\/devices\/profiles\/$/);
     });
 
     test('should cancel delete when dialog is dismissed', async ({ page }) => {
@@ -3824,11 +3703,10 @@ test.describe('Device vTPM', () => {
 
       await page.goto('/devices/vtpm');
 
-      // Should display error notification in toast or show error message
-      // The error message comes from the SDK error response
-      const errorIndicator = page.getByText(/failed to fetch|error|could not load/i)
-        .or(page.getByRole('alert'));
-      await expect(errorIndicator.first()).toBeVisible({ timeout: 15000 });
+      // A failed read is said where the list would be, with its cause.
+      const failure = page.getByRole('alert').filter({ hasText: 'Failed to load vTPM instances' });
+      await expect(failure).toContainText('Failed to fetch vTPM instances');
+      await expect(failure.getByRole('button', { name: 'Retry' })).toBeVisible();
     });
 
     test('should handle create vTPM error', async ({ page }) => {
