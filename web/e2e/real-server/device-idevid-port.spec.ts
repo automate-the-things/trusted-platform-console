@@ -6,11 +6,12 @@ import { test, expect } from './fixtures';
  * real-server harness (#2035, epic #1665).
  *
  * The page (web/src/app/(dashboard)/devices/idevid/page.tsx) reads
- * GET /api/v1/idevid and renders `data.idevids` as its table. The server's
- * GET /api/v1/idevid is the daemon's own IDevID info
+ * GET /api/v1/idevid, the daemon's own IDevID info
  * (pkg/webservice/v1/rest/idevid/handlers.go GetIDevIDInfo; 503 when the
- * service is not configured), not a certificate list, and
- * GET /api/v1/idevid/expiring always answers `{count: 0}`. So every case here
+ * service is not configured) in the envelope, `payload.keyInfo`, and renders
+ * one row when that key has a certificate installed (an `idevids` list is
+ * read as the rows). GET /api/v1/idevid/expiring
+ * always answers `{count: 0}`. So every case here
  * reads the answer the page got and asserts what the page renders for it: the
  * error toast when the read fails, the rows the answer carries, the empty
  * state when it carries none. A case that needs a certificate row the server
@@ -29,7 +30,12 @@ const EXPIRING_PATH = '/api/v1/idevid/expiring';
 interface ListAnswer {
   ok: boolean;
   status: number;
-  body: { idevids?: unknown } | null;
+  body: ListBody & { payload?: ListBody } | null;
+}
+
+interface ListBody {
+  idevids?: unknown;
+  keyInfo?: { hasCertificate?: boolean; certificateInfo?: unknown };
 }
 
 function isGet(r: Response, pathname: string): boolean {
@@ -40,9 +46,15 @@ async function jsonOf(r: Response): Promise<Record<string, unknown> | null> {
   return (await r.json().catch(() => null)) as Record<string, unknown> | null;
 }
 
-/** The rows the page renders for the list answer: `data.idevids`, or none. */
+/**
+ * The rows the page renders for the list answer: an `idevids` list, else one
+ * row for the daemon's IDevID when it has a certificate, else none.
+ */
 function rowsOf(answer: ListAnswer): number {
-  return answer.ok && Array.isArray(answer.body?.idevids) ? (answer.body.idevids as unknown[]).length : 0;
+  if (!answer.ok || !answer.body) return 0;
+  const data = answer.body.payload ?? answer.body;
+  if (Array.isArray(data.idevids)) return data.idevids.length;
+  return data.keyInfo?.hasCertificate && data.keyInfo.certificateInfo ? 1 : 0;
 }
 
 /** Asserts what the page renders for the list answer the server gave. */
@@ -269,7 +281,7 @@ test.describe('Device IDevID, real server', () => {
   });
 
   test.describe('IDevID Certificate Actions', () => {
-    // gap: should open actions menu: the row menu needs a certificate row; GET /api/v1/idevid answers the daemon's IDevID info, not the `idevids` list the page renders (route audit: the IDevID certificate list route)
+    // gap: should open actions menu: the row menu needs a certificate row, which the page shows only when the daemon's own IDevID has a certificate installed; installing one changes state other specs share (route audit: the IDevID certificate list route)
     // gap: should navigate to certificate details: needs a certificate row to open from; the server serves no IDevID certificate list
     // gap: should download certificate: needs a certificate row to open the menu on; the server serves no IDevID certificate list
     // gap: should renew certificate: needs an active certificate row; renew deletes and regenerates the daemon's own IDevID, which other specs share
@@ -280,15 +292,22 @@ test.describe('Device IDevID, real server', () => {
 
   test.describe('IDevID Error States', () => {
     test('should show empty state when no certificates exist', async ({ adminPage: page, sdk }) => {
-      // Whatever the daemon's own IDevID is (generated or not), the server serves no list of certificates.
+      // The list is the daemon's own IDevID: empty unless it has a certificate installed.
       const has = await sdk.idevid.hasIDevID();
       const info = await sdk.idevid.getIDevIDInfo();
       expect(typeof has.success).toBe('boolean');
       expect(typeof info.success).toBe('boolean');
       const answer = await openIDevID(page);
-      expect(rowsOf(answer)).toBe(0);
+      const key = info.success ? info.data?.keyInfo : undefined;
+      if (answer.ok && info.success) {
+        expect(rowsOf(answer)).toBe(key?.hasCertificate && key.certificateInfo ? 1 : 0);
+      }
       await expect(page.locator('tbody tr')).toHaveCount(1);
-      await expect(page.getByRole('cell', { name: 'No IDevID certificates found' })).toBeVisible();
+      if (rowsOf(answer) === 0) {
+        await expect(page.getByRole('cell', { name: 'No IDevID certificates found' })).toBeVisible();
+      } else {
+        await expect(page.getByRole('cell', { name: 'This node' })).toBeVisible();
+      }
     });
 
     // gap: should handle revoke certificate error: needs a certificate row to revoke from, and an injected revoke failure the real server does not produce on demand
