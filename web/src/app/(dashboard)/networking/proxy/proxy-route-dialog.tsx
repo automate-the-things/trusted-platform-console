@@ -75,9 +75,12 @@ export function ProxyRouteDialog(props: {
   const { open, mode, initial, saving, onCancel, onSave } = props;
   const [values, setValues] = React.useState<ProxyRouteFormValues>(initial);
 
-  React.useEffect(() => {
+  // Opening, or new initial values while open, refill the form during render.
+  const [filledFrom, setFilledFrom] = React.useState({ open, initial });
+  if (filledFrom.open !== open || filledFrom.initial !== initial) {
+    setFilledFrom({ open, initial });
     if (open) setValues(initial);
-  }, [open, initial]);
+  }
 
   const set =
     (field: keyof ProxyRouteFormValues) =>
