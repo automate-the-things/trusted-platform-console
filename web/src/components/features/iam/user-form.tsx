@@ -61,11 +61,14 @@ export function UserForm({
 
   const [errors, setErrors] = useState<Record<string, string>>({});
 
-  // A new user, or the dialog opening or closing, resets the form during
-  // render.
-  const [shown, setShown] = useState({ user, open });
-  if (shown.user !== user || shown.open !== open) {
-    setShown({ user, open });
+  // Another user, or the dialog opening or closing, resets the form during
+  // render. The same user handed in as a new object (the page re-renders
+  // after a refused update, or when the roles finish loading) keeps what
+  // was typed.
+  const userId = user?.id;
+  const [shown, setShown] = useState({ userId, isEdit, open });
+  if (shown.userId !== userId || shown.isEdit !== isEdit || shown.open !== open) {
+    setShown({ userId, isEdit, open });
     setFormData(userFields(user));
     setErrors({});
   }
@@ -87,7 +90,9 @@ export function UserForm({
       newErrors.password = 'Password is required';
     }
 
-    if (!isEdit && formData.password && formData.password.length < 8) {
+    // Editing may leave the password empty (it stays as it is), but a new
+    // one has the same minimum as at creation.
+    if (formData.password && formData.password.length < 8) {
       newErrors.password = 'Password must be at least 8 characters';
     }
 

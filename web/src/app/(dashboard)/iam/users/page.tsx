@@ -337,8 +337,8 @@ export default function UsersPage() {
         </Gated>
       </div>
 
-      {/* Stats Cards */}
-      <div className="grid gap-4 md:grid-cols-3">
+      {/* Stats Cards. No pending count: the server has no pending users. */}
+      <div className="grid gap-4 md:grid-cols-2">
         <Card>
           <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
             <CardTitle className="text-sm font-medium">Total Users</CardTitle>
@@ -357,16 +357,6 @@ export default function UsersPage() {
           <CardContent>
             <div className="text-2xl font-bold">
               {users?.filter((u) => u.status === 'active').length || 0}
-            </div>
-          </CardContent>
-        </Card>
-        <Card>
-          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-            <CardTitle className="text-sm font-medium">Pending Users</CardTitle>
-          </CardHeader>
-          <CardContent>
-            <div className="text-2xl font-bold">
-              {users?.filter((u) => u.status === 'pending').length || 0}
             </div>
           </CardContent>
         </Card>
