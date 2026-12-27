@@ -1,6 +1,6 @@
 # Attestation: engineering
 
-> **Status: NORMATIVE** · Scope: the attestation routes, SDK calls and limits in `web/src` · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: the attestation routes, SDK calls and limits in `web/src` · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
 Pages are under `web/src/app/(dashboard)/attestation/`, components under `web/src/components/features/attestation/`. Gating, dynamic routes and sign-in are common to all features: see [web/README.md](../../web/README.md). The design is in [architecture.md](architecture.md).
@@ -55,7 +55,9 @@ Three cards from the same component folder render on `/devices/[id]`:
 | 503 on a device report | "Reporting not configured" |
 | Any other failure of a device report | "Unavailable" |
 | 429 on the verdict poll, with a "missed verdicts" message | "Verdicts were missed", with **Resynchronize** |
-| Failed report list | "Device verdicts unavailable". The cards still render, and their counts are not a result |
+| Any other failure of the verdict poll | "Could not read the device verdicts". After missed verdicts, **Resynchronize** stays |
+| 503 on the report list | "Attestation reporting is not configured on this node: no device is being verified." The cards still render, and their counts are not a result |
+| Any other failure of the report list | "Device verdicts unavailable". The cards still render, and their counts are not a result |
 
 ## Known limits
 
@@ -63,7 +65,7 @@ Three cards from the same component folder render on `/devices/[id]`:
 - The event log on `/attestation/[id]` is one entry built from the quote.
 - Manifest status (archived after 30 days, else draft when unsigned, else active) and quote expiry (7 days) are computed in the browser.
 - **Create Manifest** on `/attestation/manifests` and the row icons on `/attestation/quotes` and `/attestation/eventlogs` have no handler.
-- `/attestation` has no sidebar entry.
+- `/attestation`, `/attestation/verdicts`, `/attestation/callers` and `/attestation/collect` have no sidebar entry. The last three are linked from `/attestation`.
 
 ## Tests
 
