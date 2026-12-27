@@ -70,6 +70,21 @@ function selectRows(...names: string[]) {
   for (const name of names) fireEvent.click(within(rowFor(name)).getByRole("checkbox", { name: "Select row" }));
 }
 
+// A dialog test needs one row at most. Each input event renders the whole page
+// again, so the other rows only cost CPU time, which a loaded machine has
+// little of: these tests wait on no timer, and one still ran past testTimeout.
+function listOnlyTheCompletedBackup() {
+  client.quicBaaSBackup.list.mockResolvedValue(ok({ backups: backups.slice(0, 1) }));
+}
+
+// The dialog around one of its fields. Role queries inside it do not compute
+// the accessible name of every control of the page.
+function dialogAround(field: HTMLElement) {
+  const dialog = field.closest<HTMLElement>('[role="dialog"]');
+  if (!dialog) throw new Error("the field is not in a dialog");
+  return within(dialog);
+}
+
 function stat(title: string): string {
   const card = screen.getByText(title).parentElement?.parentElement;
   return card?.querySelector(".text-2xl")?.textContent?.trim() ?? "";
@@ -143,11 +158,13 @@ describe("BackupPage", () => {
   });
 
   it("refuses to start a backup without a name", async () => {
+    listOnlyTheCompletedBackup();
     render(<BackupPage />);
     await screen.findByText("nightly-full");
     fireEvent.click(screen.getByRole("button", { name: /Create Backup/ }));
-    fireEvent.change(await screen.findByLabelText("Backup Name"), { target: { value: "   " } });
-    fireEvent.click(screen.getByRole("button", { name: "Start Backup" }));
+    const name = await screen.findByLabelText("Backup Name");
+    fireEvent.change(name, { target: { value: "   " } });
+    fireEvent.click(dialogAround(name).getByRole("button", { name: "Start Backup" }));
     await waitFor(() =>
       expect(toast).toHaveBeenCalledWith(expect.objectContaining({ title: "Validation error" })),
     );
@@ -155,13 +172,15 @@ describe("BackupPage", () => {
   });
 
   it("starts a backup with the name, description and compression the operator enters", async () => {
+    listOnlyTheCompletedBackup();
     render(<BackupPage />);
     await screen.findByText("nightly-full");
     fireEvent.click(screen.getByRole("button", { name: /Create Backup/ }));
-    fireEvent.change(await screen.findByLabelText("Backup Name"), { target: { value: "pre-deploy" } });
+    const name = await screen.findByLabelText("Backup Name");
+    fireEvent.change(name, { target: { value: "pre-deploy" } });
     fireEvent.change(screen.getByLabelText("Description (optional)"), { target: { value: "before v2" } });
     fireEvent.click(screen.getByLabelText("Enable compression"));
-    fireEvent.click(screen.getByRole("button", { name: "Start Backup" }));
+    fireEvent.click(dialogAround(name).getByRole("button", { name: "Start Backup" }));
     await waitFor(() =>
       expect(client.quicBaaSBackup.create).toHaveBeenCalledWith({
         name: "pre-deploy",
@@ -177,12 +196,14 @@ describe("BackupPage", () => {
   });
 
   it("sends a location and no tags when there is no description", async () => {
+    listOnlyTheCompletedBackup();
     render(<BackupPage />);
     await screen.findByText("nightly-full");
     fireEvent.click(screen.getByRole("button", { name: /Create Backup/ }));
-    fireEvent.change(await screen.findByLabelText("Backup Name"), { target: { value: "to-vault" } });
+    const name = await screen.findByLabelText("Backup Name");
+    fireEvent.change(name, { target: { value: "to-vault" } });
     fireEvent.change(screen.getByLabelText("Storage Location (optional)"), { target: { value: "vault/b" } });
-    fireEvent.click(screen.getByRole("button", { name: "Start Backup" }));
+    fireEvent.click(dialogAround(name).getByRole("button", { name: "Start Backup" }));
     await waitFor(() =>
       expect(client.quicBaaSBackup.create).toHaveBeenCalledWith({
         name: "to-vault",
@@ -195,12 +216,14 @@ describe("BackupPage", () => {
   });
 
   it("keeps the create dialog open when the backup is refused", async () => {
+    listOnlyTheCompletedBackup();
     client.quicBaaSBackup.create.mockResolvedValue(refused("quota exceeded"));
     render(<BackupPage />);
     await screen.findByText("nightly-full");
     fireEvent.click(screen.getByRole("button", { name: /Create Backup/ }));
-    fireEvent.change(await screen.findByLabelText("Backup Name"), { target: { value: "too-big" } });
-    fireEvent.click(screen.getByRole("button", { name: "Start Backup" }));
+    const name = await screen.findByLabelText("Backup Name");
+    fireEvent.change(name, { target: { value: "too-big" } });
+    fireEvent.click(dialogAround(name).getByRole("button", { name: "Start Backup" }));
     await waitFor(() =>
       expect(toast).toHaveBeenCalledWith(
         expect.objectContaining({ title: "Error creating backup", description: "quota exceeded" }),
@@ -250,12 +273,14 @@ describe("BackupPage", () => {
   });
 
   it("restores a backup with the target prefix and overwrite flag", async () => {
+    listOnlyTheCompletedBackup();
     render(<BackupPage />);
     await screen.findByText("nightly-full");
     fireEvent.click(within(rowFor("nightly-full")).getByRole("menuitem", { name: /Restore/ }));
-    fireEvent.change(await screen.findByLabelText("Target Prefix (optional)"), { target: { value: "restored/" } });
+    const prefix = await screen.findByLabelText("Target Prefix (optional)");
+    fireEvent.change(prefix, { target: { value: "restored/" } });
     fireEvent.click(screen.getByLabelText("Overwrite existing keys"));
-    fireEvent.click(screen.getByRole("button", { name: "Start Restore" }));
+    fireEvent.click(dialogAround(prefix).getByRole("button", { name: "Start Restore" }));
     await waitFor(() =>
       expect(client.quicBaaSBackup.restore).toHaveBeenCalledWith({
         backupId: "b-full",
@@ -268,11 +293,13 @@ describe("BackupPage", () => {
   });
 
   it("restores to the original location when no prefix is given, and reports a refusal", async () => {
+    listOnlyTheCompletedBackup();
     client.quicBaaSBackup.restore.mockResolvedValue(refused("backup corrupt"));
     render(<BackupPage />);
     await screen.findByText("nightly-full");
     fireEvent.click(within(rowFor("nightly-full")).getByRole("menuitem", { name: /Restore/ }));
-    fireEvent.click(await screen.findByRole("button", { name: "Start Restore" }));
+    const prefix = await screen.findByLabelText("Target Prefix (optional)");
+    fireEvent.click(dialogAround(prefix).getByRole("button", { name: "Start Restore" }));
     await waitFor(() =>
       expect(client.quicBaaSBackup.restore).toHaveBeenCalledWith({
         backupId: "b-full",
