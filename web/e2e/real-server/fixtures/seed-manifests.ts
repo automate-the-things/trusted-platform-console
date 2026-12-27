@@ -40,8 +40,9 @@ function storedManifest(entry: { id: string; hostId: string }) {
 
 /**
  * The env var the e2e platformd reads the seed directory from. Only a
- * platformd built with the e2e_seed tag (make web-e2e-platformd) reads it
- * (pkg/daemon/commands/attestation_seed_e2e.go); the production binary does not.
+ * platformd built from go-trusted-platform with the e2e_seed tag reads it
+ * (pkg/daemon/commands/attestation_seed_e2e.go); the released binary that
+ * scripts/core-pins.sh pins does not.
  */
 export const SEED_DIR_ENV = 'PLATFORMD_ATTESTATION_SEED_DIR';
 
