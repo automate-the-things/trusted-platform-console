@@ -1,6 +1,6 @@
 # TPM: engineering
 
-> **Status: NORMATIVE** · Scope: the TPM and vTPM runtime routes, SDK calls and limits in `web/src` · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: the TPM and vTPM runtime routes, SDK calls and limits in `web/src` · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
 Pages are under `web/src/app/(dashboard)/tpm/`. SDK access is through hooks such as `useTPM()`, `useTPMOps()` (`web/src/hooks/use-tpm-ops.ts`) and the hook in `web/src/hooks/use-vtpm-runtime.ts`. Gating, dynamic routes and sign-in are common to all features: see [web/README.md](../../web/README.md).
@@ -53,14 +53,15 @@ The console fixes two handles. All others come from the server or the user.
 ## Error semantics
 
 - `/tpm/quote` reads the `error` of each response and shows its message. How the SDK reports a refusal is in [web/README.md](../../web/README.md).
+- `/tpm/nvram` checks `success` and `error` of each read, define, write and undefine. A refusal shows the server's message, and the dialog stays open with its input.
+- `/tpm/nvram` and `/tpm/seal` encode text as UTF-8. `web/src/lib/base64-text.ts` decodes strictly: bytes that are not UTF-8 are shown as hex, never replaced. For an NV index it leaves out trailing `0xFF` bytes, then trailing `0x00` bytes.
 - `/tpm/keys` leaves out a key that is not offered or that cannot be read. It shows its "not enabled" notice only when none of the four key reads is offered.
 
 ## Known limits
 
-- `/tpm/nvram` and `/tpm/seal` encode text with `btoa`, which throws on characters outside Latin-1.
-- `/tpm/nvram` cuts text to the index size. The write dialog says so.
+- `/tpm/nvram` writes only the bytes of the text, from the start of the index. What the server leaves in the rest of the index is not verified: after a shorter text replaces a longer one, bytes of the longer one can remain.
 - The unseal form has no PCR list. It uses the selection from the **Seal Data** tab.
-- `/tpm/eventlog` does not parse the log. It shows the first 200 entries when the server sends parsed ones.
+- `/tpm/eventlog` does not parse the log. It shows every entry when the server sends parsed ones.
 - The page offers no delete for the AK, and `/tpm/lockout` offers no reset.
 - The sidebar opens `/tpm/vtpm/__placeholder__`, which renders with an empty bundle ID.
 
