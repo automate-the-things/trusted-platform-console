@@ -211,18 +211,18 @@ export default function ObjectStoragePage() {
   }, [bucketsResponse]);
 
   // Auto-select first bucket when buckets are loaded
-  React.useEffect(() => {
-    if (buckets.length > 0 && !selectedBucket) {
-      setSelectedBucket(buckets[0].name);
-    }
-  }, [buckets, selectedBucket]);
+  if (buckets.length > 0 && !selectedBucket) {
+    setSelectedBucket(buckets[0].name);
+  }
 
   // Update upload form bucket when selected bucket changes
-  React.useEffect(() => {
+  const [formBucketFor, setFormBucketFor] = React.useState(selectedBucket);
+  if (formBucketFor !== selectedBucket) {
+    setFormBucketFor(selectedBucket);
     if (selectedBucket) {
       setUploadFormData((prev) => ({ ...prev, bucket: selectedBucket }));
     }
-  }, [selectedBucket]);
+  }
 
   // Fetch objects for selected bucket
   const {
