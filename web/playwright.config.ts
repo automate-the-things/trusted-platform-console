@@ -7,7 +7,7 @@ import { defineConfig, devices } from '@playwright/test';
 export default defineConfig({
   testDir: './e2e',
   // e2e/real-server needs a real daemon and its own globalSetup: it runs
-  // only under playwright.real-server.config.ts (`make web-e2e`).
+  // only under playwright.real-server.config.ts (`npm run e2e:real-server`).
   testIgnore: ['**/real-server/**'],
   fullyParallel: true,
   forbidOnly: !!process.env.CI,
@@ -15,7 +15,10 @@ export default defineConfig({
   // Limit workers to prevent overwhelming the dev server
   // Using 1 worker to prevent resource contention and page.goto timeouts
   workers: 1,
-  reporter: process.env.CI ? 'github' : 'html',
+  // The JSON report is what scripts/check-e2e-ran.mjs counts (`npm run e2e`).
+  reporter: process.env.CI
+    ? [['github'], ['json', { outputFile: 'test-results/e2e-mocked.json' }]]
+    : [['html', { open: 'never' }], ['json', { outputFile: 'test-results/e2e-mocked.json' }]],
 
   use: {
     baseURL: 'http://localhost:3000',

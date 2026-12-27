@@ -1,7 +1,8 @@
-# Node modules (symlink to web/node_modules)
+# This test unit's own install (`npm ci` here, or `make deps` once the
+# Makefile lists it in WEB_TEST_UNITS).
 node_modules
 
-# Test artifacts
+# Test artifacts, and the JSON report scripts/check-e2e-ran.mjs reads
 test-results/
 playwright-report/
 
