@@ -1,4 +1,6 @@
 import { Page, BrowserContext } from '@playwright/test';
+import { offerServedCapabilities } from './capabilities-mock';
+import { serveAllPlaceholderPages } from './static-export';
 
 /**
  * Auth Setup Fixture for E2E Tests
@@ -66,6 +68,12 @@ export function createMockJWT(claims: JWTClaims): string {
 /**
  * Set JWT cookie in the browser context for authenticated testing.
  *
+ * A signed-in caller is what GET /api/v1/capabilities answers, so the
+ * context's pages also read the capabilities the released server offers
+ * (offerServedCapabilities); a spec narrows them with mockCapabilities.
+ * Links to detail pages land as they do on the production server
+ * (serveAllPlaceholderPages).
+ *
  * @param context - Playwright browser context
  * @param token - JWT token string
  * @param baseUrl - Base URL for the cookie domain
@@ -89,6 +97,8 @@ export async function setJWTCookie(
       expires: Math.floor(Date.now() / 1000) + 3600, // 1 hour
     },
   ]);
+  await offerServedCapabilities(context);
+  await serveAllPlaceholderPages(context);
 }
 
 /**

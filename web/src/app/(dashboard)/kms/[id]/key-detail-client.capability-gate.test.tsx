@@ -145,6 +145,21 @@ describe('KeyDetailPage capability gate', () => {
     expect(kms.deleteKey).not.toHaveBeenCalled();
   });
 
+  it('reports a confirmed delete as a delete', async () => {
+    kms.deleteKey.mockResolvedValue({ success: true, data: {} });
+    await renderLoaded();
+    await act(async () => {
+      fireEvent.click(button('Delete'));
+    });
+    expect(kms.deleteKey).toHaveBeenCalledWith({ keyId: 'key-one' });
+    expect(toast).toHaveBeenCalledWith(
+      expect.objectContaining({ description: 'Key deleted successfully' }),
+    );
+    expect(toast).not.toHaveBeenCalledWith(
+      expect.objectContaining({ description: expect.stringMatching(/disabled/i) }),
+    );
+  });
+
   it('offers every control when the server does', async () => {
     await renderLoaded();
     expect(kms.getKey).toHaveBeenCalled();
