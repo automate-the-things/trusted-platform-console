@@ -39,6 +39,11 @@ export default function MembersPage() {
     [tenantId, canListRoles],
     { enabled: canListRoles },
   );
+  // #27: a member's role may arrive as a role ID; show the role's name.
+  const roleNameById = React.useMemo(
+    () => new Map((rolesData?.roles ?? []).filter((r) => r.id && r.name).map((r) => [r.id, r.name])),
+    [rolesData],
+  );
   const roleNames = React.useMemo(
     () => (rolesData?.roles ?? []).map((r) => r.name).filter((name): name is string => !!name),
     [rolesData],
@@ -67,10 +72,11 @@ export default function MembersPage() {
         email: user.email,
         name: user.name || user.email,
       },
-      role: (user.roles?.[0] || "viewer") as TenantRole,
+      // A role outside the four built-in ones is shown by name; the editor handles it.
+      role: (roleNameById.get(user.roles?.[0] ?? "") ?? (user.roles?.[0] || "viewer")) as TenantRole,
       joinedAt: user.createdAt || new Date().toISOString(),
     }));
-  }, [usersResponse]);
+  }, [usersResponse, roleNameById]);
 
   const error = apiError ? apiError.message : null;
 

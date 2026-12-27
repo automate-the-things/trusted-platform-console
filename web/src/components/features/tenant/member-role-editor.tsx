@@ -51,6 +51,14 @@ const roleConfig: Record<TenantRole, { label: string; description: string; icon:
 
 const roles: TenantRole[] = ["owner", "admin", "member", "viewer"];
 
+/** A tenant may define roles beyond the four built-in ones; those show by name. */
+function roleDisplay(role: string): { label: string; icon: typeof Crown } {
+  if (Object.prototype.hasOwnProperty.call(roleConfig, role)) {
+    return roleConfig[role as TenantRole];
+  }
+  return { label: role, icon: User };
+}
+
 /** The tenant role assign op the role control calls (#2033). */
 const ASSIGN_ROLE_OP = "POST /api/v1/iam/tenants/{tenant}/users/{id}/roles/{role}";
 
@@ -70,7 +78,7 @@ export function MemberRoleEditor({
     setOpen(false);
   };
 
-  const CurrentIcon = roleConfig[selectedRole].icon;
+  const { label: currentLabel, icon: CurrentIcon } = roleDisplay(selectedRole);
 
   return (
     <Popover open={open} onOpenChange={setOpen}>
@@ -87,7 +95,7 @@ export function MemberRoleEditor({
         >
           <span className="flex items-center gap-2">
             <CurrentIcon className="h-4 w-4" />
-            {roleConfig[selectedRole].label}
+            {currentLabel}
           </span>
           <ChevronsUpDown className="ml-2 h-4 w-4 shrink-0 opacity-50" />
         </Button>
