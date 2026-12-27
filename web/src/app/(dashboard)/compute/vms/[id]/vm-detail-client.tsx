@@ -54,7 +54,9 @@ export default function VMDetailPage() {
   const router = useRouter();
   const vmId = resolveDynamicId(params, pathname, 'vms');
   const [vm, setVM] = useState<(VM & { status: ReturnType<typeof vmStatus> }) | null>(null);
-  const [loadError, setLoadError] = useState<string | null>(null);
+  const [readError, setLoadError] = useState<string | null>(null);
+  // A page with no VM ID in its address reads nothing and says so.
+  const loadError = vmId ? readError : 'No VM ID in the address';
   // Set when the server answers that compute is not configured on this node:
   // the page shows the unavailable state and stops polling GetVM.
   const [computeUnavailable, setComputeUnavailable] = useState(false);
@@ -91,53 +93,56 @@ export default function VMDetailPage() {
     setComputeUnavailable(true);
   };
 
-  const fetchVM = async () => {
-    if (!vmId) {
-      setLoadError('No VM ID in the address');
-      return;
-    }
-    // The server does not offer GetVM: no read, the page shows the reason.
-    if (!canGetVM) return;
+  // The reads set state only in their promise callbacks, once they answer.
+  const fetchVM = (): Promise<void> => {
+    // No VM ID (loadError says so), or the server does not offer GetVM: no
+    // read, the page shows the reason.
+    if (!vmId || !canGetVM) return Promise.resolve();
     vmReadInFlight.current = true;
-    try {
-      const response = await compute.getVM(vmId);
-      if (response.success === false && isServiceNotConfigured(response.error)) {
-        markComputeUnavailable();
-        return;
-      }
-      if (response.success === false || !response.data?.vm) {
-        setLoadError(loadErrorText(response.error ?? 'the control plane returned no VM'));
-        return;
-      }
-      const loaded: VM = response.data.vm;
-      // The server reports a suspended VM as VM_STATE_PAUSED (#2044).
-      const status = vmStatus(loaded.state);
-      setVM({ ...loaded, status: (status as string) === 'paused' ? 'suspended' : status });
-      setLoadError(null);
-    } catch (error) {
-      if (isServiceNotConfigured(error)) {
-        markComputeUnavailable();
-        return;
-      }
-      setLoadError(loadErrorText(error));
-    } finally {
-      vmReadInFlight.current = false;
-    }
+    const ask = async () => compute.getVM(vmId);
+    return ask()
+      .then((response) => {
+        if (response.success === false && isServiceNotConfigured(response.error)) {
+          markComputeUnavailable();
+          return;
+        }
+        if (response.success === false || !response.data?.vm) {
+          setLoadError(loadErrorText(response.error ?? 'the control plane returned no VM'));
+          return;
+        }
+        const loaded: VM = response.data.vm;
+        // The server reports a suspended VM as VM_STATE_PAUSED (#2044).
+        const status = vmStatus(loaded.state);
+        setVM({ ...loaded, status: (status as string) === 'paused' ? 'suspended' : status });
+        setLoadError(null);
+      })
+      .catch((error: unknown) => {
+        if (isServiceNotConfigured(error)) {
+          markComputeUnavailable();
+          return;
+        }
+        setLoadError(loadErrorText(error));
+      })
+      .finally(() => {
+        vmReadInFlight.current = false;
+      });
   };
 
-  const fetchSnapshots = async () => {
-    if (!vmId || !canListSnapshots) return;
-    try {
-      const response = await compute.listSnapshots(vmId);
-      if (response.success === false) {
-        setSnapshotsError(loadErrorText(response.error));
-        return;
-      }
-      setSnapshots(response.data?.snapshots ?? []);
-      setSnapshotsError(null);
-    } catch (error) {
-      setSnapshotsError(loadErrorText(error));
-    }
+  const fetchSnapshots = (): Promise<void> => {
+    if (!vmId || !canListSnapshots) return Promise.resolve();
+    const ask = async () => compute.listSnapshots(vmId);
+    return ask()
+      .then((response) => {
+        if (response.success === false) {
+          setSnapshotsError(loadErrorText(response.error));
+          return;
+        }
+        setSnapshots(response.data?.snapshots ?? []);
+        setSnapshotsError(null);
+      })
+      .catch((error: unknown) => {
+        setSnapshotsError(loadErrorText(error));
+      });
   };
 
   useEffect(() => {

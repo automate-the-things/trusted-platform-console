@@ -1198,7 +1198,8 @@ test.describe('Compute Management', () => {
 
       await page.goto('/compute/vms');
 
-      await expect(page.getByText(/compute is not available on this node/i)).toBeVisible();
+      // The SDK retries the 5xx read with backoff (about 9 s) before the page sees it
+      await expect(page.getByText(/compute is not available on this node/i)).toBeVisible({ timeout: 20000 });
       // No destructive error toast for the informational state.
       await expect(page.getByText(/failed to fetch vms/i)).not.toBeVisible();
     });
@@ -1218,7 +1219,8 @@ test.describe('Compute Management', () => {
 
       await page.goto('/compute/vms');
 
-      await expect(page.getByText(/failed to fetch vms/i).first()).toBeVisible();
+      // The SDK retries the 5xx read with backoff (about 9 s) before the page sees it
+      await expect(page.getByText(/failed to fetch vms/i).first()).toBeVisible({ timeout: 20000 });
       await expect(page.getByText(/compute is not available on this node/i)).not.toBeVisible();
     });
 
@@ -1239,7 +1241,8 @@ test.describe('Compute Management', () => {
 
       await page.goto('/compute/vms');
 
-      await expect(page.getByText(/failed to fetch vms/i).first()).toBeVisible();
+      // The SDK retries the 5xx read with backoff (about 9 s) before the page sees it
+      await expect(page.getByText(/failed to fetch vms/i).first()).toBeVisible({ timeout: 20000 });
       await expect(page.getByText(/compute is not available on this node/i)).not.toBeVisible();
     });
 
@@ -1254,7 +1257,8 @@ test.describe('Compute Management', () => {
 
       await page.goto('/compute/vms');
 
-      await expect(page.getByText(/failed to fetch vms/i).first()).toBeVisible();
+      // The SDK retries the 5xx read with backoff (about 9 s) before the page sees it
+      await expect(page.getByText(/failed to fetch vms/i).first()).toBeVisible({ timeout: 20000 });
       await expect(page.getByText(/compute is not available on this node/i)).not.toBeVisible();
     });
 
@@ -1328,7 +1332,8 @@ test.describe('Compute Management', () => {
 
       await page.goto('/compute/snapshots');
 
-      await expect(page.getByText(/compute is not available on this node/i)).toBeVisible();
+      // The SDK retries the 5xx read with backoff (about 9 s) before the page sees it
+      await expect(page.getByText(/compute is not available on this node/i)).toBeVisible({ timeout: 20000 });
       await expect(page.getByText(/error loading snapshots/i)).not.toBeVisible();
     });
 
@@ -1343,7 +1348,8 @@ test.describe('Compute Management', () => {
 
       await page.goto('/compute/snapshots');
 
-      await expect(page.getByText(/error loading snapshots/i).first()).toBeVisible();
+      // The SDK retries the 5xx read with backoff (about 9 s) before the page sees it
+      await expect(page.getByText(/error loading snapshots/i).first()).toBeVisible({ timeout: 20000 });
       await expect(page.getByText(/compute is not available on this node/i)).not.toBeVisible();
     });
   });
@@ -1405,7 +1411,7 @@ test.describe('Compute Management', () => {
       await page.goto('/compute/vms');
 
       // Wait for table to load
-      await expect(page.getByRole('cell', { name: 'Stopped-VM' })).toBeVisible();
+      await expect(page.getByRole('cell', { name: 'Stopped-VM', exact: true })).toBeVisible();
 
       // Click on actions menu button (the button in the row)
       await page.getByRole('row', { name: /stopped-vm/i }).getByRole('button').click();
@@ -1426,7 +1432,7 @@ test.describe('Compute Management', () => {
       await page.goto('/compute/vms');
 
       // Wait for table to load
-      await expect(page.getByRole('cell', { name: 'Running-VM' })).toBeVisible();
+      await expect(page.getByRole('cell', { name: 'Running-VM', exact: true })).toBeVisible();
 
       // Click on actions menu button
       await page.getByRole('row', { name: /running-vm/i }).getByRole('button').click();
@@ -1447,7 +1453,7 @@ test.describe('Compute Management', () => {
       await page.goto('/compute/vms');
 
       // Wait for table to load
-      await expect(page.getByRole('cell', { name: 'Reboot-VM' })).toBeVisible();
+      await expect(page.getByRole('cell', { name: 'Reboot-VM', exact: true })).toBeVisible();
 
       // Wait for action button to be enabled and click
       const actionButton = page.getByRole('row', { name: /reboot-vm/i }).getByRole('button');
@@ -1470,7 +1476,7 @@ test.describe('Compute Management', () => {
       await page.goto('/compute/vms');
 
       // Wait for table to load
-      await expect(page.getByRole('cell', { name: 'Delete-Me-VM' })).toBeVisible();
+      await expect(page.getByRole('cell', { name: 'Delete-Me-VM', exact: true })).toBeVisible();
 
       // Wait for action button to be enabled and click
       const actionButton = page.getByRole('row', { name: /delete-me-vm/i }).getByRole('button');
@@ -1573,7 +1579,8 @@ test.describe('Compute Management', () => {
 
       await page.goto('/compute/containers');
 
-      await expect(page.getByText(/compute is not available on this node/i)).toBeVisible();
+      // The SDK retries the 5xx read with backoff (about 9 s) before the page sees it
+      await expect(page.getByText(/compute is not available on this node/i)).toBeVisible({ timeout: 20000 });
       await expect(page.getByText(/failed to fetch containers/i)).not.toBeVisible();
     });
 
@@ -1586,7 +1593,7 @@ test.describe('Compute Management', () => {
       await page.goto('/compute/containers');
 
       // Wait for table to load
-      await expect(page.getByRole('cell', { name: 'Start-Container' })).toBeVisible();
+      await expect(page.getByRole('cell', { name: 'Start-Container', exact: true })).toBeVisible();
 
       // Click on actions menu button
       await page.getByRole('row', { name: /start-container/i }).getByRole('button').click();
@@ -1607,7 +1614,7 @@ test.describe('Compute Management', () => {
       await page.goto('/compute/containers');
 
       // Wait for table to load
-      await expect(page.getByRole('cell', { name: 'Stop-Container' })).toBeVisible();
+      await expect(page.getByRole('cell', { name: 'Stop-Container', exact: true })).toBeVisible();
 
       // Click on actions menu button
       await page.getByRole('row', { name: /stop-container/i }).getByRole('button').click();
@@ -1737,11 +1744,9 @@ test.describe('Compute Management', () => {
       // Wait for table to load
       await expect(page.getByText('Restore-Snapshot')).toBeVisible();
 
-      // Click on actions menu button
-      await page.getByRole('row', { name: /restore-snapshot/i }).getByRole('button').click();
-
-      // Click restore
-      await page.getByRole('menuitem', { name: /restore/i }).click();
+      // The row's Restore button asks for confirmation in a dialog.
+      await page.getByRole('button', { name: 'Restore Restore-Snapshot' }).click();
+      await page.getByRole('dialog', { name: 'Restore snapshot?' }).getByRole('button', { name: 'Restore', exact: true }).click();
 
       // Should show success message
       await expect(page.getByText(/restore.*initiated|restoring/i)).toBeVisible();
@@ -1762,11 +1767,9 @@ test.describe('Compute Management', () => {
       // Set up dialog handler for confirmation
       page.on('dialog', (dialog) => dialog.accept());
 
-      // Click on actions menu button
-      await page.getByRole('row', { name: /delete-snapshot/i }).getByRole('button').click();
-
-      // Click delete
-      await page.getByRole('menuitem', { name: /delete/i }).click();
+      // The row's Delete button asks for confirmation in a dialog.
+      await page.getByRole('button', { name: 'Delete Delete-Snapshot' }).click();
+      await page.getByRole('dialog', { name: 'Delete snapshot?' }).getByRole('button', { name: 'Delete', exact: true }).click();
 
       // Should show success message (toast has title and description, use exact match for title)
       await expect(page.getByText('Snapshot deleted', { exact: true })).toBeVisible();
@@ -1831,7 +1834,7 @@ test.describe('Compute Management', () => {
       await page.goto('/compute/vms');
 
       // Wait for table to load
-      await expect(page.getByRole('cell', { name: 'Error-VM' })).toBeVisible();
+      await expect(page.getByRole('cell', { name: 'Error-VM', exact: true })).toBeVisible();
 
       // Click on actions menu button
       await page.getByRole('row', { name: /error-vm/i }).getByRole('button').click();
@@ -1860,7 +1863,7 @@ test.describe('Compute Management', () => {
 
       // VM should still be visible after failed operation
       if (!foundError) {
-        await expect(page.getByRole('cell', { name: 'Error-VM' })).toBeVisible();
+        await expect(page.getByRole('cell', { name: 'Error-VM', exact: true })).toBeVisible();
       }
     });
 
@@ -1876,7 +1879,7 @@ test.describe('Compute Management', () => {
       await page.goto('/compute/containers');
 
       // Wait for table to load
-      await expect(page.getByRole('cell', { name: 'Error-Container' })).toBeVisible();
+      await expect(page.getByRole('cell', { name: 'Error-Container', exact: true })).toBeVisible();
 
       // Click on actions menu button
       await page.getByRole('row', { name: /error-container/i }).getByRole('button').click();
@@ -1905,7 +1908,7 @@ test.describe('Compute Management', () => {
 
       // Container should still be visible after failed operation
       if (!foundError) {
-        await expect(page.getByRole('cell', { name: 'Error-Container' })).toBeVisible();
+        await expect(page.getByRole('cell', { name: 'Error-Container', exact: true })).toBeVisible();
       }
     });
   });

@@ -1,10 +1,10 @@
 # Build output and dependencies: never committed (issue #1).
 # scripts/check-standalone.test.mjs checks that nothing tracked matches these.
 node_modules/
-cmd/platformctl/frontend/dist/*
-!cmd/platformctl/frontend/dist/.gitkeep
+cmd/platformctl/frontend/dist/
 web/.next/
 web/out/
+web/dist/
 playwright-report/
 test-results/
 # What build/web.mk writes: make dist, make e2e.

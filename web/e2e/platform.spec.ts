@@ -398,8 +398,8 @@ test.describe('Platform Management', () => {
       await expect(page.getByRole('heading', { name: /services/i })).toBeVisible();
       const initialCount = requestCount;
 
-      // Click refresh button
-      const refreshButton = page.getByRole('button', { name: /refresh/i });
+      // Click refresh button (exact: the Auto-refresh switch also matches /refresh/)
+      const refreshButton = page.getByRole('button', { name: 'Refresh', exact: true });
       await refreshButton.click();
 
       // Verify API was called again

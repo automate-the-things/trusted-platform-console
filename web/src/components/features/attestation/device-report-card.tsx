@@ -38,18 +38,23 @@ export function DeviceReportCard({ deviceId }: DeviceReportCardProps) {
   const [state, setState] = useState<DeviceReportState | null>(null);
   const [isRefreshing, setIsRefreshing] = useState(false);
 
-  const load = useCallback(async () => {
+  const read = useCallback(async (): Promise<DeviceReportState> => {
     try {
       const response = await attestation.getDeviceReport(deviceId);
-      setState(classifyDeviceReport(response));
+      return classifyDeviceReport(response);
     } catch (err) {
-      setState({ kind: 'error', message: err instanceof Error ? err.message : String(err) });
+      return { kind: 'error', message: err instanceof Error ? err.message : String(err) };
     }
   }, [attestation, deviceId]);
 
+  const load = useCallback(async () => {
+    setState(await read());
+  }, [read]);
+
+  // The state is set once the report is in, not in the effect body.
   useEffect(() => {
-    void load();
-  }, [load]);
+    void read().then(setState);
+  }, [read]);
 
   const handleRefresh = async () => {
     setIsRefreshing(true);
