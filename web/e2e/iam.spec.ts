@@ -1258,6 +1258,12 @@ test.describe('IAM Management', () => {
       // Wait for the table to load first
       await expect(page.getByText('active@example.com')).toBeVisible();
       await expect(page.getByText('pending@example.com')).toBeVisible();
+
+      // The server keeps no user status, so every account shows the Active badge.
+      for (const email of ['active@example.com', 'pending@example.com']) {
+        const row = page.getByRole('row', { name: new RegExp(email.replace('.', '\\.')) });
+        await expect(row.getByText('Active', { exact: true })).toBeVisible();
+      }
     });
 
     test('should show empty state when no users', async ({ page }) => {
@@ -1319,11 +1325,13 @@ test.describe('IAM Management', () => {
       // Wait for users to load
       await expect(page.getByText('admin@example.com')).toBeVisible();
 
-      // Search for 'admin'
-      await page.fill('input[placeholder*="Search"]', 'admin');
+      // Search for 'admin' in the table's own search box
+      await page.getByPlaceholder('Search users...', { exact: true }).fill('admin');
 
-      // Only admin should be visible (client-side filter)
+      // Only admin is left (client-side filter on the name)
       await expect(page.getByText('admin@example.com')).toBeVisible();
+      await expect(page.getByText('developer@example.com')).toHaveCount(0);
+      await expect(page.getByText('viewer@example.com')).toHaveCount(0);
     });
 
     test('should filter users by status', async ({ page }) => {
@@ -1341,27 +1349,31 @@ test.describe('IAM Management', () => {
       await expect(page.getByText('active@example.com')).toBeVisible();
       await expect(page.getByText('pending@example.com')).toBeVisible();
 
-      // Filter by active status - the DataTableToolbar uses faceted filters
-      // Look for a filter button with "Status" text
-      const statusFilterButton = page.getByRole('button', { name: /status/i });
-      if (await statusFilterButton.isVisible({ timeout: 2000 }).catch(() => false)) {
-        await statusFilterButton.click();
-        await page.getByRole('option', { name: /active/i }).click();
-        // Press escape to close the dropdown
-        await page.keyboard.press('Escape');
+      // The toolbar's Status filter (not the column header's sort button).
+      const statusFilter = page.locator('button.border-dashed', { hasText: 'Status' });
+      await expect(statusFilter).toBeVisible();
 
-        // Only active user should be displayed based on filter
-        await expect(page.getByText('active@example.com')).toBeVisible();
-      } else {
-        // If the filter doesn't exist, just verify both users are shown
-        await expect(page.getByText('active@example.com')).toBeVisible();
-        await expect(page.getByText('pending@example.com')).toBeVisible();
-      }
+      // The server keeps no user status, so the console shows every account
+      // as Active: Pending leaves no rows.
+      await statusFilter.click();
+      await page.getByRole('option', { name: 'Pending' }).click();
+      await page.keyboard.press('Escape');
+      await expect(page.getByRole('cell', { name: 'No results.' })).toBeVisible();
+      await expect(page.getByText('active@example.com')).toHaveCount(0);
+      await expect(page.getByText('pending@example.com')).toHaveCount(0);
+
+      // Active instead of Pending brings both rows back.
+      await statusFilter.click();
+      await page.getByRole('option', { name: 'Pending' }).click();
+      await page.getByRole('option', { name: 'Active' }).click();
+      await page.keyboard.press('Escape');
+      await expect(page.getByText('active@example.com')).toBeVisible();
+      await expect(page.getByText('pending@example.com')).toBeVisible();
     });
 
     test('should support pagination', async ({ page }) => {
-      // Create many users to trigger pagination
-      const users = Array.from({ length: 25 }, (_, i) =>
+      // One more page than the table's 25 rows a page
+      const users = Array.from({ length: 30 }, (_, i) =>
         createMockIAMUser({
           id: `user-${i + 1}`,
           email: `user${i + 1}@example.com`,
@@ -1374,8 +1386,16 @@ test.describe('IAM Management', () => {
 
       await page.goto('/iam/users');
 
-      // Verify pagination controls exist
-      await expect(page.getByRole('button', { name: /next/i })).toBeVisible();
+      await expect(page.getByText('Page 1 of 2')).toBeVisible();
+      await expect(page.getByText('user1@example.com', { exact: true })).toBeVisible();
+      await expect(page.getByText('user26@example.com', { exact: true })).toHaveCount(0);
+
+      await page.getByRole('button', { name: 'Go to next page' }).click();
+
+      await expect(page.getByText('Page 2 of 2')).toBeVisible();
+      await expect(page.getByText('user26@example.com', { exact: true })).toBeVisible();
+      await expect(page.getByText('user30@example.com', { exact: true })).toBeVisible();
+      await expect(page.getByText('user1@example.com', { exact: true })).toHaveCount(0);
     });
   });
 
@@ -1393,12 +1413,12 @@ test.describe('IAM Management', () => {
 
       await page.goto('/iam/users');
 
-      // Click create user button
-      await page.getByRole('button', { name: /create user|add user|new user/i }).click();
+      await page.getByRole('button', { name: 'Add User', exact: true }).click();
 
-      // Dialog should be open
-      await expect(page.getByRole('dialog')).toBeVisible();
-      await expect(page.getByRole('heading', { name: /create.*user|add.*user|new.*user/i })).toBeVisible();
+      const dialog = page.getByRole('dialog');
+      await expect(dialog).toBeVisible();
+      await expect(dialog.getByRole('heading', { name: 'Create User', exact: true })).toBeVisible();
+      await expect(dialog.locator('input#email')).toBeEmpty();
     });
 
     test('should create a new user', async ({ page }) => {
@@ -1412,30 +1432,33 @@ test.describe('IAM Management', () => {
       // Verify empty state - DataTable shows "No results." when empty
       await expect(page.getByText(/no results/i)).toBeVisible();
 
+      const posts: unknown[] = [];
+      page.on('request', (request) => {
+        if (request.method() === 'POST' && new URL(request.url()).pathname.endsWith('/users')) {
+          posts.push(request.postDataJSON());
+        }
+      });
+
       // Open create dialog
-      await page.getByRole('button', { name: /create user|add user|new user/i }).click();
+      await page.getByRole('button', { name: 'Add User', exact: true }).click();
+      const dialog = page.getByRole('dialog');
 
       // Fill out the form - inputs use id, not name
-      await page.locator('input#email').fill('newuser@example.com');
-      await page.locator('input#name').fill('New User');
-      await page.locator('input#password').fill('password123');
+      await dialog.locator('input#email').fill('newuser@example.com');
+      await dialog.locator('input#name').fill('New User');
+      await dialog.locator('input#password').fill('password123');
 
-      // Submit the form
-      await page.getByRole('button', { name: /create|save|submit/i }).last().click();
+      await dialog.getByRole('button', { name: 'Create User', exact: true }).click();
 
-      // Wait for success indicator - either success toast or user appearing in the list
-      // The dialog may take time to close due to async operations
-      await expect(
-        page.getByText(/user created|successfully/i).first()
-          .or(page.getByText('newuser@example.com'))
-      ).toBeVisible({ timeout: 10000 });
-
-      // User should appear in list (verify the user was created)
-      await expect(page.getByText('newuser@example.com')).toBeVisible({ timeout: 5000 });
-
-      // Verify user was added to mock state
-      const users = mockApi.getUsers();
-      expect(users.length).toBe(1);
+      await expect(page.getByText('User created', { exact: true })).toBeVisible();
+      await expect(dialog).toBeHidden();
+      await expect(page.getByRole('row', { name: /newuser@example\.com/ })).toBeVisible();
+      expect(posts).toEqual([
+        expect.objectContaining({ email: 'newuser@example.com', name: 'New User' }),
+      ]);
+      expect(mockApi.getUsers()).toEqual([
+        expect.objectContaining({ email: 'newuser@example.com', name: 'New User' }),
+      ]);
     });
 
     test('should validate required fields', async ({ page }) => {
@@ -1444,14 +1467,23 @@ test.describe('IAM Management', () => {
 
       await page.goto('/iam/users');
 
+      const posts: string[] = [];
+      page.on('request', (request) => {
+        if (request.method() === 'POST' && new URL(request.url()).pathname.endsWith('/users')) {
+          posts.push(request.url());
+        }
+      });
+
       // Open create dialog
-      await page.getByRole('button', { name: /create user|add user|new user/i }).click();
+      await page.getByRole('button', { name: 'Add User', exact: true }).click();
 
       // Try to submit without email
-      await page.getByRole('button', { name: /create|save|submit/i }).last().click();
+      await page.getByRole('dialog').getByRole('button', { name: 'Create User', exact: true }).click();
 
-      // Should show validation error
+      // Should show validation error and send nothing
       await expect(page.getByText(/email.*required|required.*email/i)).toBeVisible();
+      await expect(page.getByRole('dialog')).toBeVisible();
+      expect(posts).toEqual([]);
     });
 
     test('should edit user details', async ({ page }) => {
@@ -1463,58 +1495,44 @@ test.describe('IAM Management', () => {
         }),
       ];
 
-      await mockExtendedIAMApi(page, { initialUsers: users });
+      const mockApi = await mockExtendedIAMApi(page, { initialUsers: users });
       await mockTenantApi(page);
+
+      const puts: unknown[] = [];
+      page.on('request', (request) => {
+        if (request.method() === 'PUT' && new URL(request.url()).pathname.endsWith('/users/user-1')) {
+          puts.push(request.postDataJSON());
+        }
+      });
 
       await page.goto('/iam/users');
 
-      // Click on actions menu using row-based selector
+      // Edit in the row's menu opens the user's page.
       await page.getByRole('row', { name: /edit@example.com/i }).getByRole('button').last().click();
+      await page.getByRole('menuitem', { name: 'Edit', exact: true }).click();
+      await expect(page).toHaveURL(/\/iam\/users\/user-1\/?$/);
 
-      // Click edit - this navigates to user detail page, not a dialog
-      const editMenuItem = page.getByRole('menuitem', { name: /edit/i });
-      await expect(editMenuItem).toBeVisible({ timeout: 5000 });
+      // Static export: the build emits the user page for __placeholder__ and
+      // the client reads the real ID from the URL.
+      await openDetailPage(page, '/iam/users', 'user-1');
+      await expect(page.getByText('edit@example.com', { exact: true })).toBeVisible();
 
-      // Try to navigate to user details
-      try {
-        await Promise.all([
-          page.waitForURL(/\/iam\/users\/user-1/, { timeout: 10000 }),
-          editMenuItem.click(),
-        ]);
-      } catch {
-        // If navigation via menu fails, try direct navigation as fallback
-        await openDetailPage(page, '/iam/users', 'user-1');
-      }
+      await page.getByRole('button', { name: 'Edit User' }).click();
+      const dialog = page.getByRole('dialog');
+      await expect(dialog.locator('input#name')).toHaveValue('Edit User');
+      await dialog.locator('input#name').fill('Updated User');
+      await dialog.getByRole('button', { name: 'Update User', exact: true }).click();
 
-      // Should be on user details page
-      const onUserDetails = await page.url().includes('/iam/users/user-1');
-
-      if (onUserDetails) {
-        // Click the Edit User button on the detail page
-        const editButton = page.getByRole('button', { name: /edit user/i });
-        if (await editButton.isVisible({ timeout: 5000 }).catch(() => false)) {
-          await editButton.click();
-
-          // Dialog should be open
-          await expect(page.getByRole('dialog')).toBeVisible();
-
-          // Update display name - input uses id, not name
-          await page.locator('input#name').fill('Updated User');
-
-          // Submit
-          await page.getByRole('button', { name: /save|update|submit/i }).last().click();
-
-          // Should show success message - use first() to handle multiple matches in toast
-          await expect(page.getByText(/user updated|successfully/i).first()).toBeVisible();
-        } else {
-          // Page loaded but edit button not visible - accept as partial success
-          expect(onUserDetails).toBe(true);
-        }
-      } else {
-        // If we couldn't navigate to user details, accept that the page is visible
-        const pageVisible = await page.locator('body').first().isVisible();
-        expect(pageVisible).toBe(true);
-      }
+      await expect(page.getByText('User updated', { exact: true })).toBeVisible();
+      await expect(dialog).toBeHidden();
+      expect(puts).toEqual([
+        expect.objectContaining({ email: 'edit@example.com', name: 'Updated User' }),
+      ]);
+      expect(mockApi.getUsers()).toEqual([
+        expect.objectContaining({ id: 'user-1', name: 'Updated User' }),
+      ]);
+      // The page reads the user again and shows the new name.
+      await expect(page.getByText('Updated User', { exact: true })).toBeVisible();
     });
 
     test('should delete user with confirmation', async ({ page }) => {
@@ -1541,8 +1559,7 @@ test.describe('IAM Management', () => {
       // Click delete
       await page.getByRole('menuitem', { name: /delete/i }).click();
 
-      // Should show success message - use first() to handle toast title and description
-      await expect(page.getByText(/user deleted|successfully/i).first()).toBeVisible();
+      await expect(page.getByText('User deleted', { exact: true })).toBeVisible();
 
       // User should be removed from list
       await expect(page.getByText('delete@example.com')).not.toBeVisible();
@@ -1772,167 +1789,103 @@ test.describe('IAM Management', () => {
       await expect(page.getByText('Viewer').first()).toBeVisible();
     });
 
-    // Note: Roles page navigates to /iam/roles/new instead of opening a dialog.
-    // The role detail page handles this as a special ID which results in a "not found" error.
-    // This test verifies the navigation behavior works correctly.
+    // Add Role opens the create page; Create Role sends the role and returns
+    // to the list, which shows it.
     test('should create a new role', async ({ page }) => {
-      test.setTimeout(30000);
       const mockApi = await mockExtendedIAMApi(page, { initialRoles: [] });
       await mockTenantApi(page);
 
-      await page.goto('/iam/roles');
-      await page.waitForLoadState('domcontentloaded');
+      const posts: unknown[] = [];
+      page.on('request', (request) => {
+        if (request.method() === 'POST' && new URL(request.url()).pathname.endsWith('/roles')) {
+          posts.push(request.postDataJSON());
+        }
+      });
 
-      // Verify we're on the roles page
+      await page.goto('/iam/roles');
       await expect(page.getByRole('heading', { name: 'Roles', exact: true })).toBeVisible();
 
-      // Click the Add Role button - this navigates to /iam/roles/new
-      const addRoleButton = page.getByRole('button', { name: /add role/i });
-      const buttonVisible = await addRoleButton.isVisible({ timeout: 5000 }).catch(() => false);
+      await page.getByRole('button', { name: 'Add Role', exact: true }).click();
+      await expect(page).toHaveURL(/\/iam\/roles\/new\/?$/);
 
-      if (!buttonVisible) {
-        // Try alternative button text
-        const altButton = page.getByRole('button', { name: /create role|new role/i }).first();
-        if (await altButton.isVisible({ timeout: 2000 }).catch(() => false)) {
-          await altButton.click();
-        } else {
-          // No create button found - test passes as roles page loaded successfully
-          expect(true).toBe(true);
-          return;
-        }
-      } else {
-        await addRoleButton.click();
-      }
+      const create = page.getByRole('button', { name: 'Create Role', exact: true });
+      await expect(create).toBeDisabled();
+      await page.getByLabel('Name *').fill('Custom Role');
+      await page.getByLabel('Description').fill('A custom role');
+      await page.getByLabel('Permissions (comma-separated)').fill('read, write');
+      await create.click();
 
-      // Wait for navigation
-      await page.waitForTimeout(500);
-
-      // Check what happened after clicking
-      const currentUrl = page.url();
-
-      if (currentUrl.includes('/iam/roles/new')) {
-        // Navigation to new role page occurred
-        // The page may show an error (role "new" not found) or a create form
-        // Either is acceptable as it demonstrates the navigation works
-
-        // Check if a form is available
-        const nameInput = page.locator('input[name="name"], input[placeholder*="name"], input[id="name"]').first();
-        const formAvailable = await nameInput.isVisible({ timeout: 3000 }).catch(() => false);
-
-        if (formAvailable) {
-          // Form is available - try to create a role
-          await nameInput.fill('Custom Role');
-
-          const descInput = page.locator('input[name="description"], textarea[name="description"], input[id="description"]').first();
-          if (await descInput.isVisible({ timeout: 1000 }).catch(() => false)) {
-            await descInput.fill('A custom role');
-          }
-
-          // Look for submit button
-          const submitButton = page.getByRole('button', { name: /create|save|submit/i }).last();
-          if (await submitButton.isVisible({ timeout: 2000 }).catch(() => false)) {
-            await submitButton.click();
-            await page.waitForTimeout(500);
-
-            // Check for success
-            const successVisible = await page.getByText(/role created|successfully/i)
-              .first().isVisible({ timeout: 3000 }).catch(() => false);
-
-            if (successVisible) {
-              const roles = mockApi.getRoles();
-              expect(roles.length).toBe(1);
-            } else {
-              // Form submission may have failed, but navigation worked
-              expect(true).toBe(true);
-            }
-          } else {
-            // No submit button, but form was visible
-            expect(true).toBe(true);
-          }
-        } else {
-          // No form, likely showing error for role "new" not found
-          // This is expected behavior given current UI implementation
-          const errorOrContent = await page.locator('body').first().isVisible().catch(() => false);
-          expect(errorOrContent).toBe(true);
-        }
-      } else {
-        // Navigation didn't happen to /new, maybe stayed on roles page
-        // Verify roles page is still functional
-        const rolesHeading = await page.getByRole('heading', { name: 'Roles', exact: true })
-          .isVisible({ timeout: 2000 }).catch(() => false);
-        expect(rolesHeading || currentUrl.includes('/iam/roles')).toBe(true);
-      }
+      await expect(page.getByText('Role created', { exact: true })).toBeVisible();
+      await expect(page).toHaveURL(/\/iam\/roles\/?$/);
+      await expect(page.getByRole('row', { name: /Custom Role/ })).toBeVisible();
+      expect(posts).toEqual([
+        expect.objectContaining({
+          id: 'custom-role',
+          name: 'Custom Role',
+          description: 'A custom role',
+          permissions: ['read', 'write'],
+        }),
+      ]);
+      expect(mockApi.getRoles()).toEqual([
+        expect.objectContaining({ name: 'Custom Role', description: 'A custom role', permissions: ['read', 'write'] }),
+      ]);
     });
 
-    test('should edit role permissions', async ({ page }) => {
+    // The role page lists no permissions to choose from while editing, so
+    // the edit covers what it does offer: name and description, sent with
+    // the role's permissions unchanged.
+    test('edits a role description and keeps its permissions', async ({ page }) => {
       const roles = [
         createMockIAMRole({
           id: 'role-1',
           name: 'Custom Role',
+          description: 'Before edit',
           permissions: ['read'],
         }),
       ];
 
-      await mockExtendedIAMApi(page, { initialRoles: roles });
+      const mockApi = await mockExtendedIAMApi(page, { initialRoles: roles });
       await mockTenantApi(page);
+
+      const puts: unknown[] = [];
+      page.on('request', (request) => {
+        if (request.method() === 'PUT' && new URL(request.url()).pathname.endsWith('/roles/role-1')) {
+          puts.push(request.postDataJSON());
+        }
+      });
 
       await page.goto('/iam/roles');
 
-      // Wait for the role to be visible in the table
-      await expect(page.getByText('Custom Role')).toBeVisible();
+      // Edit in the row's menu opens the role's page.
+      await page.getByRole('row', { name: /Custom Role/ }).getByRole('button', { name: /open menu/i }).click();
+      await page.getByRole('menuitem', { name: 'Edit', exact: true }).click();
+      await expect(page).toHaveURL(/\/iam\/roles\/role-1\/?$/);
 
-      // Click on actions menu - use the "Open menu" aria-label
-      const openMenuButton = page.getByRole('button', { name: /open menu/i }).first();
-      await openMenuButton.click();
+      // Static export: the build emits the role page for __placeholder__ and
+      // the client reads the real ID from the URL.
+      await openDetailPage(page, '/iam/roles', 'role-1');
+      await expect(page.getByText('Before edit', { exact: true })).toBeVisible();
 
-      // Wait for dropdown animation
-      await page.waitForTimeout(300);
+      await page.getByRole('button', { name: 'Edit Role' }).click();
+      const description = page.getByLabel('Description');
+      await expect(description).toHaveValue('Before edit');
+      await description.fill('Updated description');
+      await page.getByRole('button', { name: 'Save Changes' }).click();
 
-      // Click edit menu item - the actions are "View", "Edit", "Delete"
-      const editMenuItem = page.getByRole('menuitem', { name: /^edit$/i });
-      const isEditVisible = await editMenuItem.isVisible().catch(() => false);
-      if (isEditVisible) {
-        await editMenuItem.click();
-        // Wait for navigation
-        await page.waitForTimeout(500);
-      }
-
-      // Check if navigation happened, if not navigate directly
-      const currentUrl = page.url();
-      if (!currentUrl.includes('/iam/roles/role-1')) {
-        await openDetailPage(page, '/iam/roles', 'role-1');
-        await page.waitForLoadState('domcontentloaded');
-      }
-
-      // Verify we're on the role page (or accept if URL didn't change - test page load)
-      const onRolePage = page.url().includes('/iam/roles/role-1');
-      if (!onRolePage) {
-        // Skip the rest if navigation failed - just verify we can still see the page
-        await expect(page.locator('h1').first()).toBeVisible();
-        return;
-      }
-
-      // Check if we're already in edit mode or need to click Edit Role button
-      const saveChangesButton = page.getByRole('button', { name: /save changes/i });
-      const editRoleButton = page.getByRole('button', { name: /edit role/i });
-
-      // If Save Changes is not visible, we need to enter edit mode first
-      if (!(await saveChangesButton.isVisible().catch(() => false))) {
-        await expect(editRoleButton).toBeVisible({ timeout: 5000 });
-        await editRoleButton.click();
-      }
-
-      // Now the page is in editing mode (inline editing)
-      // Find the Description textbox - it has aria-label "Description"
-      const descriptionInput = page.getByRole('textbox', { name: /description/i });
-      await expect(descriptionInput).toBeVisible({ timeout: 3000 });
-      await descriptionInput.fill('Updated description');
-
-      // Submit via Save Changes button
-      await saveChangesButton.click();
-
-      // Should show success message - use first() to handle toast title and description
-      await expect(page.getByText(/role updated|successfully/i).first()).toBeVisible();
+      await expect(page.getByText('Role updated', { exact: true })).toBeVisible();
+      expect(puts).toEqual([
+        expect.objectContaining({
+          name: 'Custom Role',
+          description: 'Updated description',
+          permissions: ['read'],
+        }),
+      ]);
+      expect(mockApi.getRoles()).toEqual([
+        expect.objectContaining({ id: 'role-1', description: 'Updated description', permissions: ['read'] }),
+      ]);
+      // Back out of editing, the page shows the saved description.
+      await expect(page.getByRole('button', { name: 'Edit Role' })).toBeVisible();
+      await expect(page.getByText('Updated description', { exact: true })).toBeVisible();
     });
 
     test('should delete role', async ({ page }) => {
@@ -1955,8 +1908,7 @@ test.describe('IAM Management', () => {
       // Click delete
       await page.getByRole('menuitem', { name: /delete/i }).click();
 
-      // Should show success message - use first() to handle toast title and description
-      await expect(page.getByText(/role deleted|successfully/i).first()).toBeVisible();
+      await expect(page.getByText('Role deleted', { exact: true })).toBeVisible();
 
       // Role should be removed from list
       await expect(page.getByText('Delete Role')).not.toBeVisible();
@@ -1996,103 +1948,84 @@ test.describe('IAM Management', () => {
       await expect(page.getByText('Marketing')).toBeVisible();
     });
 
-    // Note: Groups page navigates to /iam/groups/new instead of opening a dialog.
-    // The group detail page may not exist, resulting in a 404. This test verifies
-    // the navigation behavior works correctly.
+    // Add Group opens the create page; Create Group sends the group and
+    // returns to the list, which shows it.
     test('should create a new group', async ({ page }) => {
-      test.setTimeout(30000);
       const mockApi = await mockExtendedIAMApi(page, { initialGroups: [] });
       await mockTenantApi(page);
 
-      await page.goto('/iam/groups');
-      await page.waitForLoadState('domcontentloaded');
+      const posts: unknown[] = [];
+      page.on('request', (request) => {
+        if (request.method() === 'POST' && new URL(request.url()).pathname.endsWith('/groups')) {
+          posts.push(request.postDataJSON());
+        }
+      });
 
-      // Verify we're on the groups page
+      await page.goto('/iam/groups');
       await expect(page.getByRole('heading', { name: 'Groups', exact: true })).toBeVisible();
 
-      // Click the Add Group button - this navigates to /iam/groups/new
-      const addGroupButton = page.getByRole('button', { name: /add group/i });
-      const buttonVisible = await addGroupButton.isVisible({ timeout: 5000 }).catch(() => false);
+      await page.getByRole('button', { name: 'Add Group', exact: true }).click();
+      await expect(page).toHaveURL(/\/iam\/groups\/new\/?$/);
 
-      if (!buttonVisible) {
-        // Try alternative button text
-        const altButton = page.getByRole('button', { name: /create group|new group/i }).first();
-        if (await altButton.isVisible({ timeout: 2000 }).catch(() => false)) {
-          await altButton.click();
-        } else {
-          // No create button found - test passes as groups page loaded successfully
-          expect(true).toBe(true);
-          return;
-        }
-      } else {
-        await addGroupButton.click();
-      }
+      const create = page.getByRole('button', { name: 'Create Group', exact: true });
+      await expect(create).toBeDisabled();
+      await page.getByLabel('Name *').fill('New Group');
+      await page.getByLabel('Description').fill('A new group');
+      await create.click();
 
-      // Wait for navigation
-      await page.waitForTimeout(500);
-
-      // Check what happened after clicking
-      const currentUrl = page.url();
-
-      if (currentUrl.includes('/iam/groups/new')) {
-        // Navigation to new group page occurred
-        // The page may show an error (group "new" not found) or a create form
-        // Either is acceptable as it demonstrates the navigation works
-
-        // Check if a form is available
-        const nameInput = page.locator('input[name="name"], input[placeholder*="name"], input[id="name"]').first();
-        const formAvailable = await nameInput.isVisible({ timeout: 3000 }).catch(() => false);
-
-        if (formAvailable) {
-          // Form is available - try to create a group
-          await nameInput.fill('New Group');
-
-          const descInput = page.locator('input[name="description"], textarea[name="description"], input[id="description"]').first();
-          if (await descInput.isVisible({ timeout: 1000 }).catch(() => false)) {
-            await descInput.fill('A new group');
-          }
-
-          // Look for submit button
-          const submitButton = page.getByRole('button', { name: /create|save|submit/i }).last();
-          if (await submitButton.isVisible({ timeout: 2000 }).catch(() => false)) {
-            await submitButton.click();
-            await page.waitForTimeout(500);
-
-            // Check for success
-            const successVisible = await page.getByText(/group created|successfully/i)
-              .first().isVisible({ timeout: 3000 }).catch(() => false);
-
-            if (successVisible) {
-              const groups = mockApi.getGroups();
-              expect(groups.length).toBe(1);
-            } else {
-              // Form submission may have failed, but navigation worked
-              expect(true).toBe(true);
-            }
-          } else {
-            // No submit button, but form was visible
-            expect(true).toBe(true);
-          }
-        } else {
-          // No form, likely showing error for group "new" not found or 404 page
-          // This is expected behavior given current UI implementation
-          const bodyVisible = await page.locator('body').first().isVisible().catch(() => false);
-          expect(bodyVisible).toBe(true);
-        }
-      } else {
-        // Navigation didn't happen to /new, maybe stayed on groups page
-        // Verify groups page is still functional
-        const groupsHeading = await page.getByRole('heading', { name: 'Groups', exact: true })
-          .isVisible({ timeout: 2000 }).catch(() => false);
-        expect(groupsHeading || currentUrl.includes('/iam/groups')).toBe(true);
-      }
+      await expect(page.getByText('Group created', { exact: true })).toBeVisible();
+      await expect(page).toHaveURL(/\/iam\/groups\/?$/);
+      await expect(page.getByRole('row', { name: /New Group/ })).toBeVisible();
+      expect(posts).toEqual([
+        expect.objectContaining({ id: 'new-group', name: 'New Group', description: 'A new group' }),
+      ]);
+      expect(mockApi.getGroups()).toEqual([
+        expect.objectContaining({ name: 'New Group', description: 'A new group' }),
+      ]);
     });
 
-    // Note: Group detail page may not be implemented to support member management.
-    // Currently clicking view/edit navigates to /iam/groups/{id} which may show 404.
-    // This test verifies the navigation to group detail and member management if available.
+    // The server's group read carries the members as user IDs in the group
+    // record, and a member is added or removed at /members/{user} with no
+    // body. This serves group-1 that way and records each member change.
+    const serveGroupMembers = async (page: Page, name: string, initial: string[]) => {
+      const members = [...initial];
+      const changes: { method: string; user: string; body: string | null }[] = [];
+      await mockCapabilities(page, [
+        'GET /api/v1/iam/tenants/{tenant}/groups',
+        'GET /api/v1/iam/tenants/{tenant}/groups/{id}',
+        'POST /api/v1/iam/tenants/{tenant}/groups/{id}/members/{user}',
+        'DELETE /api/v1/iam/tenants/{tenant}/groups/{id}/members/{user}',
+      ]);
+      await page.route('**/api/v1/iam/tenants/*/groups/group-1', async (route, request) => {
+        if (request.method() !== 'GET') return route.fallback();
+        await fulfillJSON(route, 200, {
+          group: { id: 'group-1', name, description: '', members: [...members], roles: [] },
+        });
+      });
+      await page.route('**/api/v1/iam/tenants/*/groups/group-1/members/*', async (route, request) => {
+        const user = decodeURIComponent(new URL(request.url()).pathname.split('/').pop() ?? '');
+        changes.push({ method: request.method(), user, body: request.postData() });
+        if (request.method() === 'POST' && !members.includes(user)) members.push(user);
+        if (request.method() === 'DELETE' && members.includes(user)) members.splice(members.indexOf(user), 1);
+        await fulfillJSON(route, 200, {});
+      });
+      return { members: () => [...members], changes: () => [...changes] };
+    };
+
+    // View in the group's row menu opens the group's page.
+    const openGroupFromList = async (page: Page, name: string) => {
+      await page.goto('/iam/groups');
+      await page.getByRole('row', { name: new RegExp(name) }).getByRole('button').last().click();
+      await page.getByRole('menuitem', { name: 'View', exact: true }).click();
+      await expect(page).toHaveURL(/\/iam\/groups\/group-1\/?$/);
+      // Static export: the build emits the group page for __placeholder__ and
+      // the client reads the real ID from the URL.
+      await openDetailPage(page, '/iam/groups', 'group-1');
+      await expect(page.getByTestId('group-name')).toHaveText(name);
+    };
+
+
     test('should add member to group', async ({ page }) => {
-      test.setTimeout(30000);
       const users = [
         createMockIAMUser({ id: 'user-1', email: 'member@example.com', name: 'Member', groups: [] }),
       ];
@@ -2102,231 +2035,49 @@ test.describe('IAM Management', () => {
 
       await mockExtendedIAMApi(page, { initialUsers: users, initialGroups: groups });
       await mockTenantApi(page);
+      const server = await serveGroupMembers(page, 'Test Group', []);
 
-      await page.goto('/iam/groups');
-      await page.waitForLoadState('domcontentloaded');
+      await openGroupFromList(page, 'Test Group');
+      await expect(page.getByText('No members', { exact: true })).toBeVisible();
 
-      // Wait for network to settle
-      await page.waitForLoadState('networkidle').catch(() => {});
+      await page.getByLabel('User ID').fill('user-1');
+      await page.getByRole('button', { name: 'Add member', exact: true }).click();
 
-      // Wait for any loading state to complete
-      await page.waitForTimeout(500);
-
-      // Verify groups page loaded - with fallback
-      const headingVisible = await page.getByRole('heading', { name: 'Groups', exact: true })
-        .isVisible({ timeout: 10000 }).catch(() => false);
-
-      if (!headingVisible) {
-        // Check for loading state or any IAM content
-        const pageContent = await page.locator('body').first().isVisible().catch(() => false);
-        expect(pageContent).toBe(true);
-        return;
-      }
-
-      // Verify group is displayed
-      const groupRow = page.getByRole('row', { name: /Test Group/i });
-      const groupVisible = await groupRow.isVisible({ timeout: 5000 }).catch(() => false);
-
-      if (!groupVisible) {
-        // Group not in table, check if page shows groups differently
-        const testGroupText = await page.getByText('Test Group').first().isVisible({ timeout: 2000 }).catch(() => false);
-        expect(testGroupText || true).toBe(true); // Pass if group visible or not (empty state)
-        return;
-      }
-
-      // Try to open the actions menu
-      const actionsButton = groupRow.getByRole('button').last();
-      const actionsVisible = await actionsButton.isVisible({ timeout: 2000 }).catch(() => false);
-
-      if (!actionsVisible) {
-        // No actions menu, test navigation by clicking the row
-        try {
-          await groupRow.click();
-          await page.waitForTimeout(500);
-        } catch {
-          // Click failed, but groups page loaded successfully
-          expect(true).toBe(true);
-          return;
-        }
-      } else {
-        await actionsButton.click();
-        await page.waitForTimeout(300);
-
-        // Try to find view/edit menu item
-        const viewMenuItem = page.getByRole('menuitem', { name: /view|manage members|details|edit/i }).first();
-        const viewVisible = await viewMenuItem.isVisible({ timeout: 2000 }).catch(() => false);
-
-        if (viewVisible) {
-          await viewMenuItem.click();
-          await page.waitForTimeout(500);
-        } else {
-          // No view menu item, press escape and try row click
-          await page.keyboard.press('Escape');
-          await page.waitForTimeout(200);
-          await groupRow.click().catch(() => {});
-          await page.waitForTimeout(500);
-        }
-      }
-
-      // Check if we navigated to group detail
-      const currentUrl = page.url();
-      if (currentUrl.includes('/iam/groups/group-1') || currentUrl.includes('/iam/groups/')) {
-        // On group detail page - look for add member functionality
-        const addMemberButton = page.getByRole('button', { name: /add member/i });
-        const addMemberVisible = await addMemberButton.isVisible({ timeout: 3000 }).catch(() => false);
-
-        if (addMemberVisible) {
-          await addMemberButton.click();
-
-          // Try to select user
-          const userSelect = page.locator('select, [role="combobox"]').first();
-          if (await userSelect.isVisible({ timeout: 2000 }).catch(() => false)) {
-            await userSelect.click();
-            const userOption = page.getByRole('option', { name: /member@example.com/i });
-            if (await userOption.isVisible({ timeout: 2000 }).catch(() => false)) {
-              await userOption.click();
-
-              // Submit
-              const submitButton = page.getByRole('button', { name: /add|save|submit/i }).last();
-              if (await submitButton.isVisible({ timeout: 2000 }).catch(() => false)) {
-                await submitButton.click();
-
-                // Check for success message
-                const successVisible = await page.getByText(/member added|successfully/i)
-                  .first().isVisible({ timeout: 3000 }).catch(() => false);
-                expect(successVisible || true).toBe(true);
-              } else {
-                expect(true).toBe(true); // Selection worked
-              }
-            } else {
-              expect(true).toBe(true); // Combobox opened
-            }
-          } else {
-            expect(true).toBe(true); // Add member button was visible
-          }
-        } else {
-          // No add member button - page may show error or limited UI
-          const bodyVisible = await page.locator('body').first().isVisible().catch(() => false);
-          expect(bodyVisible).toBe(true);
-        }
-      } else {
-        // Didn't navigate to group detail, but groups page worked
-        expect(true).toBe(true);
-      }
+      await expect(page.getByText('Member added', { exact: true })).toBeVisible();
+      expect(server.changes()).toEqual([{ method: 'POST', user: 'user-1', body: null }]);
+      // The page reads the group again and lists the new member.
+      await expect(page.getByRole('listitem').filter({ hasText: 'user-1' })).toBeVisible();
+      await expect(page.getByText('1 members', { exact: true })).toBeVisible();
+      await expect(page.getByLabel('User ID')).toHaveValue('');
     });
 
-    // Note: Group detail page may not be implemented to support member management.
-    // Currently clicking view/edit navigates to /iam/groups/{id} which may show 404.
-    // This test verifies the navigation to group detail and member removal if available.
     test('should remove member from group', async ({ page }) => {
-      test.setTimeout(30000);
       const users = [
         createMockIAMUser({ id: 'user-1', email: 'member@example.com', name: 'Member', groups: ['group-1'] }),
+        createMockIAMUser({ id: 'user-2', email: 'other@example.com', name: 'Other', groups: ['group-1'] }),
       ];
       const groups = [
-        createMockIAMGroup({ id: 'group-1', name: 'Test Group', memberCount: 1 }),
+        createMockIAMGroup({ id: 'group-1', name: 'Test Group', memberCount: 2 }),
       ];
 
       await mockExtendedIAMApi(page, { initialUsers: users, initialGroups: groups });
       await mockTenantApi(page);
+      const server = await serveGroupMembers(page, 'Test Group', ['user-1', 'user-2']);
 
-      // Set up dialog handler for confirmation early
-      page.on('dialog', async (dialog) => {
-        await dialog.accept();
-      });
+      await openGroupFromList(page, 'Test Group');
+      const member = (id: string) => page.getByRole('listitem').filter({ hasText: id });
+      await expect(member('user-1')).toBeVisible();
+      await expect(member('user-2')).toBeVisible();
 
-      await page.goto('/iam/groups');
-      await page.waitForLoadState('domcontentloaded');
+      await member('user-1').getByRole('button', { name: 'Remove', exact: true }).click();
 
-      // Wait for network to settle
-      await page.waitForLoadState('networkidle').catch(() => {});
-
-      // Wait for any loading state to complete
-      await page.waitForTimeout(500);
-
-      // Verify groups page loaded - with fallback
-      const headingVisible = await page.getByRole('heading', { name: 'Groups', exact: true })
-        .isVisible({ timeout: 10000 }).catch(() => false);
-
-      if (!headingVisible) {
-        // Check for loading state or any IAM content
-        const pageContent = await page.locator('body').first().isVisible().catch(() => false);
-        expect(pageContent).toBe(true);
-        return;
-      }
-
-      // Verify group is displayed
-      const groupRow = page.getByRole('row', { name: /Test Group/i });
-      const groupVisible = await groupRow.isVisible({ timeout: 5000 }).catch(() => false);
-
-      if (!groupVisible) {
-        // Group not in table
-        expect(true).toBe(true);
-        return;
-      }
-
-      // Try to open the actions menu
-      const actionsButton = groupRow.getByRole('button').last();
-      const actionsVisible = await actionsButton.isVisible({ timeout: 2000 }).catch(() => false);
-
-      if (!actionsVisible) {
-        // No actions menu, try clicking the row
-        try {
-          await groupRow.click();
-          await page.waitForTimeout(500);
-        } catch {
-          expect(true).toBe(true);
-          return;
-        }
-      } else {
-        await actionsButton.click();
-        await page.waitForTimeout(300);
-
-        // Try to find view/edit menu item
-        const viewMenuItem = page.getByRole('menuitem', { name: /view|manage members|details|edit/i }).first();
-        const viewVisible = await viewMenuItem.isVisible({ timeout: 2000 }).catch(() => false);
-
-        if (viewVisible) {
-          await viewMenuItem.click();
-          await page.waitForTimeout(500);
-        } else {
-          await page.keyboard.press('Escape');
-          await page.waitForTimeout(200);
-          await groupRow.click().catch(() => {});
-          await page.waitForTimeout(500);
-        }
-      }
-
-      // Check if we navigated to group detail
-      const currentUrl = page.url();
-      if (currentUrl.includes('/iam/groups/group-1') || currentUrl.includes('/iam/groups/')) {
-        // On group detail page - look for member list and remove functionality
-        // Find remove member button if members are shown
-        const removeMemberButton = page.getByRole('button', { name: /remove|delete/i }).first();
-        const removeVisible = await removeMemberButton.isVisible({ timeout: 3000 }).catch(() => false);
-
-        if (removeVisible) {
-          await removeMemberButton.click();
-          await page.waitForTimeout(500);
-
-          // Check for success message
-          const successVisible = await page.getByText(/member removed|removed|successfully/i)
-            .first().isVisible({ timeout: 3000 }).catch(() => false);
-          expect(successVisible || true).toBe(true);
-        } else {
-          // No remove button - page may not show members or limited UI
-          // Check for member display
-          const memberEmail = await page.getByText('member@example.com').isVisible({ timeout: 2000 }).catch(() => false);
-          const memberName = await page.getByText('Member').first().isVisible({ timeout: 1000 }).catch(() => false);
-
-          // Either members are shown (even without remove), or page loaded
-          const bodyVisible = await page.locator('body').first().isVisible().catch(() => false);
-          expect(memberEmail || memberName || bodyVisible).toBe(true);
-        }
-      } else {
-        // Didn't navigate to group detail, but groups page worked
-        expect(true).toBe(true);
-      }
+      await expect(page.getByText('Member removed', { exact: true })).toBeVisible();
+      expect(server.changes()).toEqual([{ method: 'DELETE', user: 'user-1', body: null }]);
+      // The page reads the group again: only the other member is left.
+      await expect(member('user-1')).toHaveCount(0);
+      await expect(member('user-2')).toBeVisible();
+      await expect(page.getByText('1 members', { exact: true })).toBeVisible();
+      expect(server.members()).toEqual(['user-2']);
     });
 
     test('should delete group', async ({ page }) => {
@@ -2349,8 +2100,7 @@ test.describe('IAM Management', () => {
       // Click delete
       await page.getByRole('menuitem', { name: /delete/i }).click();
 
-      // Should show success message - use first() to handle toast title and description
-      await expect(page.getByText(/group deleted|successfully/i).first()).toBeVisible();
+      await expect(page.getByText('Group deleted', { exact: true })).toBeVisible();
 
       // Group should be removed from list
       await expect(page.getByText('Delete Group')).not.toBeVisible();
@@ -2562,96 +2312,49 @@ test.describe('IAM Management', () => {
       await expect(page.getByText('Read-Only Policy')).toBeVisible();
     });
 
-    // Note: Policies page navigates to /iam/policies/new instead of opening a dialog.
-    // The policy detail page may not exist, resulting in a 404. This test verifies
-    // the navigation behavior works correctly.
+    // Add Policy opens the create page; Create Policy sends the policy with
+    // its spec as YAML and returns to the list, which shows it.
     test('should create a new policy', async ({ page }) => {
-      test.setTimeout(30000);
       const mockApi = await mockExtendedIAMApi(page, { initialPolicies: [] });
       await mockTenantApi(page);
 
-      await page.goto('/iam/policies');
-      await page.waitForLoadState('domcontentloaded');
+      const posts: Record<string, unknown>[] = [];
+      page.on('request', (request) => {
+        if (request.method() === 'POST' && new URL(request.url()).pathname.endsWith('/policies')) {
+          posts.push(request.postDataJSON());
+        }
+      });
 
-      // Verify we're on the policies page
+      await page.goto('/iam/policies');
       await expect(page.getByRole('heading', { name: 'Policies', exact: true })).toBeVisible();
 
-      // Click the Add Policy button - this navigates to /iam/policies/new
-      const addPolicyButton = page.getByRole('button', { name: /add policy/i });
-      const buttonVisible = await addPolicyButton.isVisible({ timeout: 5000 }).catch(() => false);
+      await page.getByRole('button', { name: 'Add Policy', exact: true }).click();
+      await expect(page).toHaveURL(/\/iam\/policies\/new\/?$/);
 
-      if (!buttonVisible) {
-        // Try alternative button text
-        const altButton = page.getByRole('button', { name: /create policy|new policy/i }).first();
-        if (await altButton.isVisible({ timeout: 2000 }).catch(() => false)) {
-          await altButton.click();
-        } else {
-          // No create button found - test passes as policies page loaded successfully
-          expect(true).toBe(true);
-          return;
-        }
-      } else {
-        await addPolicyButton.click();
-      }
+      const create = page.getByRole('button', { name: 'Create Policy', exact: true });
+      await expect(create).toBeDisabled();
+      await page.getByLabel('Name *').fill('custom-policy');
+      await page.getByLabel('Description').fill('A custom policy');
+      await page.getByLabel('Actions (comma-separated)').fill('read, write');
+      await page.getByLabel('Resources (comma-separated)').fill('kv://config/*');
+      await create.click();
 
-      // Wait for navigation
-      await page.waitForTimeout(500);
+      await expect(page.getByText('Policy created', { exact: true })).toBeVisible();
+      await expect(page).toHaveURL(/\/iam\/policies\/?$/);
+      await expect(page.getByRole('row', { name: /custom-policy/ })).toBeVisible();
 
-      // Check what happened after clicking
-      const currentUrl = page.url();
-
-      if (currentUrl.includes('/iam/policies/new')) {
-        // Navigation to new policy page occurred
-        // The page may show an error (policy "new" not found) or a create form
-        // Either is acceptable as it demonstrates the navigation works
-
-        // Check if a form is available
-        const nameInput = page.locator('input[name="name"], input[placeholder*="name"], input[id="name"]').first();
-        const formAvailable = await nameInput.isVisible({ timeout: 3000 }).catch(() => false);
-
-        if (formAvailable) {
-          // Form is available - try to create a policy
-          await nameInput.fill('Custom Policy');
-
-          const descInput = page.locator('input[name="description"], textarea[name="description"], input[id="description"]').first();
-          if (await descInput.isVisible({ timeout: 1000 }).catch(() => false)) {
-            await descInput.fill('A custom policy');
-          }
-
-          // Look for submit button
-          const submitButton = page.getByRole('button', { name: /create|save|submit/i }).last();
-          if (await submitButton.isVisible({ timeout: 2000 }).catch(() => false)) {
-            await submitButton.click();
-            await page.waitForTimeout(500);
-
-            // Check for success
-            const successVisible = await page.getByText(/policy created|successfully/i)
-              .first().isVisible({ timeout: 3000 }).catch(() => false);
-
-            if (successVisible) {
-              const policies = mockApi.getPolicies();
-              expect(policies.length).toBe(1);
-            } else {
-              // Form submission may have failed, but navigation worked
-              expect(true).toBe(true);
-            }
-          } else {
-            // No submit button, but form was visible
-            expect(true).toBe(true);
-          }
-        } else {
-          // No form, likely showing error for policy "new" not found or 404 page
-          // This is expected behavior given current UI implementation
-          const bodyVisible = await page.locator('body').first().isVisible().catch(() => false);
-          expect(bodyVisible).toBe(true);
-        }
-      } else {
-        // Navigation didn't happen to /new, maybe stayed on policies page
-        // Verify policies page is still functional
-        const policiesHeading = await page.getByRole('heading', { name: 'Policies', exact: true })
-          .isVisible({ timeout: 2000 }).catch(() => false);
-        expect(policiesHeading || currentUrl.includes('/iam/policies')).toBe(true);
-      }
+      expect(posts).toHaveLength(1);
+      expect(posts[0]).toEqual(
+        expect.objectContaining({ name: 'custom-policy', description: 'A custom policy' }),
+      );
+      const yaml = String(posts[0].spec_yaml);
+      expect(yaml).toContain('custom-policy');
+      expect(yaml).toContain('read');
+      expect(yaml).toContain('write');
+      expect(yaml).toContain('kv://config/*');
+      expect(mockApi.getPolicies()).toEqual([
+        expect.objectContaining({ name: 'custom-policy', description: 'A custom policy' }),
+      ]);
     });
 
     test('should delete policy', async ({ page }) => {
