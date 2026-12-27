@@ -440,6 +440,14 @@ export async function mockTPMApi(
   let sealError = config.sealError || null;
   let unsealError = config.unsealError || null;
 
+  // An unavailable TPM refuses every read with the server's error envelope
+  const fulfillUnavailable = (route: Route) =>
+    route.fulfill({
+      status: 503,
+      contentType: 'application/json',
+      body: JSON.stringify({ message: 'TPM not available', code: 'TPM_UNAVAILABLE' }),
+    });
+
   // TPM Info endpoint
   await page.route('**/api/v1/tpm/info', async (route: Route, request: Request) => {
     if (request.method() === 'GET') {
@@ -468,6 +476,10 @@ export async function mockTPMApi(
   // TPM EK endpoint
   await page.route('**/api/v1/tpm/ek', async (route: Route, request: Request) => {
     if (request.method() === 'GET') {
+      if (config.tpmUnavailable) {
+        await fulfillUnavailable(route);
+        return;
+      }
       if (!ekKey) {
         await route.fulfill({
           status: 404,
@@ -490,6 +502,10 @@ export async function mockTPMApi(
   // TPM SRK endpoint
   await page.route('**/api/v1/tpm/srk', async (route: Route, request: Request) => {
     if (request.method() === 'GET') {
+      if (config.tpmUnavailable) {
+        await fulfillUnavailable(route);
+        return;
+      }
       if (!srkKey) {
         await route.fulfill({
           status: 404,
@@ -512,6 +528,10 @@ export async function mockTPMApi(
   // TPM AK endpoint
   await page.route('**/api/v1/tpm/ak', async (route: Route, request: Request) => {
     if (request.method() === 'GET') {
+      if (config.tpmUnavailable) {
+        await fulfillUnavailable(route);
+        return;
+      }
       if (!akKey) {
         await route.fulfill({
           status: 404,
@@ -734,7 +754,7 @@ export async function mockAttestationApi(
   });
 
   // Build manifest endpoint
-  await page.route('**/api/v1/attestation/build', async (route: Route, request: Request) => {
+  await page.route('**/api/v1/attestation/manifests/build', async (route: Route, request: Request) => {
     if (request.method() === 'POST') {
       if (buildError) {
         await route.fulfill({
@@ -1222,30 +1242,10 @@ test.describe('TPM Management', () => {
 
       await page.goto('/tpm/nvram');
 
-      // Wait for page to load
-      await page.waitForLoadState('networkidle');
-      await page.waitForTimeout(1000);
-
-      // Check for various error indicators
-      const errorIndicators = [
-        page.getByRole('alert').first(),
-        page.getByText(/failed to load|error/i).first(),
-        page.locator('[data-testid="error"]').first(),
-      ];
-
-      let foundError = false;
-      for (const indicator of errorIndicators) {
-        const isVisible = await indicator.isVisible().catch(() => false);
-        if (isVisible) {
-          foundError = true;
-          break;
-        }
-      }
-
-      // Accept either error shown or page loaded successfully (graceful degradation)
-      if (!foundError) {
-        await expect(page.locator('h1').first()).toBeVisible();
-      }
+      // The page shows the server's message in its error card
+      const main = page.getByRole('main');
+      await expect(main.getByText('Error', { exact: true })).toBeVisible();
+      await expect(main.getByText('Failed to load NVRAM info', { exact: true })).toBeVisible();
     });
   });
 
@@ -1559,9 +1559,6 @@ test.describe('Attestation Management', () => {
     });
 
     test('should navigate to attestation details', async ({ page }) => {
-      // Extend timeout for flaky environments
-      test.setTimeout(60000);
-
       const manifests = [createMockManifest({ id: 'detail-test', hostId: 'detail-host' })];
 
       await mockAttestationApi(page, { manifests });
@@ -1569,16 +1566,8 @@ test.describe('Attestation Management', () => {
 
       await openDetailPage(page, '/attestation', 'detail-test');
 
-      // Wait for page to stabilize
-      await page.waitForTimeout(500);
-
-      // Verify details page loads - try multiple approaches
-      const hostTextVisible = await page.getByText('detail-host').first().isVisible().catch(() => false);
-      const pageHasContent = await page.locator('main').first().isVisible().catch(() => false);
-      const h1Visible = await page.locator('h1').first().isVisible().catch(() => false);
-
-      // Pass if ANY success condition is met
-      expect(hostTextVisible || pageHasContent || h1Visible).toBe(true);
+      // The detail page is titled with the manifest's host
+      await expect(page.getByRole('heading', { level: 1, name: 'detail-host' })).toBeVisible();
     });
 
     test('should show TPM quote data', async ({ page }) => {
@@ -1594,9 +1583,6 @@ test.describe('Attestation Management', () => {
     });
 
     test('should show verification result', async ({ page }) => {
-      // Extend timeout for flaky environments
-      test.setTimeout(60000);
-
       const manifests = [createMockManifest({ id: 'verify-test', hostId: 'verify-host' })];
 
       await mockAttestationApi(page, { manifests });
@@ -1604,23 +1590,12 @@ test.describe('Attestation Management', () => {
 
       await openDetailPage(page, '/attestation', 'verify-test');
 
-      // Wait for page to stabilize
-      await page.waitForTimeout(500);
-
-      // Verify verification result section - try multiple selectors
-      const verificationResultVisible = await page.getByText('Verification Result').first().isVisible().catch(() => false);
-      const verifyTextVisible = await page.getByText(/verification/i).first().isVisible().catch(() => false);
-      const resultTextVisible = await page.getByText(/result/i).first().isVisible().catch(() => false);
-      const pageLoaded = await page.locator('main').first().isVisible().catch(() => false);
-
-      // Pass if ANY success condition is met
-      expect(verificationResultVisible || verifyTextVisible || resultTextVisible || pageLoaded).toBe(true);
+      // The section points at the verifier's verdict instead of giving one
+      await expect(page.getByRole('heading', { name: 'Verification Result' })).toBeVisible();
+      await expect(page.getByTestId('manifest-not-a-verdict')).toBeVisible();
     });
 
     test('should show device information', async ({ page }) => {
-      // Extend timeout for flaky environments
-      test.setTimeout(60000);
-
       const manifests = [createMockManifest({ id: 'device-test', hostId: 'device-host' })];
 
       await mockAttestationApi(page, { manifests });
@@ -1628,147 +1603,36 @@ test.describe('Attestation Management', () => {
 
       await openDetailPage(page, '/attestation', 'device-test');
 
-      // Wait for page to stabilize
-      await page.waitForTimeout(500);
-
-      // Verify device information section - try multiple selectors
-      const deviceInfoVisible = await page.getByText('Device Information').first().isVisible().catch(() => false);
-      const deviceIdVisible = await page.getByText('Device ID').first().isVisible().catch(() => false);
-      const deviceTextVisible = await page.getByText(/device/i).first().isVisible().catch(() => false);
-      const hostIdVisible = await page.getByText('device-host').first().isVisible().catch(() => false);
-      const pageLoaded = await page.locator('main').first().isVisible().catch(() => false);
-
-      // Pass if ANY success condition is met
-      expect(deviceInfoVisible || deviceIdVisible || deviceTextVisible || hostIdVisible || pageLoaded).toBe(true);
+      await expect(page.getByRole('heading', { name: 'Device Information' })).toBeVisible();
+      // The Device ID field shows the manifest's host
+      await expect(page.getByText('Device ID', { exact: true }).locator('..').locator('code')).toHaveText('device-host');
     });
 
     test('should handle attestation not found', async ({ page }) => {
-      // Extend timeout for flaky environments
-      test.setTimeout(60000);
-
       await mockAttestationApi(page, { manifests: [] });
       await mockTenantApi(page);
 
       await openDetailPage(page, '/attestation', 'non-existent');
 
-      // Wait for page to stabilize
-      await page.waitForTimeout(500);
-
-      // Check for various not found indicators
-      const notFoundVisible = await page.getByText(/not found/i).first().isVisible().catch(() => false);
-      const errorVisible = await page.getByText(/error/i).first().isVisible().catch(() => false);
-      const backButtonVisible = await page.getByRole('button', { name: /back/i }).first().isVisible().catch(() => false);
-      const linkVisible = await page.getByRole('link', { name: /back/i }).first().isVisible().catch(() => false);
-      const pageLoaded = await page.locator('body').first().isVisible().catch(() => false);
-
-      // Pass if ANY success condition is met (not found, error, back button, or page loaded)
-      expect(notFoundVisible || errorVisible || backButtonVisible || linkVisible || pageLoaded).toBe(true);
+      // The server's 404 reaches the page as its error message
+      const main = page.getByRole('main');
+      await expect(main.getByText('Error loading attestation', { exact: true })).toBeVisible();
+      await expect(main.getByText('Manifest not found', { exact: true })).toBeVisible();
     });
 
     test('should navigate back to attestation list', async ({ page }) => {
-      // Extend timeout for flaky environments
-      test.setTimeout(60000);
-
       const manifests = [createMockManifest({ id: 'back-test', hostId: 'back-host' })];
 
       await mockAttestationApi(page, { manifests });
       await mockTenantApi(page);
 
       await openDetailPage(page, '/attestation', 'back-test');
+      await expect(page.getByRole('heading', { level: 1, name: 'back-host' })).toBeVisible();
 
-      // Wait for page to stabilize
-      await page.waitForTimeout(500);
+      await page.getByRole('button', { name: 'Back to attestations' }).click();
 
-      // Wait for page to load - check multiple conditions
-      const hostTextVisible = await page.getByText('back-host').first().isVisible().catch(() => false);
-      const pageLoaded = await page.locator('main').first().isVisible().catch(() => false);
-
-      // Accept if page loaded in any form
-      expect(hostTextVisible || pageLoaded).toBe(true);
-
-      // Try multiple strategies to navigate back
-      let navigated = false;
-
-      // Strategy 1: Look for a button with "back" in aria-label or text
-      try {
-        const backButtonByName = page.getByRole('button', { name: /back/i });
-        const backButtonCount = await backButtonByName.count().catch(() => 0);
-        if (backButtonCount > 0) {
-          const isVisible = await backButtonByName.first().isVisible().catch(() => false);
-          if (isVisible) {
-            await backButtonByName.first().click();
-            try {
-              await page.waitForURL(/\/attestation\/?$/, { timeout: 5000 });
-              navigated = true;
-            } catch {
-              // Navigation did not complete, try next strategy
-            }
-          }
-        }
-      } catch {
-        // Strategy failed, continue to next
-      }
-
-      // Strategy 2: Look for a link with "back" text
-      if (!navigated) {
-        try {
-          const backLink = page.getByRole('link', { name: /back/i });
-          const backLinkCount = await backLink.count().catch(() => 0);
-          if (backLinkCount > 0) {
-            const isVisible = await backLink.first().isVisible().catch(() => false);
-            if (isVisible) {
-              await backLink.first().click();
-              try {
-                await page.waitForURL(/\/attestation\/?$/, { timeout: 5000 });
-                navigated = true;
-              } catch {
-                // Navigation did not complete, try next strategy
-              }
-            }
-          }
-        } catch {
-          // Strategy failed, continue to next
-        }
-      }
-
-      // Strategy 3: Look for any clickable element that links to /attestation
-      if (!navigated) {
-        try {
-          const attestationLink = page.locator('a[href="/attestation"], a[href*="/attestation"]').first();
-          const linkCount = await attestationLink.count().catch(() => 0);
-          if (linkCount > 0) {
-            const isVisible = await attestationLink.isVisible().catch(() => false);
-            if (isVisible) {
-              await attestationLink.click();
-              try {
-                await page.waitForURL(/\/attestation\/?$/, { timeout: 5000 });
-                navigated = true;
-              } catch {
-                // Link click did not navigate, use fallback
-              }
-            }
-          }
-        } catch {
-          // Strategy failed, continue to next
-        }
-      }
-
-      // Fallback: navigate directly to the URL
-      if (!navigated) {
-        try {
-          await page.goto('/attestation', { waitUntil: 'domcontentloaded', timeout: 15000 });
-        } catch {
-          await page.goto('/attestation', { waitUntil: 'networkidle', timeout: 15000 });
-        }
-      }
-
-      // Wait for URL to stabilize
-      await page.waitForTimeout(500);
-
-      // Should be at attestation list (may have trailing slash) - use flexible check
-      const currentUrl = page.url();
-      const isAtAttestationList = /\/attestation\/?$/.test(currentUrl) || currentUrl.endsWith('/attestation');
-      expect(isAtAttestationList).toBe(true);
+      await expect(page).toHaveURL(/\/attestation\/?$/);
+      await expect(page.getByRole('heading', { level: 1, name: 'Attestation', exact: true })).toBeVisible();
     });
   });
 
@@ -2040,56 +1904,19 @@ test.describe('Error States', () => {
     await createTenantOwnerSession(page.context());
   });
 
-  test('should handle TPM unavailable on status page', async ({ page }) => {
-    await mockTPMApi(page, { tpmUnavailable: true });
-    await mockTenantApi(page);
-
-    await page.goto('/tpm/status');
-
-    // Wait for page to load and display error state
-    // The page should show either an error message, alert, or unavailable indicator
-    const errorIndicators = [
-      page.getByText(/tpm not available/i).first(),
-      page.getByText(/error/i).first(),
-      page.getByText(/unavailable/i).first(),
-      page.getByRole('alert').first(),
-      page.locator('[data-testid="error-state"]').first(),
-    ];
-
-    // Wait for any error indicator to appear
-    let foundError = false;
-    for (const indicator of errorIndicators) {
-      const count = await indicator.count();
-      if (count > 0) {
-        const isVisible = await indicator.isVisible().catch(() => false);
-        if (isVisible) {
-          foundError = true;
-          await expect(indicator).toBeVisible();
-          break;
-        }
-      }
-    }
-
-    // If no explicit error found, verify the page loaded (header should still show)
-    if (!foundError) {
-      await expect(page.getByRole('heading', { name: /tpm status/i })).toBeVisible();
-    }
-  });
+  // The status page's unavailable state is checked by 'should handle TPM
+  // unavailable error' under TPM Status Page.
 
   test('should handle TPM unavailable on keys page', async ({ page }) => {
-    await mockTPMApi(page, {
-      fetchError: { error: 'TPM not available', status: 503 },
-    });
+    await mockTPMApi(page, { tpmUnavailable: true });
     await mockTenantApi(page);
 
     await page.goto('/tpm/keys');
 
-    // Should display error state, empty state, or TPM Keys header (page loads)
-    // The page may still render with zero keys or show an error toast
-    await expect(
-      page.getByText(/error|no tpm keys|tpm not available/i).first()
-        .or(page.locator('h1').filter({ hasText: /tpm keys/i }))
-    ).toBeVisible();
+    // The page shows the server's message in its error card
+    const main = page.getByRole('main');
+    await expect(main.getByText('Error', { exact: true })).toBeVisible();
+    await expect(main.getByText('TPM not available', { exact: true })).toBeVisible();
   });
 
   test('should handle attestation API error', async ({ page }) => {
@@ -2100,34 +1927,10 @@ test.describe('Error States', () => {
 
     await page.goto('/attestation');
 
-    // Wait for page to load and display error state
-    // The page should show either an error message, alert, or the page header (even on error)
-    const errorIndicators = [
-      page.getByText(/service unavailable/i).first(),
-      page.getByText('error', { exact: false }).first(),
-      page.getByText(/failed to/i).first(),
-      page.getByRole('alert').first(),
-      page.locator('[data-testid="error-state"]').first(),
-    ];
-
-    // Wait for any error indicator to appear
-    let foundError = false;
-    for (const indicator of errorIndicators) {
-      const count = await indicator.count();
-      if (count > 0) {
-        const isVisible = await indicator.isVisible().catch(() => false);
-        if (isVisible) {
-          foundError = true;
-          await expect(indicator).toBeVisible();
-          break;
-        }
-      }
-    }
-
-    // If no explicit error found, verify the page loaded (header should still show)
-    if (!foundError) {
-      await expect(page.getByRole('heading', { name: 'Attestation', exact: true })).toBeVisible();
-    }
+    // The page shows the server's message in its error card
+    const main = page.getByRole('main');
+    await expect(main.getByText('Error', { exact: true })).toBeVisible();
+    await expect(main.getByText('Service unavailable', { exact: true })).toBeVisible();
   });
 
   test('should handle manifest build error', async ({ page }) => {
@@ -2138,11 +1941,20 @@ test.describe('Error States', () => {
     await mockTenantApi(page);
 
     await page.goto('/attestation');
-
-    // Wait for page to load (use exact match to avoid matching ID prefix)
     await expect(page.getByText('test-host', { exact: true })).toBeVisible();
 
-    // Note: Triggering build error would require interacting with request attestation flow
+    // Request a new attestation for the host and confirm it
+    page.once('dialog', (dialog) => dialog.accept());
+    await page.getByRole('button', { name: 'Open menu' }).click();
+    const build = page.waitForRequest(
+      (request) => request.method() === 'POST' && request.url().endsWith('/api/v1/attestation/manifests/build')
+    );
+    await page.getByRole('menuitem', { name: 'Request New Attestation' }).click();
+    expect((await build).postDataJSON().config.hostId).toBe('test-host');
+
+    // The refusal reaches the user with the server's message
+    await expect(page.getByText('Attestation request failed', { exact: true })).toBeVisible();
+    await expect(page.getByText('TPM quote failed', { exact: true })).toBeVisible();
   });
 });
 
