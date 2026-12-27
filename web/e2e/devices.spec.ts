@@ -58,18 +58,22 @@ test.describe('Devices Management', () => {
       await expect(page.getByRole('columnheader', { name: 'Status', exact: true })).toBeVisible();
       await expect(page.getByRole('columnheader', { name: /actions/i })).toBeVisible();
 
-      // Verify devices are displayed (model is used as display name)
-      await expect(page.getByText('Server-01')).toBeVisible();
-      await expect(page.getByText('VM-01')).toBeVisible();
+      // Verify devices are displayed (the serial is the display name)
+      await expect(page.getByText('SN-00000001')).toBeVisible();
+      await expect(page.getByText('SN-00000002')).toBeVisible();
     });
 
     test('should display device status badges correctly', async ({ page }) => {
-      // Note: SDK Device type does not have status field.
-      // The page hardcodes all devices to 'online' status during transformation.
-      // This test verifies that the UI displays the hardcoded status.
+      // The status derives from the lifecycle state and the heartbeat
+      // (src/lib/device-status.ts): a fresh heartbeat is Online, a stale
+      // one Offline, none Unknown.
       const devices = [
-        createMockDevice({ id: 1, model: 'Online-Device' }),
-        createMockDevice({ id: 2, model: 'Another-Device' }),
+        createMockDevice({ id: 1, model: 'Online-Device', last_heartbeat_at: new Date().toISOString() }),
+        createMockDevice({
+          id: 2,
+          model: 'Offline-Device',
+          last_heartbeat_at: new Date(Date.now() - 60 * 60_000).toISOString(),
+        }),
       ];
 
       await mockDeviceApi(page, { initialDevices: devices });
@@ -77,8 +81,10 @@ test.describe('Devices Management', () => {
 
       await page.goto('/devices');
 
-      // All devices should show as Online since status is hardcoded
-      await expect(page.locator('text=Online').first()).toBeVisible();
+      const online = page.getByRole('row').filter({ hasText: 'Online-Device' });
+      await expect(online.getByRole('cell', { name: 'Online', exact: true })).toBeVisible();
+      const offline = page.getByRole('row').filter({ hasText: 'Offline-Device' });
+      await expect(offline.getByRole('cell', { name: 'Offline', exact: true })).toBeVisible();
     });
 
     test('should display device type badges correctly', async ({ page }) => {
@@ -141,14 +147,15 @@ test.describe('Devices Management', () => {
 
       await page.goto('/devices');
 
-      // Wait for devices to load
-      await expect(page.getByText('Production-Server')).toBeVisible();
+      // Wait for devices to load (the serial is the display name)
+      await expect(page.getByText('PROD-001')).toBeVisible();
 
-      // Search for 'Production'
-      await page.fill('input[placeholder*="Search"]', 'Production');
+      // Search for 'PROD': the client-side filter matches the name and serial
+      await page.fill('input[placeholder*="Search"]', 'PROD');
 
-      // Only Production-Server should be visible (client-side filter)
-      await expect(page.getByText('Production-Server')).toBeVisible();
+      // Only PROD-001 should be visible
+      await expect(page.getByText('PROD-001')).toBeVisible();
+      await expect(page.getByText('DEV-001')).toBeHidden();
     });
 
     // Tests type filter functionality. Since SDK doesn't have device type,
@@ -302,13 +309,22 @@ test.describe('Devices Management', () => {
     });
 
     test('should display TPM status for devices', async ({ page }) => {
-      // Device with attestPub will show as having TPM with 'Unknown' manufacturer (SDK limitation)
-      // Device without attestPub will show 'No TPM'
+      // The SDK carries no TPM details: a device with attestPub shows its
+      // model as the TPM manufacturer, and 'Unknown' when it has no model.
+      // A device without attestPub shows 'No TPM'.
       const devices = [
         createMockDevice({
           id: 1,
-          model: 'TPM-Device',
+          serial: 'TPM-001',
+          model: 'TPM-Model',
           attest_pub: 'mock-attest-pub-key',
+        }),
+        createMockDevice({
+          id: 3,
+          serial: 'TPM-002',
+          attest_pub: 'mock-attest-pub-key',
+          // A fresh heartbeat makes the status Online, so 'Unknown' is the TPM cell.
+          last_heartbeat_at: new Date().toISOString(),
         }),
         createMockDevice({
           id: 2,
@@ -322,8 +338,10 @@ test.describe('Devices Management', () => {
 
       await page.goto('/devices');
 
-      // Device with attestPub should show 'Unknown' as manufacturer (SDK doesn't provide TPM details)
-      await expect(page.getByText('Unknown')).toBeVisible();
+      const withModel = page.getByRole('row').filter({ hasText: 'TPM-001' });
+      await expect(withModel.getByText('TPM-Model')).toBeVisible();
+      const withoutModel = page.getByRole('row').filter({ hasText: 'TPM-002' });
+      await expect(withoutModel.getByText('Unknown', { exact: true }).first()).toBeVisible();
 
       // Device without attestPub should show 'No TPM'
       await expect(page.getByText(/no tpm/i)).toBeVisible();
@@ -405,13 +423,10 @@ test.describe('Devices Management', () => {
 
       await openDetailPage(page, '/devices', '1');
 
-      // Verify device name in header (model is used as display name)
-      // Use locator('h1') to target only the main heading, avoiding strict mode violation
-      // when both h1 and h3 contain the same device name
-      await expect(page.locator('h1').filter({ hasText: /production-server/i })).toBeVisible();
-
-      // Verify device details are shown
-      await expect(page.getByText('SN-12345678')).toBeVisible();
+      // The serial is the device's name in the header; the model is shown
+      // in its own field.
+      await expect(page.getByRole('heading', { level: 1, name: 'SN-12345678' })).toBeVisible();
+      await expect(page.getByRole('textbox', { name: 'Model' })).toHaveValue('Production-Server');
     });
 
     test('should display TPM info tab', async ({ page }) => {
@@ -551,25 +566,24 @@ test.describe('Devices Management', () => {
       // Open register dialog
       await page.getByRole('button', { name: /register device/i }).click();
 
-      // Fill out the form
-      await page.getByPlaceholder('my-device').fill('New-Test-Device');
+      // Fill out the form: a device is registered by its serial alone
       await page.getByPlaceholder('SN123456789').fill('SN-NEW-12345');
 
       // Submit the form - use keyboard enter to avoid viewport issues
-      await page.keyboard.press('Enter');
+      await page.getByPlaceholder('SN123456789').press('Enter');
 
       // Should show success message
       await expect(page.getByText(/device registered successfully/i)).toBeVisible();
 
-      // Device should appear in list
-      await expect(page.getByText('New-Test-Device')).toBeVisible();
+      // Device should appear in list under its serial
+      await expect(page.getByRole('button', { name: 'SN-NEW-12345' })).toBeVisible();
 
       // Verify device was added to mock state
       const devices = mockApi.getDevices();
       expect(devices.length).toBe(1);
     });
 
-    test('should validate device name is required', async ({ page }) => {
+    test('should validate the serial number is required', async ({ page }) => {
       await mockDeviceApi(page, { initialDevices: [] });
       await mockTenantApi(page);
 
@@ -578,11 +592,11 @@ test.describe('Devices Management', () => {
       // Open register dialog
       await page.getByRole('button', { name: /register device/i }).click();
 
-      // Try to submit without name - use keyboard enter to avoid viewport issues
-      await page.keyboard.press('Enter');
+      // Try to submit without a serial - use keyboard enter to avoid viewport issues
+      await page.getByPlaceholder('SN123456789').press('Enter');
 
       // Should show validation error
-      await expect(page.getByText(/name is required/i)).toBeVisible();
+      await expect(page.getByText('Serial number is required')).toBeVisible();
     });
 
     test('should delete a device with confirmation', async ({ page }) => {
@@ -600,7 +614,7 @@ test.describe('Devices Management', () => {
       page.on('dialog', (dialog) => dialog.accept());
 
       // Click on actions menu using row-based selector
-      await page.getByRole('row').filter({ hasText: 'Delete-Me' }).getByRole('button').click();
+      await page.getByRole('row').filter({ hasText: 'Delete-Me' }).getByRole('button', { name: /open menu/i }).click();
 
       // Click delete
       await page.getByRole('menuitem', { name: /delete/i }).click();
@@ -628,7 +642,7 @@ test.describe('Devices Management', () => {
       page.on('dialog', (dialog) => dialog.dismiss());
 
       // Click on actions menu using row-based selector
-      await page.getByRole('row').filter({ hasText: 'Keep-Me' }).getByRole('button').click();
+      await page.getByRole('row').filter({ hasText: 'Keep-Me' }).getByRole('button', { name: /open menu/i }).click();
 
       // Click delete
       await page.getByRole('menuitem', { name: /delete/i }).click();
@@ -667,7 +681,7 @@ test.describe('Devices Management', () => {
       await page.goto('/devices');
 
       // Click on actions menu using row-based selector
-      await page.getByRole('row').filter({ hasText: 'Toggle-Device' }).getByRole('button').click();
+      await page.getByRole('row').filter({ hasText: 'Toggle-Device' }).getByRole('button', { name: /open menu/i }).click();
 
       // Click disable device
       await page.getByRole('menuitem', { name: /disable device/i }).click();
@@ -778,10 +792,10 @@ test.describe('Devices Management', () => {
       await page.getByRole('button', { name: /register device/i }).click();
 
       // Fill out the form
-      await page.getByPlaceholder('my-device').fill('Duplicate-Device');
+      await page.getByPlaceholder('SN123456789').fill('SN-DUPLICATE');
 
       // Submit using keyboard to avoid viewport issues
-      await page.keyboard.press('Enter');
+      await page.getByPlaceholder('SN123456789').press('Enter');
 
       // Should show error
       await expect(page.getByText(/device already exists|failed to register/i)).toBeVisible();
@@ -802,7 +816,7 @@ test.describe('Devices Management', () => {
       page.on('dialog', (dialog) => dialog.accept());
 
       // Click on actions menu using row-based selector
-      await page.getByRole('row').filter({ hasText: 'Error-Delete' }).getByRole('button').click();
+      await page.getByRole('row').filter({ hasText: 'Error-Delete' }).getByRole('button', { name: /open menu/i }).click();
 
       // Click delete
       await page.getByRole('menuitem', { name: /delete/i }).click();
@@ -963,40 +977,30 @@ test.describe('Devices Management', () => {
       await mockTenantApi(page);
     });
 
-    test('should select device type', async ({ page }) => {
+    // The create contract stores the serial alone (#455): the form asks for
+    // no device type and no operator-typed TPM details.
+    test('should register by serial without a device type', async ({ page }) => {
       await page.goto('/devices');
 
       // Open register dialog
       await page.getByRole('button', { name: /register device/i }).click();
 
-      // Verify default is physical
-      const typeSelect = page.locator('[role="combobox"]').filter({ hasText: /physical device/i });
-      await expect(typeSelect).toBeVisible();
-
-      // Select virtual
-      await typeSelect.click();
-      await page.getByRole('option', { name: /virtual device/i }).click();
-
-      // Verify virtual is selected
-      await expect(page.locator('[role="combobox"]').filter({ hasText: /virtual device/i })).toBeVisible();
+      const dialog = page.getByRole('dialog');
+      await expect(dialog.getByPlaceholder('SN123456789')).toBeVisible();
+      await expect(dialog.getByRole('combobox')).toHaveCount(0);
     });
 
-    test('should fill TPM information', async ({ page }) => {
+    test('should not ask for TPM information', async ({ page }) => {
       await page.goto('/devices');
 
       // Open register dialog
       await page.getByRole('button', { name: /register device/i }).click();
 
-      // Fill device name first
-      await page.fill('input[placeholder="my-device"]', 'TPM-Test-Device');
-
-      // Fill TPM fields
-      await page.fill('input[placeholder*="Infineon"]', 'STMicroelectronics');
-      await page.fill('input[placeholder="2.0"]', '2.0');
-      await page.fill('input[placeholder="7.85"]', '8.0');
-
-      // Verify fields are filled
-      await expect(page.locator('input[placeholder*="Infineon"]')).toHaveValue('STMicroelectronics');
+      // The serial is the form's only field
+      const dialog = page.getByRole('dialog');
+      await expect(dialog.getByPlaceholder('SN123456789')).toBeVisible();
+      await expect(dialog.getByRole('textbox')).toHaveCount(1);
+      await expect(dialog.locator('input[placeholder*="Infineon"]')).toHaveCount(0);
     });
 
     test('should close dialog on cancel', async ({ page }) => {
@@ -1100,7 +1104,7 @@ test.describe('Device Profiles', () => {
 
       // Verify form fields - use input name for non-input fields
       await expect(page.getByLabel(/profile name/i)).toBeVisible();
-      await expect(page.getByLabel(/model/i)).toBeVisible();
+      await expect(page.getByRole('dialog').getByLabel(/model/i)).toBeVisible();
       // The Device Role is a Select component with role="combobox", find by the label text nearby
       await expect(page.getByText('Device Role')).toBeVisible();
       await expect(page.getByRole('combobox')).toBeVisible();
@@ -1123,7 +1127,7 @@ test.describe('Device Profiles', () => {
 
       // Fill out the form
       await page.getByLabel(/profile name/i).fill('New Test Profile');
-      await page.getByLabel(/model/i).fill('Test Model');
+      await page.getByRole('dialog').getByLabel(/model/i).fill('Test Model');
 
       // Select role - use combobox role for the Select component within the dialog
       const roleCombobox = page.getByRole('dialog').getByRole('combobox');
@@ -1212,7 +1216,7 @@ test.describe('Device Profiles', () => {
       page.on('dialog', (dialog) => dialog.accept());
 
       // Click on actions menu
-      await page.getByRole('row').filter({ hasText: 'Delete-Me-Profile' }).getByRole('button').click();
+      await page.getByRole('row').filter({ hasText: 'Delete-Me-Profile' }).getByRole('button', { name: /open menu/i }).click();
 
       // Click delete
       await page.getByRole('menuitem', { name: /delete/i }).click();
@@ -1240,7 +1244,7 @@ test.describe('Device Profiles', () => {
       await expect(page.getByText('Original-Profile')).toBeVisible();
 
       // Click on actions menu
-      await page.getByRole('row').filter({ hasText: 'Original-Profile' }).getByRole('button').click();
+      await page.getByRole('row').filter({ hasText: 'Original-Profile' }).getByRole('button', { name: /open menu/i }).click();
 
       // Click duplicate
       await page.getByRole('menuitem', { name: /duplicate/i }).click();
@@ -1337,7 +1341,7 @@ test.describe('Device Profiles', () => {
       await expect(page.getByText('Edit-Profile')).toBeVisible();
 
       // Click on actions menu
-      await page.getByRole('row').filter({ hasText: 'Edit-Profile' }).getByRole('button').click();
+      await page.getByRole('row').filter({ hasText: 'Edit-Profile' }).getByRole('button', { name: /open menu/i }).click();
 
       // Click edit profile
       await page.getByRole('menuitem', { name: /edit profile/i }).click();
@@ -1367,7 +1371,7 @@ test.describe('Device Profiles', () => {
       page.on('dialog', (dialog) => dialog.dismiss());
 
       // Click on actions menu
-      await page.getByRole('row').filter({ hasText: 'Keep-Profile' }).getByRole('button').click();
+      await page.getByRole('row').filter({ hasText: 'Keep-Profile' }).getByRole('button', { name: /open menu/i }).click();
 
       // Click delete
       await page.getByRole('menuitem', { name: /delete/i }).click();
@@ -1534,7 +1538,7 @@ test.describe('Device Profiles', () => {
       page.on('dialog', (dialog) => dialog.accept());
 
       // Click on actions menu
-      await page.getByRole('row').filter({ hasText: 'Error-Delete-Profile' }).getByRole('button').click();
+      await page.getByRole('row').filter({ hasText: 'Error-Delete-Profile' }).getByRole('button', { name: /open menu/i }).click();
 
       // Click delete
       await page.getByRole('menuitem', { name: /delete/i }).click();
@@ -3964,7 +3968,7 @@ test.describe('Device vTPM', () => {
       await expect(page.getByText('second-vtpm').first()).toBeVisible();
 
       // Click on actions menu for the second vTPM row
-      await page.getByRole('row').filter({ hasText: 'second-vtpm' }).getByRole('button').click();
+      await page.getByRole('row').filter({ hasText: 'second-vtpm' }).getByRole('button', { name: /open menu/i }).click();
 
       // Click view details
       await page.getByRole('menuitem', { name: /view details/i }).click();
