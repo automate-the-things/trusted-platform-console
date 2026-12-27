@@ -186,3 +186,20 @@ describe("TPMQuotePage PCR descriptions", () => {
     expect(screen.getByLabelText("PCR 8 GRUB bootloader / kernel cmdline")).toBeTruthy();
   });
 });
+
+describe("TPMQuotePage copy buttons", () => {
+  afterEach(() => {
+    cleanup();
+    vi.clearAllMocks();
+  });
+
+  it("names the attestation and signature copy buttons", async () => {
+    node(boundTo(callerBinding), callerBinding);
+    render(<TPMQuotePage />);
+
+    generate();
+
+    expect(await screen.findByRole("button", { name: "Copy attestation" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Copy signature" })).toBeTruthy();
+  });
+});

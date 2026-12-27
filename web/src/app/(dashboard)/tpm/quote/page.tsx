@@ -350,6 +350,7 @@ export default function TPMQuotePage() {
                     <Button
                       variant="outline"
                       size="icon"
+                      aria-label="Copy attestation"
                       onClick={() =>
                         copyToClipboard(
                           quoteResult.quote || "",
@@ -372,6 +373,7 @@ export default function TPMQuotePage() {
                     <Button
                       variant="outline"
                       size="icon"
+                      aria-label="Copy signature"
                       onClick={() =>
                         copyToClipboard(quoteResult.signature || "", "Signature")
                       }
