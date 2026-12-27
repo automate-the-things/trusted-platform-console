@@ -282,12 +282,12 @@ test.describe('Device IDevID, real server', () => {
 
   test.describe('IDevID Certificate Actions', () => {
     // gap: should open actions menu: the row menu needs a certificate row, which the page shows only when the daemon's own IDevID has a certificate installed; installing one changes state other specs share (route audit: the IDevID certificate list route)
-    // gap: should navigate to certificate details: needs a certificate row to open from; the server serves no IDevID certificate list
-    // gap: should download certificate: needs a certificate row to open the menu on; the server serves no IDevID certificate list
+    // gap: should navigate to certificate details: needs a certificate row to open from; the one row is the daemon's own IDevID, shown only with a certificate installed, which changes state other specs share
+    // gap: should download certificate: needs a certificate row to open the menu on; the one row is the daemon's own IDevID, shown only with a certificate installed, which changes state other specs share
     // gap: should renew certificate: needs an active certificate row; renew deletes and regenerates the daemon's own IDevID, which other specs share
     // gap: should revoke certificate with confirmation: needs an active certificate row; revoke deletes the daemon's own IDevID certificate, which other specs share
-    // gap: should cancel revoke when dialog is dismissed: needs an active certificate row; the server serves no IDevID certificate list
-    // gap: should not show renew/revoke for non-active certificates: needs a revoked or expired certificate row; the server serves no list and no per-certificate status
+    // gap: should cancel revoke when dialog is dismissed: needs an active certificate row; the one row is the daemon's own IDevID, shown only with a certificate installed, which changes state other specs share
+    // gap: should not show renew/revoke for non-active certificates: needs a revoked or expired certificate row; the one row is the daemon's own IDevID, and only an installed certificate past its expiry would make it non-active
   });
 
   test.describe('IDevID Error States', () => {
@@ -324,9 +324,9 @@ test.describe('Device IDevID, real server', () => {
   });
 
   test.describe('IDevID Table Display', () => {
-    // gap: should display certificate subject: needs a certificate row; the server serves no IDevID certificate list
-    // gap: should display serial number in monospace font: needs a certificate row; the server serves no IDevID certificate list
-    // gap: should display formatted dates: needs a certificate row with issued and expiry dates; the server serves no IDevID certificate list
-    // gap: should display multiple certificates: the daemon has one IDevID per host and the server serves no list, so there are never several rows
+    // gap: should display certificate subject: needs a certificate row; the one row is the daemon's own IDevID, shown only with a certificate installed, which changes state other specs share
+    // gap: should display serial number in monospace font: needs a certificate row; the one row is the daemon's own IDevID, shown only with a certificate installed, which changes state other specs share
+    // gap: should display formatted dates: needs a certificate row with issued and expiry dates; the one row is the daemon's own IDevID, shown only with a certificate installed, which changes state other specs share
+    // gap: should display multiple certificates: the daemon has one IDevID per host, so the page shows at most one row
   });
 });
