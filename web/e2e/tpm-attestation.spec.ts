@@ -903,12 +903,10 @@ test.describe('TPM Management', () => {
 
       await page.goto('/tpm/status');
 
-      // Should display error message or error state
-      await expect(
-        page.getByText(/TPM not available|error|unavailable|failed/i).first()
-          .or(page.getByRole('alert'))
-          .or(page.locator('h1').filter({ hasText: /tpm status/i }))
-      ).toBeVisible();
+      // The page shows the server's message in its error card
+      const main = page.getByRole('main');
+      await expect(main.getByText('Error', { exact: true })).toBeVisible();
+      await expect(main.getByText('TPM not available', { exact: true })).toBeVisible();
     });
 
     test('should refresh TPM status', async ({ page }) => {
