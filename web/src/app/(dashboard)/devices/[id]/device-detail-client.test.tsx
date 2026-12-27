@@ -191,6 +191,82 @@ describe('DeviceDetailPage read failures', () => {
   });
 });
 
+// #14: the device read carries neither list, so neither tab draws a table
+// whose empty body would read as "there are none".
+describe('DeviceDetailPage attestation and certificate tabs', () => {
+  afterEach(() => {
+    cleanup();
+    vi.unstubAllGlobals();
+  });
+
+  it('says the page does not read them and draws no table, whatever the payload holds', async () => {
+    stubControlPlane({
+      [DEVICE_PATH]: ok({
+        id: 7,
+        serial: 'node-07',
+        state: 'active',
+        attestationHistory: [{ id: 'a1', timestamp: '2026-10-01T00:00:00Z', status: 'passed', pcrValues: {} }],
+        certificates: [{ id: 'c1', type: 'EK', subject: 'CN=x', serialNumber: 'EK-1', status: 'active' }],
+      }),
+    });
+    await renderPage();
+
+    expect(screen.getByTestId('attestation-history-not-read')).toBeDefined();
+    expect(screen.queryByRole('columnheader', { name: 'PCR Count' })).toBeNull();
+    await act(async () => {
+      fireEvent.mouseDown(screen.getByRole('tab', { name: /Certificates/ }));
+    });
+    await waitFor(() => expect(screen.getByTestId('certificates-not-read')).toBeDefined());
+    expect(screen.queryByRole('columnheader', { name: 'Serial Number' })).toBeNull();
+    expect(screen.queryByText('EK-1')).toBeNull();
+  });
+});
+
+// #14: a failed first load is said once, on the page; a failed refresh keeps
+// the device on the page and is said in a toast, or nobody would notice it.
+describe('DeviceDetailPage failure notices', () => {
+  afterEach(() => {
+    cleanup();
+    vi.unstubAllGlobals();
+  });
+
+  it('says a failed first load on the page only, not in a toast as well', async () => {
+    stubControlPlane({ [DEVICE_PATH]: refused(403, 'role viewer may not read device 7') });
+    render(withControlPlane(<DeviceDetailPage />));
+    await screen.findByTestId('device-error');
+    // Let a toast, if any, render.
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(screen.getAllByText(/role viewer may not read device 7/)).toHaveLength(1);
+  });
+
+  it('says a failed refresh in a toast and keeps the device on the page', async () => {
+    vi.stubGlobal('confirm', vi.fn(() => true));
+    const routes: Record<string, Answer> = {
+      [DEVICE_PATH]: storedDevice('attested'),
+      'POST /api/v1/devices/7/disable': ok({
+        device_id: '7',
+        state: 'suspended',
+        previous_state: 'attested',
+        reattestation_requested: false,
+      }),
+    };
+    stubControlPlane(routes);
+    await renderPage();
+
+    // A refusal, not a 5xx: the SDK retries a 5xx read before it answers.
+    routes[DEVICE_PATH] = refused(403, 'role viewer may not read device 7');
+    await click('Disable');
+
+    const toast = await screen.findByText(/^Error refreshing device/);
+    expect(toast.textContent).toContain('role viewer may not read device 7');
+    expect(toast.getAttribute('data-variant')).toBe('destructive');
+    expect(screen.getByRole('heading', { level: 1, name: 'node-07' })).toBeDefined();
+    expect(screen.queryByTestId('device-error')).toBeNull();
+  });
+});
+
 // Codex round 2 (#2364): a card action re-reads the device; the re-read must
 // not unmount the page, or the Activate result is lost right after it shows.
 describe('DeviceDetailPage refresh after a card action', () => {

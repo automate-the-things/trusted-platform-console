@@ -479,7 +479,7 @@ test.describe('Devices Management', () => {
 
       await openDetailPage(page, '/devices', '999');
 
-      // The page says it in place; a toast repeats the server's reply.
+      // The page says it in place; no toast repeats it.
       await expect(page.getByRole('paragraph').filter({ hasText: /^device not found$/i })).toBeVisible();
       await expect(page.getByRole('button', { name: /back to devices/i })).toBeVisible();
     });
@@ -728,9 +728,15 @@ test.describe('Devices Management', () => {
 
       await openDetailPage(page, '/devices', '1');
 
-      // Should display error notification
-      // Target the notification region specifically to ensure proper element selection
-      await expect(page.locator('[role="region"][aria-label="Notifications"]').getByText(/failed to fetch device/i)).toBeVisible();
+      // A failed first load is said once, on the page, with Retry; no toast
+      // repeats it.
+      const failure = page.getByTestId('device-error');
+      await expect(failure).toBeVisible();
+      await expect(failure).toContainText(/failed to fetch device details/i);
+      await expect(failure.getByRole('button', { name: /retry/i })).toBeVisible();
+      await expect(
+        page.locator('[role="region"][aria-label="Notifications"]').getByText(/failed to fetch device/i)
+      ).toHaveCount(0);
     });
 
     test('should handle create device error', async ({ page }) => {

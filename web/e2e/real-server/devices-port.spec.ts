@@ -268,10 +268,9 @@ test.describe('Devices management, real server', () => {
       expect((await openDetail(adminPage, dev.id)).ok()).toBe(true);
       await expect(adminPage.getByRole('heading', { name: dev.serial, exact: true, level: 1 })).toBeVisible();
       await adminPage.getByRole('tab', { name: 'Attestation History' }).click();
-      await expect(adminPage.getByText('Recent attestation records for this device')).toBeVisible();
-      for (const column of ['Timestamp', 'Status', 'PCR Count', 'Details']) {
-        await expect(adminPage.getByRole('columnheader', { name: column, exact: true })).toBeVisible();
-      }
+      // The page reads no attestation records, so it says so and draws no table.
+      await expect(adminPage.getByTestId('attestation-history-not-read')).toBeVisible();
+      await expect(adminPage.getByRole('columnheader', { name: 'PCR Count', exact: true })).toHaveCount(0);
     });
 
     test('should display certificates tab', async ({ adminPage, sdk }) => {
@@ -279,10 +278,9 @@ test.describe('Devices management, real server', () => {
       expect((await openDetail(adminPage, dev.id)).ok()).toBe(true);
       await expect(adminPage.getByRole('heading', { name: dev.serial, exact: true, level: 1 })).toBeVisible();
       await adminPage.getByRole('tab', { name: 'Certificates' }).click();
-      await expect(adminPage.getByText('Device Certificates')).toBeVisible();
-      for (const column of ['Type', 'Subject', 'Serial Number', 'Status', 'Expires']) {
-        await expect(adminPage.getByRole('columnheader', { name: column, exact: true })).toBeVisible();
-      }
+      // The page reads no per-device certificates, so it says so and draws no table.
+      await expect(adminPage.getByTestId('certificates-not-read')).toBeVisible();
+      await expect(adminPage.getByRole('columnheader', { name: 'Serial Number', exact: true })).toHaveCount(0);
     });
 
     test('should show device not found when device does not exist', async ({ adminPage, sdk }) => {
@@ -529,21 +527,23 @@ test.describe('Devices management, real server', () => {
     });
 
     test('should show empty attestation history message', async ({ adminPage, sdk }) => {
-      // The page wires no attestation-history endpoint: a device the server holds shows none.
+      // The page wires no attestation-history endpoint, so it says it does not read them.
       const dev = await seed(sdk);
       expect((await openDetail(adminPage, dev.id)).ok()).toBe(true);
       await expect(adminPage.getByRole('heading', { name: dev.serial, exact: true, level: 1 })).toBeVisible();
       await adminPage.getByRole('tab', { name: 'Attestation History' }).click();
-      await expect(adminPage.getByText('No attestation records found')).toBeVisible();
+      await expect(adminPage.getByTestId('attestation-history-not-read')).toBeVisible();
+      await expect(adminPage.getByText('No attestation records found')).toHaveCount(0);
     });
 
     test('should show empty certificates message', async ({ adminPage, sdk }) => {
-      // The page wires no per-device certificate endpoint: a device the server holds shows none.
+      // The page wires no per-device certificate endpoint, so it says it does not read them.
       const dev = await seed(sdk);
       expect((await openDetail(adminPage, dev.id)).ok()).toBe(true);
       await expect(adminPage.getByRole('heading', { name: dev.serial, exact: true, level: 1 })).toBeVisible();
       await adminPage.getByRole('tab', { name: 'Certificates' }).click();
-      await expect(adminPage.getByText('No certificates found')).toBeVisible();
+      await expect(adminPage.getByTestId('certificates-not-read')).toBeVisible();
+      await expect(adminPage.getByText('No certificates found')).toHaveCount(0);
     });
   });
 

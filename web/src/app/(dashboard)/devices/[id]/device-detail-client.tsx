@@ -5,21 +5,13 @@
  * Display detailed information about a specific device
  */
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { deriveDeviceStatus } from '@/lib/device-status';
 import { useParams, usePathname, useRouter } from 'next/navigation';
 import { resolveDynamicId } from '@/utils/dynamic-route';
 import { ArrowLeft, Shield, FileText, Key, Trash2, Power, BanIcon } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '@/components/ui/table';
 import { Badge } from '@/components/ui/badge';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { DeviceCard } from '@/components/features/devices/device-card';
@@ -45,7 +37,7 @@ import {
   deviceToggle,
   type DeviceToggle,
 } from '@/lib/device-lifecycle';
-import type { DeviceDetail, AttestationRecord, DeviceCertificate } from '@/types/device';
+import type { DeviceDetail } from '@/types/device';
 
 // Device as the REST endpoint emits it: snake_case enrollment fields (#329).
 interface DeviceWire {
@@ -78,6 +70,12 @@ export default function DeviceDetailPage() {
   // with a plain-object `error` and a lost connection as a throw; both land
   // here, and only a not-found answer reads as "Device not found".
   const [loadError, setLoadError] = useState<unknown>(null);
+  // Whether a device has been shown. A failed first load is shown on the page
+  // (the error alert or "Device not found"), so it needs no toast as well; a
+  // failed refresh leaves the last device on the page and only the toast
+  // tells the operator the re-read did not happen. A ref, because the card
+  // actions call the fetchDevice of the render they were given.
+  const deviceShownRef = useRef(false);
 
   const fetchDevice = async () => {
     setIsLoading(true);
@@ -87,17 +85,20 @@ export default function DeviceDetailPage() {
 
       if (response.data) {
         setDevice(normalizeDevice(response.data as unknown as DeviceWire));
+        deviceShownRef.current = true;
         setLoadError(null);
       } else {
         throw response.error ?? { message: 'Failed to fetch device' };
       }
     } catch (error) {
       setLoadError(error ?? { message: 'Failed to fetch device' });
-      toast({
-        title: 'Error',
-        description: errorMessage(error, 'Failed to fetch device'),
-        variant: 'destructive',
-      });
+      if (deviceShownRef.current) {
+        toast({
+          title: 'Error refreshing device',
+          description: errorMessage(error, 'Failed to fetch device'),
+          variant: 'destructive',
+        });
+      }
     } finally {
       setIsLoading(false);
     }
@@ -248,28 +249,6 @@ export default function DeviceDetailPage() {
       hour: '2-digit',
       minute: '2-digit',
     });
-  };
-
-  const getAttestationStatusBadge = (status: AttestationRecord['status']) => {
-    const variants: Record<AttestationRecord['status'], { variant: 'default' | 'secondary' | 'destructive'; label: string }> = {
-      passed: { variant: 'default', label: 'Passed' },
-      failed: { variant: 'destructive', label: 'Failed' },
-      pending: { variant: 'secondary', label: 'Pending' },
-    };
-
-    const { variant, label } = variants[status];
-    return <Badge variant={variant}>{label}</Badge>;
-  };
-
-  const getCertificateStatusBadge = (status: DeviceCertificate['status']) => {
-    const variants: Record<DeviceCertificate['status'], { variant: 'default' | 'secondary' | 'destructive'; label: string }> = {
-      active: { variant: 'default', label: 'Active' },
-      revoked: { variant: 'destructive', label: 'Revoked' },
-      expired: { variant: 'secondary', label: 'Expired' },
-    };
-
-    const { variant, label } = variants[status];
-    return <Badge variant={variant}>{label}</Badge>;
   };
 
   // Only the first load shows the spinner: a re-read after a card action keeps
@@ -437,61 +416,19 @@ export default function DeviceDetailPage() {
           </TabsTrigger>
         </TabsList>
 
+        {/* The device read carries neither attestation records nor the
+            device's certificates, and this page calls no endpoint that
+            returns them, so each tab says so instead of drawing an empty
+            table that would read as "there are none". */}
         <TabsContent value="attestations">
           <Card>
             <CardHeader>
               <CardTitle>Attestation History</CardTitle>
-              <CardDescription>
-                Recent attestation records for this device
-              </CardDescription>
             </CardHeader>
             <CardContent>
-              <div className="rounded-md border border-border">
-                <Table>
-                  <TableHeader>
-                    <TableRow>
-                      <TableHead>Timestamp</TableHead>
-                      <TableHead>Status</TableHead>
-                      <TableHead>PCR Count</TableHead>
-                      <TableHead className="text-right">Details</TableHead>
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {device.attestationHistory === undefined ? (
-                      <TableRow>
-                        <TableCell colSpan={4} className="text-center text-muted-foreground" data-testid="attestation-history-not-read">
-                          This page does not read attestation records. The attestation report above shows the latest verdict.
-                        </TableCell>
-                      </TableRow>
-                    ) : device.attestationHistory.length === 0 ? (
-                      <TableRow>
-                        <TableCell colSpan={4} className="text-center text-muted-foreground">
-                          No attestation records found
-                        </TableCell>
-                      </TableRow>
-                    ) : (
-                      (device.attestationHistory || []).map((record) => (
-                        <TableRow key={record.id}>
-                          <TableCell className="text-sm">
-                            {formatDate(record.timestamp)}
-                          </TableCell>
-                          <TableCell>
-                            {getAttestationStatusBadge(record.status)}
-                          </TableCell>
-                          <TableCell>
-                            {Object.keys(record.pcrValues).length} PCRs
-                          </TableCell>
-                          <TableCell className="text-right">
-                            <Button variant="ghost" size="sm">
-                              View Details
-                            </Button>
-                          </TableCell>
-                        </TableRow>
-                      ))
-                    )}
-                  </TableBody>
-                </Table>
-              </div>
+              <p className="text-sm text-muted-foreground" data-testid="attestation-history-not-read">
+                This page does not read attestation records. The attestation report above shows the latest verdict.
+              </p>
             </CardContent>
           </Card>
         </TabsContent>
@@ -500,57 +437,11 @@ export default function DeviceDetailPage() {
           <Card>
             <CardHeader>
               <CardTitle>Device Certificates</CardTitle>
-              <CardDescription>
-                Certificates associated with this device
-              </CardDescription>
             </CardHeader>
             <CardContent>
-              <div className="rounded-md border border-border">
-                <Table>
-                  <TableHeader>
-                    <TableRow>
-                      <TableHead>Type</TableHead>
-                      <TableHead>Subject</TableHead>
-                      <TableHead>Serial Number</TableHead>
-                      <TableHead>Status</TableHead>
-                      <TableHead>Expires</TableHead>
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {device.certificates === undefined ? (
-                      <TableRow>
-                        <TableCell colSpan={5} className="text-center text-muted-foreground" data-testid="certificates-not-read">
-                          This page does not read the device&apos;s certificates.
-                        </TableCell>
-                      </TableRow>
-                    ) : device.certificates.length === 0 ? (
-                      <TableRow>
-                        <TableCell colSpan={5} className="text-center text-muted-foreground">
-                          No certificates found
-                        </TableCell>
-                      </TableRow>
-                    ) : (
-                      (device.certificates || []).map((cert) => (
-                        <TableRow key={cert.id}>
-                          <TableCell>
-                            <Badge variant="outline">{cert.type}</Badge>
-                          </TableCell>
-                          <TableCell className="text-sm">{cert.subject}</TableCell>
-                          <TableCell>
-                            <code className="text-xs font-mono">{cert.serialNumber}</code>
-                          </TableCell>
-                          <TableCell>
-                            {getCertificateStatusBadge(cert.status)}
-                          </TableCell>
-                          <TableCell className="text-sm text-muted-foreground">
-                            {formatDate(cert.expiresAt)}
-                          </TableCell>
-                        </TableRow>
-                      ))
-                    )}
-                  </TableBody>
-                </Table>
-              </div>
+              <p className="text-sm text-muted-foreground" data-testid="certificates-not-read">
+                This page does not read the device&apos;s certificates.
+              </p>
             </CardContent>
           </Card>
         </TabsContent>
