@@ -24,6 +24,7 @@ import {
 } from '@/components/ui/form';
 import { Input } from '@/components/ui/input';
 import { numberFieldProps } from '@/lib/number-field';
+import { splitCommand } from '@/lib/command-argv';
 import {
   Select,
   SelectContent,
@@ -43,11 +44,43 @@ const portSchema = z.object({
 const formSchema = z.object({
   name: z.string().min(1, 'Name is required').max(64, 'Name too long'),
   image: z.string().min(1, 'Image is required'),
-  command: z.string().optional(),
+  command: z
+    .string()
+    .optional()
+    .refine((text) => commandArgv(text) !== null, 'The command has an open quote or a trailing backslash'),
   ports: z.array(portSchema).optional(),
   memoryMB: z.number().min(128).optional(),
-  cpuShares: z.number().min(0).max(1024).optional(),
+  cpuShares: z
+    .number()
+    .int('CPU shares must be a whole number')
+    .min(1, 'CPU shares must be between 1 and 1024')
+    .max(1024, 'CPU shares must be between 1 and 1024')
+    .optional(),
 });
+
+/**
+ * commandArgv splits the typed command as a shell would (splitCommand): an
+ * empty command is undefined (the image's own command runs), and an
+ * incomplete one (an open quote or a trailing backslash) is null.
+ */
+function commandArgv(text: string | undefined): string[] | undefined | null {
+  try {
+    const argv = splitCommand(text ?? '');
+    return argv.length > 0 ? argv : undefined;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * maxCpusFor reads CPU shares (1024 = one CPU) into the server's maxCpus,
+ * which is a whole number: shares that make no whole CPU leave the limit out,
+ * and the form says so.
+ */
+function maxCpusFor(shares: number | undefined): number | undefined {
+  const cpus = Math.floor((shares ?? 0) / 1024);
+  return cpus >= 1 ? cpus : undefined;
+}
 
 type FormValues = z.infer<typeof formSchema>;
 
@@ -81,10 +114,11 @@ export function ContainerForm({ open, onOpenChange, onSuccess }: ContainerFormPr
   const createContainerMutation = useMutation(
     (values: FormValues) => {
       // Transform form values to SDK request format
+      const maxCpus = maxCpusFor(values.cpuShares);
       const config = {
         name: values.name,
         image: values.image,
-        command: values.command ? values.command.split(' ') : undefined,
+        command: commandArgv(values.command) ?? undefined,
         ports: values.ports?.map(p => ({
           containerPort: p.container,
           hostPort: p.host,
@@ -92,7 +126,7 @@ export function ContainerForm({ open, onOpenChange, onSuccess }: ContainerFormPr
         })),
         resources: {
           maxMemoryMb: values.memoryMB,
-          maxCpus: values.cpuShares ? values.cpuShares / 1024 : undefined,
+          ...(maxCpus !== undefined ? { maxCpus } : {}),
         },
       };
       return compute.createContainer({ config });
@@ -274,9 +308,15 @@ export function ContainerForm({ open, onOpenChange, onSuccess }: ContainerFormPr
                   <FormItem>
                     <FormLabel>CPU Shares</FormLabel>
                     <FormControl>
-                      <Input type="number" min={0} max={1024} {...numberFieldProps(field)} />
+                      {/* No min, max or step: the schema says why a value is refused,
+                          where the browser's own check would block it without a word. */}
+                      <Input type="number" step="any" {...numberFieldProps(field)} />
                     </FormControl>
-                    <FormDescription>0-1024 (512 = normal)</FormDescription>
+                    <FormDescription>
+                      1-1024; 1024 shares are one CPU.
+                      {maxCpusFor(field.value) === undefined &&
+                        ' No CPU limit is sent: the server limits whole CPUs, and these shares make none.'}
+                    </FormDescription>
                     <FormMessage />
                   </FormItem>
                 )}
