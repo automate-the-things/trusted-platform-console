@@ -22,6 +22,36 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Plus, Shield, AlertCircle, Loader2 } from 'lucide-react';
+import {
+  LIST_USERS_OP,
+  countUsersByRole,
+  countUsersWithAnyRole,
+  listAllUsers,
+  roleUsersState,
+  type RoleUsersState,
+} from './role-users';
+
+/** A role row: its user count is null until every user is read. */
+type RoleRow = Omit<LegacyRole, 'userCount'> & { userCount: number | null };
+
+/** A count of users, or what is known instead of it. */
+function UserCount({ users, count }: { users: RoleUsersState; count: number | null }) {
+  if (users.status === 'unavailable') {
+    return (
+      <span className="text-muted-foreground" title={users.reason} data-testid="user-count-unknown">
+        Unknown
+      </span>
+    );
+  }
+  if (users.status === 'loading' || count === null) {
+    return (
+      <span className="text-muted-foreground" aria-label="Loading users" data-testid="user-count-loading">
+        …
+      </span>
+    );
+  }
+  return <>{count}</>;
+}
 
 /**
  * Roles list page component
@@ -35,6 +65,7 @@ export default function RolesPage() {
   const listCap = capability('GET /api/v1/iam/tenants/{tenant}/roles');
   const updateCap = capability('PUT /api/v1/iam/tenants/{tenant}/roles/{id}');
   const deleteCap = capability('DELETE /api/v1/iam/tenants/{tenant}/roles/{id}');
+  const usersCap = capability(LIST_USERS_OP);
 
   // Fetch roles using SDK, once the server says it offers the list
   const {
@@ -57,9 +88,36 @@ export default function RolesPage() {
     }
   );
 
-  // Transform SDK roles to LegacyRole for UI compatibility
-  const roles: LegacyRole[] = useMemo(() => {
+  // The roles carry no users: read every user, and match their role IDs.
+  const usersEnabled = listCap.enabled && usersCap.enabled;
+  const {
+    data: usersData,
+    isLoading: usersLoading,
+    error: usersError,
+  } = useApi(
+    () => tenantId && usersEnabled
+      ? listAllUsers((request) => iam.listUsers(request), tenantId)
+      : Promise.resolve({ success: true, data: null }),
+    [tenantId, usersEnabled],
+    { enabled: !capsLoading && usersEnabled }
+  );
+  const users = useMemo(
+    () => roleUsersState({
+      capsLoading,
+      listCap: { enabled: usersCap.enabled, reason: usersCap.reason },
+      isLoading: usersLoading,
+      error: usersError,
+      data: usersData,
+    }),
+    [capsLoading, usersCap.enabled, usersCap.reason, usersLoading, usersError, usersData]
+  );
+
+  // Transform SDK roles to rows for UI compatibility
+  const roles: RoleRow[] = useMemo(() => {
     if (!rolesData?.roles) return [];
+    const counts = users.status === 'ready'
+      ? countUsersByRole(users.users, rolesData.roles.map((role) => role.id))
+      : null;
     return rolesData.roles.map((role) => ({
       id: role.id,
       name: role.name || role.id,
@@ -71,11 +129,14 @@ export default function RolesPage() {
         action: p.split(':')[1] || '*',
         description: '',
       })),
-      userCount: 0, // Not provided by backend
+      userCount: counts?.get(role.id) ?? null,
       createdAt: role.createdAt,
       updatedAt: role.updatedAt,
     }));
-  }, [rolesData]);
+  }, [rolesData, users]);
+  const usersWithARole = users.status === 'ready'
+    ? countUsersWithAnyRole(users.users, roles.map((role) => role.id))
+    : null;
 
   // Delete role mutation
   const deleteRoleMutation = useMutation(
@@ -104,21 +165,21 @@ export default function RolesPage() {
     }
   );
 
-  const handleView = useCallback((role: LegacyRole) => {
+  const handleView = useCallback((role: RoleRow) => {
     router.push(`/iam/roles/${role.id}`);
   }, [router]);
 
-  const handleEdit = useCallback((role: LegacyRole) => {
+  const handleEdit = useCallback((role: RoleRow) => {
     router.push(`/iam/roles/${role.id}`);
   }, [router]);
 
-  const handleDelete = useCallback((role: LegacyRole) => {
+  const handleDelete = useCallback((role: RoleRow) => {
     if (window.confirm(`Are you sure you want to delete ${role.name}?`)) {
       deleteRoleMutation.mutate(role.id);
     }
   }, [deleteRoleMutation]);
 
-  const handleBulkDelete = useCallback(async (rolesToDelete: LegacyRole[]) => {
+  const handleBulkDelete = useCallback(async (rolesToDelete: RoleRow[]) => {
     if (!tenantId) {
       toast({
         title: 'Error',
@@ -153,8 +214,8 @@ export default function RolesPage() {
     }
   }, [tenantId, iam, toast, refetchRoles]);
 
-  const columns: ColumnDef<LegacyRole>[] = useMemo(() => [
-    createSelectColumn<LegacyRole>(),
+  const columns: ColumnDef<RoleRow>[] = useMemo(() => [
+    createSelectColumn<RoleRow>(),
     {
       accessorKey: 'name',
       header: ({ column }) => (
@@ -182,7 +243,9 @@ export default function RolesPage() {
         <DataTableColumnHeader column={column} title="Users" />
       ),
       cell: ({ row }) => (
-        <span className="text-sm">{row.original.userCount}</span>
+        <span className="text-sm">
+          <UserCount users={users} count={row.original.userCount} />
+        </span>
       ),
     },
     {
@@ -225,7 +288,7 @@ export default function RolesPage() {
         );
       },
     },
-  ], [handleView, handleEdit, handleDelete, updateCap, deleteCap]);
+  ], [handleView, handleEdit, handleDelete, updateCap, deleteCap, users]);
 
   // Show auth loading state
   if (authLoading) {
@@ -330,11 +393,11 @@ export default function RolesPage() {
         </Card>
         <Card>
           <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-            <CardTitle className="text-sm font-medium">Total Users</CardTitle>
+            <CardTitle className="text-sm font-medium">Users with a role</CardTitle>
           </CardHeader>
           <CardContent>
-            <div className="text-2xl font-bold">
-              {roles?.reduce((sum, role) => sum + role.userCount, 0) || 0}
+            <div className="text-2xl font-bold" data-testid="users-with-a-role">
+              <UserCount users={users} count={usersWithARole} />
             </div>
           </CardContent>
         </Card>
