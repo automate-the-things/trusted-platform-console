@@ -11,6 +11,31 @@ import {
 } from '@/test/control-plane-fetch';
 import { BMCBootMediaCard } from './bmc-boot-media-card';
 
+// thrown.read makes the boot device read reject and thrown.set the boot
+// device change, as a call that throws does; the SDK itself answers a
+// dropped connection with success=false. The ops object stays the same
+// between renders, as the real hook's does.
+const thrown = vi.hoisted(() => ({ read: false, set: false }));
+vi.mock('@/hooks/use-bmc-boot-media', async (importOriginal) => {
+  const real = await importOriginal<typeof import('@/hooks/use-bmc-boot-media')>();
+  const wrapped = new WeakMap<object, ReturnType<typeof real.useBMCBootMedia>>();
+  return {
+    ...real,
+    useBMCBootMedia: (profileID: string) => {
+      const ops = real.useBMCBootMedia(profileID);
+      if (!wrapped.has(ops)) {
+        wrapped.set(ops, {
+          ...ops,
+          getBootDevice: () => (thrown.read ? Promise.reject(new TypeError('Failed to fetch')) : ops.getBootDevice()),
+          setBootDevice: (device, persistent) =>
+            thrown.set ? Promise.reject(new TypeError('Failed to fetch')) : ops.setBootDevice(device, persistent),
+        });
+      }
+      return wrapped.get(ops)!;
+    },
+  };
+});
+
 // #2039: the BMC boot-media card reads and sets the boot device and reads,
 // mounts and (after a confirm) unmounts virtual media through the SDK client;
 // a refusal reaches the operator verbatim as a destructive toast.
@@ -83,6 +108,8 @@ describe('BMCBootMediaCard', () => {
   afterEach(() => {
     cleanup();
     vi.unstubAllGlobals();
+    thrown.read = false;
+    thrown.set = false;
   });
 
   it('gates Set boot device and Mount ISO on the server ops', async () => {
@@ -373,5 +400,33 @@ describe('BMCBootMediaCard', () => {
     await waitFor(() => {
       expect(screen.getByTestId('bmc-media-status').textContent).toContain('No image mounted');
     });
+  });
+
+  it('shows a first boot device read that throws and still shows the virtual media', async () => {
+    stub(baseRoutes());
+    thrown.read = true;
+    renderCard();
+
+    const boot = await screen.findByText('Boot device unavailable: Failed to fetch');
+    expect(boot.getAttribute('data-variant')).toBe('destructive');
+    await waitFor(() => {
+      expect(screen.getByTestId('bmc-media-status').textContent).toContain('No image mounted');
+    });
+    expect(screen.getByTestId('bmc-boot-current').textContent).toContain('unknown');
+    expect(button('Set boot device').disabled).toBe(false);
+  });
+
+  it('shows a boot device change that throws and enables Set boot device again', async () => {
+    const sent = stub(baseRoutes());
+    renderCard();
+    await waitForFirstRead();
+
+    thrown.set = true;
+    await click('Set boot device');
+
+    const toast = await screen.findByText('Set boot device failed: Failed to fetch');
+    expect(toast.getAttribute('data-variant')).toBe('destructive');
+    await waitEnabled('Set boot device');
+    expect(count(sent, 'GET', '/api/v1/bmc/42/boot-device')).toBe(1);
   });
 });

@@ -6,7 +6,8 @@
  * media (VirtualMediaStatus / MountISO / UnmountISO) through useBMCBootMedia,
  * which calls the SDK API client. A boot-device change takes effect at the
  * next boot. Unmount asks first in a dialog. A refusal from the control plane
- * is shown verbatim in a destructive toast. A media write (Mount ISO or
+ * is shown verbatim in a destructive toast, and so is a call that throws
+ * (the first read, a boot device change, Mount ISO, Unmount). A media write (Mount ISO or
  * Unmount) invalidates the shown status when it starts, and the card rereads
  * the virtual media after every write, successful or not: a lost reply does
  * not show the write was skipped, so Mount ISO stays off until a fresh read
@@ -38,6 +39,8 @@ import {
   type BMCBootDevice,
   type BMCVirtualMediaStatus,
 } from '@/hooks/use-bmc-boot-media';
+import { errorMessage } from '@/lib/backend-unavailable';
+import { settled } from '@/lib/settled';
 
 // The server's ops for these controls (pkg/webservice/v1/bmc/routes.go).
 const BMC_BOOT_DEVICE_OP = 'POST /api/v1/bmc/{profileID:[0-9]+}/boot-device';
@@ -63,7 +66,11 @@ export function BMCBootMediaCard({ profileID }: BMCBootMediaCardProps) {
   const [busy, setBusy] = useState(false);
   const [confirmUnmount, setConfirmUnmount] = useState(false);
 
-  const read = useCallback(() => Promise.all([ops.getBootDevice(), ops.getVirtualMedia()]), [ops]);
+  // A read that throws is shown as a failed answer, as a refusal is.
+  const read = useCallback(
+    () => Promise.all([settled(ops.getBootDevice()), settled(ops.getVirtualMedia())]),
+    [ops]
+  );
 
   const show = useCallback(([boot, vm]: Awaited<ReturnType<typeof read>>) => {
     if (boot.success && boot.data) {
@@ -119,6 +126,12 @@ export function BMCBootMediaCard({ profileID }: BMCBootMediaCardProps) {
           variant: 'destructive',
         });
       }
+    } catch (e) {
+      toast({
+        title: 'Set boot device failed',
+        description: errorMessage(e, 'The control plane did not answer'),
+        variant: 'destructive',
+      });
     } finally {
       setBusy(false);
     }
