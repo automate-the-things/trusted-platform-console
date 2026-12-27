@@ -231,4 +231,30 @@ describe('ContainerDetailPage', () => {
     });
     expect(sent.some((r) => r.path.startsWith('/api/v1/compute/'))).toBe(false);
   });
+
+  it('leaves no card on Loading when compute is not configured on this node', async () => {
+    const answers = routes();
+    const notConfigured: Answer = {
+      status: 503,
+      body: {
+        code: 503,
+        success: false,
+        error: 'compute service not configured by daemon',
+        reason: 'SERVICE_NOT_CONFIGURED',
+        service: 'compute',
+      },
+    };
+    answers['GET /api/v1/compute/containers/ct-1'] = notConfigured;
+    answers['GET /api/v1/compute/containers/ct-1/metrics'] = notConfigured;
+    stubControlPlane(answers);
+    render(withControlPlane(<ContainerDetailPage />));
+
+    // The SDK retries a 503 three times with backoff before the page sees it.
+    await screen.findByText('Compute is not available on this node', {}, { timeout: 15000 });
+    expect(screen.getByTestId('container-info').textContent).not.toContain('Loading');
+    expect(screen.getByTestId('container-info').textContent).toContain('not configured');
+    expect(screen.getByTestId('container-metrics').textContent).not.toContain('Loading');
+    expect(screen.queryByTestId('container-detail-error')).toBeNull();
+    expect(screen.queryByTestId('container-metrics-error')).toBeNull();
+  }, 20000);
 });

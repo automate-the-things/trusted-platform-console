@@ -122,6 +122,10 @@ export default function ContainerDetailPage() {
       try {
         const res = await compute.getContainerMetrics(containerId);
         if (cancelled) return;
+        if (res.success === false && isServiceNotConfigured(res.error)) {
+          setUnavailable(true);
+          return;
+        }
         if (res.success === false || !res.data?.metrics) {
           setMetrics(null);
           setMetricsError(errorText(res.error ?? 'the control plane returned no metrics'));
@@ -131,6 +135,10 @@ export default function ContainerDetailPage() {
         }
       } catch (err) {
         if (cancelled) return;
+        if (isServiceNotConfigured(err)) {
+          setUnavailable(true);
+          return;
+        }
         // A failed read clears the old readings so stale numbers never show.
         setMetrics(null);
         setMetricsError(errorText(err));
@@ -235,6 +243,8 @@ export default function ContainerDetailPage() {
               </Alert>
             ) : !capsLoading && !getAnswer.enabled ? (
               <p className="text-sm text-muted-foreground">{getAnswer.reason}</p>
+            ) : unavailable ? (
+              <p className="text-sm text-muted-foreground">Compute is not configured on this node.</p>
             ) : !container ? (
               <p className="text-sm text-muted-foreground">Loading…</p>
             ) : (
@@ -256,6 +266,8 @@ export default function ContainerDetailPage() {
           <CardContent className="space-y-4" data-testid="container-metrics">
             {!capsLoading && !metricsAnswer.enabled ? (
               <p className="text-sm text-muted-foreground">{metricsAnswer.reason}</p>
+            ) : unavailable ? (
+              <p className="text-sm text-muted-foreground">Compute is not configured on this node.</p>
             ) : metricsError ? (
               <p data-testid="container-metrics-error" className="text-sm text-destructive">
                 Could not load metrics: {metricsError}

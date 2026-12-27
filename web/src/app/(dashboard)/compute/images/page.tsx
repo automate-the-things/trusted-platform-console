@@ -68,6 +68,9 @@ export default function ImagesPage() {
   const [isLoading, setIsLoading] = React.useState(true);
   const [filter, setFilter] = React.useState("");
   const [error, setError] = React.useState<string | null>(null);
+  // loaded turns true after the first good answer: until then a failed read
+  // shows only the error, since nothing is known about the registry.
+  const [loaded, setLoaded] = React.useState(false);
 
   const fetchOpts: RequestInit = React.useMemo(
     () => ({
@@ -92,6 +95,7 @@ export default function ImagesPage() {
           ? (body.payload as ListResponse)
           : (body as ListResponse);
       setImages(data.images ?? []);
+      setLoaded(true);
       setError(null);
     } catch (e: unknown) {
       const msg = e instanceof Error ? e.message : String(e);
@@ -214,7 +218,7 @@ export default function ImagesPage() {
         </Card>
       )}
 
-      {listEnabled && (
+      {listEnabled && (loaded || !error) && (
       <Card>
         <CardHeader>
           <CardTitle>Images</CardTitle>
