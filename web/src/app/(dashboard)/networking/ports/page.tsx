@@ -275,13 +275,16 @@ export default function SDNPortsPage() {
 
   const handleDeletePort = async (port: SDNPort) => {
     if (!selectedBridgeId) return;
+    if (!window.confirm(`Are you sure you want to delete port ${port.name}?`)) {
+      return;
+    }
     try {
-      await sdn.deletePort(selectedBridgeId, port.id);
+      // The SDK answers a refused delete with success: false, not a throw.
+      requireDeleted(await sdn.deletePort(selectedBridgeId, port.id));
       toast({
         title: 'Port Deleted',
         description: `Port ${port.name} has been deleted`,
       });
-      refetchPorts();
     } catch (err) {
       toast({
         title: 'Error deleting port',
@@ -289,6 +292,8 @@ export default function SDNPortsPage() {
         variant: 'destructive',
       });
     }
+    // Read the list again whatever the outcome, as the bulk delete does.
+    refetchPorts();
   };
 
   const columns: ColumnDef<SDNPort>[] = [
