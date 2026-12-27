@@ -18,10 +18,17 @@ type ApiResponse = Awaited<ReturnType<AdminPage['waitForResponse']>>;
 
 const PAGE = '/networking/overlays/vteps';
 
-/** Waits for the page's own GET of exactly `path`. */
+/**
+ * Waits for the page's own GET of exactly `path`: one sent by a document of
+ * PAGE, not by the page the fixture left open (its body is gone once the
+ * browser navigates away from it).
+ */
 function ownGet(page: AdminPage, path: string): Promise<ApiResponse> {
   return page.waitForResponse(
-    (r) => r.request().method() === 'GET' && new URL(r.url()).pathname === path,
+    (r) =>
+      r.request().method() === 'GET' &&
+      new URL(r.url()).pathname === path &&
+      new URL(r.request().frame().url()).pathname.startsWith(PAGE),
   );
 }
 

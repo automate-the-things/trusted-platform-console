@@ -160,7 +160,7 @@ export async function pushWorkloadImage(
 
 /**
  * The e2e-init helper global setup built, or the reason it is missing
- * (the live tests skip with it).
+ * (a live test that needs it fails with that reason).
  */
 export function workloadHelper(): { helper: Uint8Array } | { reason: string } {
   const file = stateFile(e2ePort());

@@ -1,5 +1,6 @@
 import type { Page } from '@playwright/test';
 import { expect, test } from './fixtures';
+import { missingSwtpm, skipWithout } from './fixtures/host-programs';
 import { enabledOpsFrom } from './fixtures/vtpm-wire';
 
 /**
@@ -18,9 +19,10 @@ import { enabledOpsFrom } from './fixtures/vtpm-wire';
  *    non-empty paths.
  *
  * Not covered, and why (gaps):
- *  - bundle creation is not skipped: the harness needs swtpm on PATH and writes its
- *    own blank OVMF files (global-setup.ts), so any createBundle refusal
- *    fails the test.
+ *  - bundle creation needs swtpm and swtpm_setup on PATH: the created-bundle
+ *    test skips with missingSwtpm's reason only when they are not there. The
+ *    harness writes its own blank OVMF files (global-setup.ts), so with
+ *    swtpm present any createBundle refusal fails the test.
  *  - Delete is not clicked; the bundle is removed through the SDK.
  */
 
@@ -48,6 +50,7 @@ test.describe('vTPM bundle detail page against the real server', () => {
   });
 
   test('a created bundle shows its id, validates and shows its paths', async ({ adminPage, sdk }) => {
+    skipWithout(missingSwtpm());
     const created = await sdk.vtpm.createBundle({ options: { hostname: `e2e-vtpm-detail-${Date.now()}` } });
     if (!created.success || !created.data) throw new Error(`createBundle refused: ${created.error?.message}`);
     const bundleId = created.data.id;

@@ -1,6 +1,7 @@
 import type { Page, Response } from '@playwright/test';
 import type { PlatformClient } from 'trusted-platform-sdk';
 import { test, expect } from './fixtures';
+import { missingContainerEngine, skipWithout } from './fixtures/host-programs';
 import { unwrapPayload } from './fixtures/wire';
 
 /**
@@ -188,6 +189,9 @@ async function seedVM(sdk: PlatformClient, name: string, start?: boolean): Promi
 }
 
 async function seedContainer(sdk: PlatformClient, name: string, start?: boolean): Promise<Seeded> {
+  // The server refuses every container launch on a host with no container
+  // engine; skip only then, so any other refusal still fails the case.
+  skipWithout(missingContainerEngine());
   // The orchestrator creates a container that is not running; a started one
   // runs a long-lived command so it stays running until the test stops it.
   const config = start

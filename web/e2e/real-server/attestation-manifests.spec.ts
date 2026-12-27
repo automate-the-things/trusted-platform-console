@@ -1,7 +1,7 @@
 import type { Page, Request } from '@playwright/test';
 import type { HostManifest, PlatformClient } from 'trusted-platform-sdk';
 import { expect, test } from './fixtures';
-import { SEEDED_MANIFESTS } from './fixtures/seed-manifests';
+import { SEED_SKIP_REASON, SEEDED_MANIFESTS, serverReadsSeed } from './fixtures/seed-manifests';
 
 /*
  * Delete manifest on /attestation/manifests against the real server (#2038,
@@ -13,7 +13,10 @@ import { SEEDED_MANIFESTS } from './fixtures/seed-manifests';
  * dialog, and reads the list again: the row is gone. When the server does not
  * offer DELETE /api/v1/attestation/manifests/{id}, the control is disabled
  * with the server's reason as its title and no DELETE is sent. No page.route
- * mocks. A missing seeded manifest fails the test; it never skips.
+ * mocks. The test that needs the seeded manifest skips with SEED_SKIP_REASON
+ * unless the caller states that the server reads the seed
+ * (fixtures/seed-manifests.ts serverReadsSeed); then a missing manifest fails
+ * it. The sign-in redirect needs no manifest and always runs.
  */
 
 const OP = 'DELETE /api/v1/attestation/manifests/{id}';
@@ -62,6 +65,7 @@ test.describe('Manifests delete (real server)', () => {
   });
 
   test('deletes a seeded manifest through the dialog, or withholds the control', async ({ adminPage, sdk }) => {
+    test.skip(!serverReadsSeed(), SEED_SKIP_REASON);
     const cap = await deleteCapability(sdk);
     const rowName = `Manifest ${SEEDED_MANIFESTS.delete.hostId}`;
     const seeded = await seededManifest(sdk, SEEDED_MANIFESTS.delete.id);
