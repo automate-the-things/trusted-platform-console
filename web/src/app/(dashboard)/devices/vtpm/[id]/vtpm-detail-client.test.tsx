@@ -204,3 +204,86 @@ describe('VTPMDetailPage Paths card', () => {
     await waitFor(() => expect(screen.getByTestId('vtpm-path-bundle').textContent).toContain('No path returned'));
   });
 });
+
+describe('VTPMDetailPage failed read', () => {
+  it('shows the server message and Retry for a refused read, not "not found"', async () => {
+    const r = routes();
+    r[`GET ${BUNDLE}`] = refused(403, 'forbidden');
+    const sent = stubControlPlane(r);
+    render(withControlPlane(<VTPMDetailPage />));
+
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toContain('forbidden');
+    expect(screen.queryByText(/not found/i)).toBeNull();
+
+    // The SDK client keeps the fetch it was given: the route answers anew.
+    r[`GET ${BUNDLE}`] = routes()[`GET ${BUNDLE}`];
+    const reads = sent.filter((q) => q.method === 'GET' && q.path === BUNDLE).length;
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    });
+    await waitFor(() =>
+      expect(sent.filter((q) => q.method === 'GET' && q.path === BUNDLE).length).toBe(reads + 1),
+    );
+    expect(await screen.findByRole('heading', { level: 1, name: 'bundle-one' })).toBeDefined();
+  });
+
+  it('shows "not found" for a not-found answer', async () => {
+    const r = routes();
+    r[`GET ${BUNDLE}`] = refused(404, 'bundle b-1 does not exist');
+    stubControlPlane(r);
+    render(withControlPlane(<VTPMDetailPage />));
+
+    expect(await screen.findByText('vTPM not found')).toBeDefined();
+    expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
+  });
+});
+
+describe('VTPMDetailPage refused Validate', () => {
+  it("shows the server's message when the validation is refused", async () => {
+    stubControlPlane({ ...routes(), [`POST ${BUNDLE}/validate`]: refused(422, 'validator is unavailable') });
+    await renderPage();
+
+    const button = screen.getByRole('button', { name: 'Validate' });
+    await waitFor(() => expect((button as HTMLButtonElement).disabled).toBe(false));
+    await act(async () => {
+      fireEvent.click(button);
+    });
+
+    await waitFor(() =>
+      expect(
+        screen.getAllByTestId('toast').some(
+          (t) => t.getAttribute('data-variant') === 'destructive' && t.textContent?.includes('validator is unavailable'),
+        ),
+      ).toBe(true),
+    );
+    expect(screen.queryByTestId('vtpm-validate-result')).toBeNull();
+  });
+});
+
+describe('VTPMDetailPage Delete gate', () => {
+  it('shows the reason and sends nothing when the server does not offer the delete', async () => {
+    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(true);
+    const sent = stubControlPlane(routes([DELETE_OP]));
+    await renderPage();
+
+    const button = screen.getByRole('button', { name: 'Delete' }) as HTMLButtonElement;
+    await waitFor(() => expect(button.getAttribute('title')).toBe(`not-configured: ${DELETE_OP}`));
+    expect(button.disabled).toBe(true);
+    fireEvent.click(button);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(sent.some((req) => req.method === 'DELETE')).toBe(false);
+    confirmSpy.mockRestore();
+  });
+});
+
+describe('VTPMDetailPage actions', () => {
+  it('offers no Reset, Migrate, Suspend or Resume', async () => {
+    stubControlPlane(routes());
+    await renderPage();
+
+    for (const name of [/Reset/, /Migrate/, /Suspend/, /Resume/]) {
+      expect(screen.queryByRole('button', { name })).toBeNull();
+    }
+  });
+});

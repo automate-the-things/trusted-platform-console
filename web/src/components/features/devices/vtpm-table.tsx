@@ -11,10 +11,7 @@ import {
   MoreHorizontal,
   Eye,
   Lock,
-  ArrowRightLeft,
   Trash2,
-  Pause,
-  Play,
 } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -38,6 +35,7 @@ import { useToast } from '@/hooks/use-toast';
 import { useVTPM, useMutation } from '@/hooks';
 import { useCapabilities } from '@/hooks/use-capabilities';
 import type { VTPM } from '@/types/device';
+import { errorMessage } from '@/lib/backend-unavailable';
 
 interface VTPMTableProps {
   vtpms: VTPM[];
@@ -50,7 +48,8 @@ export function VTPMTable({ vtpms, onVTPMChange }: VTPMTableProps) {
   const vtpmService = useVTPM();
   const [loadingId, setLoadingId] = useState<string | null>(null);
   // #2033 item 5: Delete and Seal Data follow the server's capabilities.
-  // Suspend, Resume and Migrate have no server route yet.
+  // Suspend, Resume and Migrate have no server route yet, so the table does
+  // not offer them.
   const { capability } = useCapabilities();
   const deleteCap = capability('DELETE /api/v1/vtpm/bundles/{id}');
   const sealCap = capability('POST /api/v1/vtpm/bundles/{id}/seal');
@@ -70,40 +69,12 @@ export function VTPMTable({ vtpms, onVTPMChange }: VTPMTableProps) {
       onError: (error) => {
         toast({
           title: 'Error',
-          description: error instanceof Error ? error.message : 'Failed to delete vTPM',
+          description: errorMessage(error, 'Failed to delete vTPM'),
           variant: 'destructive',
         });
       },
     }
   );
-
-  const handleSuspend = async (vtpm: VTPM) => {
-    setLoadingId(vtpm.id);
-    try {
-      // Note: suspend/resume may not be available in SDK, using placeholder
-      toast({
-        title: 'Info',
-        description: 'Suspend operation not yet implemented in SDK',
-        variant: 'default',
-      });
-    } finally {
-      setLoadingId(null);
-    }
-  };
-
-  const handleResume = async (vtpm: VTPM) => {
-    setLoadingId(vtpm.id);
-    try {
-      // Note: suspend/resume may not be available in SDK, using placeholder
-      toast({
-        title: 'Info',
-        description: 'Resume operation not yet implemented in SDK',
-        variant: 'default',
-      });
-    } finally {
-      setLoadingId(null);
-    }
-  };
 
   const handleDelete = async (vtpm: VTPM) => {
     if (!confirm(`Are you sure you want to delete vTPM ${vtpm.name}? This action cannot be undone.`)) {
@@ -113,6 +84,8 @@ export function VTPMTable({ vtpms, onVTPMChange }: VTPMTableProps) {
     setLoadingId(vtpm.id);
     try {
       await deleteMutation.mutateAsync(vtpm.id);
+    } catch {
+      // onError has shown the server's reason; the row stays.
     } finally {
       setLoadingId(null);
     }
@@ -201,33 +174,13 @@ export function VTPMTable({ vtpms, onVTPMChange }: VTPMTableProps) {
                         View Details
                       </DropdownMenuItem>
                       {vtpm.state === 'active' && (
-                        <>
-                          <DropdownMenuItem
-                            onClick={() => router.push(`/devices/vtpm/${vtpm.id}?action=seal`)}
-                            disabled={!sealCap.enabled}
-                            title={sealCap.enabled ? undefined : sealCap.reason}
-                          >
-                            <Lock className="mr-2 h-4 w-4" />
-                            Seal Data
-                          </DropdownMenuItem>
-                          <DropdownMenuItem onClick={() => handleSuspend(vtpm)}>
-                            <Pause className="mr-2 h-4 w-4" />
-                            Suspend
-                          </DropdownMenuItem>
-                        </>
-                      )}
-                      {vtpm.state === 'suspended' && (
-                        <DropdownMenuItem onClick={() => handleResume(vtpm)}>
-                          <Play className="mr-2 h-4 w-4" />
-                          Resume
-                        </DropdownMenuItem>
-                      )}
-                      {vtpm.state !== 'migrating' && (
                         <DropdownMenuItem
-                          onClick={() => router.push(`/devices/vtpm/${vtpm.id}?action=migrate`)}
+                          onClick={() => router.push(`/devices/vtpm/${vtpm.id}?action=seal`)}
+                          disabled={!sealCap.enabled}
+                          title={sealCap.enabled ? undefined : sealCap.reason}
                         >
-                          <ArrowRightLeft className="mr-2 h-4 w-4" />
-                          Migrate
+                          <Lock className="mr-2 h-4 w-4" />
+                          Seal Data
                         </DropdownMenuItem>
                       )}
                       <DropdownMenuSeparator />
