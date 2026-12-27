@@ -5,6 +5,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AddFactorWizard } from './add-factor-wizard';
 import { authFactorsApi } from '@/utils/auth-factors-api';
 
+// The browser ceremony is not run in jsdom; each test answers it.
+const { startRegistration } = vi.hoisted(() => ({ startRegistration: vi.fn() }));
+vi.mock('@simplewebauthn/browser', () => ({ startRegistration }));
+
 const CERT_PEM = '-----BEGIN CERTIFICATE-----\nAA==\n-----END CERTIFICATE-----\n';
 
 function wizard(open: boolean, rotate?: { id: string; type: 'mtls' | 'fido2' }) {
@@ -221,5 +225,98 @@ describe('AddFactorWizard mTLS generate', () => {
     expect(await screen.findByText('The platform CA returned no certificate.')).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Download private key' })).toBeNull();
     expect(screen.getByRole('button', { name: /Generate certificate/ }).hasAttribute('disabled')).toBe(false);
+  });
+});
+
+// Each way registering a FIDO2 key can fail shows one message in the wizard,
+// and the user can try again (#14).
+describe('AddFactorWizard FIDO2 registration', () => {
+  const OPTIONS = { publicKey: { challenge: 'c' }, vendor: 'Acme Key' };
+
+  beforeEach(() => {
+    vi.stubGlobal('PublicKeyCredential', function PublicKeyCredential() {});
+    startRegistration.mockReset();
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  function stubBegin(...replies: (() => Response)[]) {
+    const fetch = vi.fn(async () => (replies.length > 1 ? replies.shift()! : replies[0])());
+    vi.stubGlobal('fetch', fetch);
+    return fetch;
+  }
+
+  function json(body: unknown, status: number): Response {
+    return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
+  }
+
+  function openFIDO2() {
+    render(wizard(true));
+    fireEvent.click(screen.getByRole('radio', { name: 'FIDO2 / Passkey' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }));
+  }
+
+  function register() {
+    fireEvent.click(screen.getByRole('button', { name: /Register security key/ }));
+  }
+
+  function next(): HTMLElement {
+    return screen.getByRole('button', { name: 'Next' });
+  }
+
+  it('shows the error of a refused request', async () => {
+    stubBegin(() => json({ error: 'user not found' }, 404));
+    openFIDO2();
+    register();
+
+    expect(await screen.findByText('user not found')).toBeTruthy();
+    expect(startRegistration).not.toHaveBeenCalled();
+    expect(next().hasAttribute('disabled')).toBe(true);
+  });
+
+  it('shows the status of a refused request whose body cannot be read', async () => {
+    stubBegin(() => new Response('<html>bad gateway</html>', { status: 502 }));
+    openFIDO2();
+    register();
+
+    expect(await screen.findByText('Security key registration could not start: HTTP 502')).toBeTruthy();
+    expect(startRegistration).not.toHaveBeenCalled();
+  });
+
+  it('reports an empty success as no registration options', async () => {
+    stubBegin(() => new Response(null, { status: 200 }));
+    openFIDO2();
+    register();
+
+    expect(await screen.findByText('The server returned no registration options (HTTP 200).')).toBeTruthy();
+    expect(startRegistration).not.toHaveBeenCalled();
+  });
+
+  it('says that a cancelled prompt was cancelled', async () => {
+    stubBegin(() => json(OPTIONS, 200));
+    startRegistration.mockRejectedValue(Object.assign(new Error('The operation either timed out or was not allowed.'), { name: 'NotAllowedError' }));
+    openFIDO2();
+    register();
+
+    expect(await screen.findByText(/The security key prompt was cancelled/)).toBeTruthy();
+    expect(screen.queryByText(/Registration failed/)).toBeNull();
+  });
+
+  it('registers on a second try after a failure', async () => {
+    stubBegin(() => json({ error: 'try later' }, 503), () => json(OPTIONS, 200));
+    startRegistration.mockResolvedValue({ id: 'cred' });
+    openFIDO2();
+    register();
+    expect(await screen.findByText('try later')).toBeTruthy();
+
+    register();
+    expect(await screen.findByText('Registered: Acme Key')).toBeTruthy();
+    expect(startRegistration).toHaveBeenCalledWith({ optionsJSON: OPTIONS.publicKey });
+    expect(screen.queryByText('try later')).toBeNull();
+    expect(next().hasAttribute('disabled')).toBe(false);
   });
 });

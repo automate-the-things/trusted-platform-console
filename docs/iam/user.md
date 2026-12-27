@@ -47,7 +47,7 @@ The server declines certificate sign-in for now: sign in with a passkey or a FID
 
 On `/account/security`, choose **Add factor** and then a type:
 
-- **FIDO2 / Passkey**: follow your browser's prompts.
+- **FIDO2 / Passkey**: choose **Register security key** and follow your browser's prompts. If you cancel the prompt, or registration fails, the wizard says so and why; choose **Register security key** again to retry.
 - **mTLS Certificate**: choose **Generate new cert** to make a key pair in the browser and have the platform CA sign it; save the private key when the wizard offers it, because it cannot be fetched again. Or choose **Upload existing cert** and upload the PEM file of a certificate whose private key you already hold. Do the same when you rotate a certificate. The server stores the certificate with your account but does not accept it for sign-in yet, and the wizard says so.
 
 PIV needs the desktop application. You can also rename, rotate or remove a factor. You cannot remove the last one. Rotating a factor opens the wizard at its second step; **Add factor** opens it at the first.

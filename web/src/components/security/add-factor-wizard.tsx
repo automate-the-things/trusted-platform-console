@@ -440,14 +440,26 @@ function StepMTLS({
 }
 
 /** Step 2b: FIDO2 */
+// A prompt the user closed, or let time out, is not a fault: say so, and
+// leave the button to try again.
+function fido2ErrorMessage(err: unknown): string {
+  const name = err instanceof Error ? err.name : "";
+  if (name === "NotAllowedError" || name === "AbortError") {
+    return "The security key prompt was cancelled or timed out. Select Register security key to try again.";
+  }
+  return err instanceof Error && err.message ? err.message : "Registration failed — please try again.";
+}
+
 function StepFIDO2({
   onResponse,
+  onError,
   vendorName,
   error,
   busy,
   userId,
 }: {
   onResponse: (resp: unknown, vendor: string) => void;
+  onError: (message: string) => void;
   vendorName: string;
   error: string;
   busy: boolean;
@@ -472,21 +484,27 @@ function StepFIDO2({
       );
 
       if (!optResp.ok) {
-        const body = (await optResp.json()) as { error?: string };
-        throw new Error(body.error ?? `HTTP ${optResp.status}`);
+        // A refusal may come without a readable JSON body (a proxy page, an
+        // empty answer): then the status is all there is to show.
+        const body = (await optResp.json().catch(() => null)) as { error?: unknown } | null;
+        const reason = typeof body?.error === "string" ? body.error : "";
+        throw new Error(reason || `Security key registration could not start: HTTP ${optResp.status}`);
       }
 
-      const opts = (await optResp.json()) as {
-        publicKey: PublicKeyCredentialCreationOptionsJSON;
+      const opts = (await optResp.json().catch(() => null)) as {
+        publicKey?: PublicKeyCredentialCreationOptionsJSON;
         vendor?: string;
-      };
+      } | null;
+      if (!opts?.publicKey) {
+        throw new Error(`The server returned no registration options (HTTP ${optResp.status}).`);
+      }
 
       setTapped(true);
       const credential = await startRegistration({ optionsJSON: opts.publicKey });
       onResponse(credential, opts.vendor ?? "FIDO2 Key");
     } catch (err) {
       setTapped(false);
-      onResponse(null, "");
+      onError(fido2ErrorMessage(err));
     }
   }
 
@@ -788,6 +806,9 @@ export function AddFactorWizard({
                   fido2VendorName: vendor,
                   error: resp ? "" : "Registration failed — please try again.",
                 }))
+              }
+              onError={(message) =>
+                setState((s) => ({ ...s, fido2Response: null, fido2VendorName: "", error: message }))
               }
               vendorName={state.fido2VendorName}
               error={state.error}
