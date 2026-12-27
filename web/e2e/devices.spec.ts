@@ -430,8 +430,10 @@ test.describe('Devices Management', () => {
       await page.getByRole('tab', { name: /attestation history/i }).click();
 
       // The device read carries no attestation history and its endpoint is not
-      // wired, so the page lists none, whatever extra fields the payload holds.
-      await expect(page.getByText('No attestation records found')).toBeVisible();
+      // wired, so the page says it does not read them and lists none, whatever
+      // extra fields the payload holds. It does not claim there are none.
+      await expect(page.getByTestId('attestation-history-not-read')).toBeVisible();
+      await expect(page.getByText('No attestation records found')).toHaveCount(0);
       await expect(page.getByText('test-nonce')).toHaveCount(0);
     });
 
@@ -461,8 +463,10 @@ test.describe('Devices Management', () => {
       await page.getByRole('tab', { name: /certificates/i }).click();
 
       // The device read carries no certificates and their endpoint is not
-      // wired, so the page lists none, whatever extra fields the payload holds.
-      await expect(page.getByText('No certificates found')).toBeVisible();
+      // wired, so the page says it does not read them and lists none, whatever
+      // extra fields the payload holds. It does not claim there are none.
+      await expect(page.getByTestId('certificates-not-read')).toBeVisible();
+      await expect(page.getByText('No certificates found')).toHaveCount(0);
       await expect(page.getByText('EK-00000001')).toHaveCount(0);
     });
 
@@ -475,7 +479,8 @@ test.describe('Devices Management', () => {
 
       await openDetailPage(page, '/devices', '999');
 
-      await expect(page.getByText(/device not found/i)).toBeVisible();
+      // The page says it in place; a toast repeats the server's reply.
+      await expect(page.getByRole('paragraph').filter({ hasText: /^device not found$/i })).toBeVisible();
       await expect(page.getByRole('button', { name: /back to devices/i })).toBeVisible();
     });
 
@@ -895,8 +900,10 @@ test.describe('Devices Management', () => {
       // Click on attestation history tab
       await page.getByRole('tab', { name: /attestation history/i }).click();
 
-      // Should show no records message
-      await expect(page.getByText(/no attestation records found/i)).toBeVisible();
+      // The page does not read attestation records, so it says so rather
+      // than claiming there are none.
+      await expect(page.getByTestId('attestation-history-not-read')).toBeVisible();
+      await expect(page.getByText(/no attestation records found/i)).toHaveCount(0);
     });
 
     test('should show empty certificates message', async ({ page }) => {
@@ -914,8 +921,10 @@ test.describe('Devices Management', () => {
       // Click on certificates tab
       await page.getByRole('tab', { name: /certificates/i }).click();
 
-      // Should show no certificates message
-      await expect(page.getByText(/no certificates found/i)).toBeVisible();
+      // The page does not read certificates, so it says so rather than
+      // claiming there are none.
+      await expect(page.getByTestId('certificates-not-read')).toBeVisible();
+      await expect(page.getByText(/no certificates found/i)).toHaveCount(0);
     });
   });
 
@@ -3558,9 +3567,9 @@ test.describe('Device vTPM', () => {
       // Verify menu items are visible
       await expect(page.getByRole('menuitem', { name: /view details/i })).toBeVisible();
       await expect(page.getByRole('menuitem', { name: /seal data/i })).toBeVisible();
-      await expect(page.getByRole('menuitem', { name: /suspend/i })).toBeVisible();
-      await expect(page.getByRole('menuitem', { name: /migrate/i })).toBeVisible();
       await expect(page.getByRole('menuitem', { name: /delete/i })).toBeVisible();
+      // The row menu has no Suspend, Resume or Migrate (docs/devices/engineering.md).
+      await expect(page.getByRole('menuitem', { name: /suspend|resume|migrate/i })).toHaveCount(0);
     });
 
     test('should navigate to vTPM details from actions menu', async ({ page }) => {
