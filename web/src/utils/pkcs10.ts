@@ -12,7 +12,7 @@
  *     signature          BIT STRING (DER Ecdsa-Sig-Value) }
  */
 
-function concat(...parts: Uint8Array[]): Uint8Array {
+function concat(...parts: Uint8Array[]): Uint8Array<ArrayBuffer> {
   const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
   let at = 0;
   for (const p of parts) {
@@ -23,7 +23,7 @@ function concat(...parts: Uint8Array[]): Uint8Array {
 }
 
 // der returns a DER TLV with the given tag and the concatenated body.
-function der(tag: number, ...body: Uint8Array[]): Uint8Array {
+function der(tag: number, ...body: Uint8Array[]): Uint8Array<ArrayBuffer> {
   const content = concat(...body);
   let len: number[];
   if (content.length < 0x80) {
