@@ -192,17 +192,26 @@ describe('DevicesPage', () => {
     expect(toast).not.toHaveBeenCalled();
   });
 
-  it('toasts the API error message', async () => {
+  it('shows the API error in place of the list, and toasts it', async () => {
     deviceService.listDevices.mockImplementation(() => Promise.resolve({ error: { message: 'denied', status: 403 } }));
-    await renderLoaded();
+    render(<DevicesPage />);
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toContain('Failed to load devices');
+    expect(alert.textContent).toContain('denied');
+    expect(screen.queryByTestId('device-table')).toBeNull();
     expect(toast).toHaveBeenCalledWith({ title: 'Error', description: 'denied', variant: 'destructive' });
-    expect(rows()).toHaveLength(0);
   });
 
-  it('toasts the default message for an error without a message', async () => {
-    deviceService.listDevices.mockImplementation(() => Promise.reject({ message: '' }));
-    await renderLoaded();
+  it('says the default message for an error without one, and Retry reads the list again', async () => {
+    deviceService.listDevices.mockImplementationOnce(() => Promise.reject({ message: '' }));
+    render(<DevicesPage />);
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toContain('Failed to fetch devices');
     expect(toast).toHaveBeenCalledWith(expect.objectContaining({ description: 'Failed to fetch devices' }));
+
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    await waitFor(() => expect(rows()).toHaveLength(4));
+    expect(screen.queryByRole('alert')).toBeNull();
   });
 
   it('joins fleet reports by stringified device id', async () => {
