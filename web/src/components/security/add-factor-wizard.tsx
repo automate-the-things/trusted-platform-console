@@ -551,6 +551,21 @@ export function AddFactorWizard({
   });
   const [addedFactor, setAddedFactor] = useState<AuthFactor | null>(null);
 
+  // The wizard stays mounted while the page opens it to add or to rotate:
+  // each opening starts at the step for the props it opens with (step 2 to
+  // rotate, step 1 to add), reset in the render that opens it.
+  const [opened, setOpened] = useState({ open, rotateFactorId, rotateFactorType });
+  if (
+    opened.open !== open ||
+    (open && (opened.rotateFactorId !== rotateFactorId || opened.rotateFactorType !== rotateFactorType))
+  ) {
+    setOpened({ open, rotateFactorId, rotateFactorType });
+    if (open) {
+      setState({ ...INITIAL, step: rotateFactorType ? 2 : 1, type: rotateFactorType ?? null });
+      setAddedFactor(null);
+    }
+  }
+
   function reset() {
     setState({
       ...INITIAL,

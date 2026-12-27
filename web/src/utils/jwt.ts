@@ -43,7 +43,12 @@ export function decodeJWT(token: string): JWTPayload | null {
     const padLength = (4 - (payload.length % 4)) % 4;
     payload += "=".repeat(padLength);
 
-    const decoded = atob(payload);
+    // atob gives one character per byte; the claims are UTF-8 JSON, so the
+    // bytes are decoded as UTF-8 (an accented email would otherwise show as
+    // mojibake). Bytes that are not UTF-8 make the token invalid.
+    const binary = atob(payload);
+    const bytes = Uint8Array.from(binary, (c) => c.charCodeAt(0));
+    const decoded = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
     return JSON.parse(decoded) as JWTPayload;
   } catch {
     return null;
