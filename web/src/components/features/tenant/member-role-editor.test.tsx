@@ -157,4 +157,37 @@ describe('MemberRoleEditor', () => {
     expect(onRoleChange).not.toHaveBeenCalled();
     expect(trigger().textContent).toBe('Admin');
   });
+
+  // #27: a tenant may define roles beyond the four built-in ones.
+  it('shows a custom tenant role by its name', () => {
+    render(<MemberRoleEditor currentRole={'operator' as TenantRole} onRoleChange={vi.fn()} />);
+    expect(trigger().textContent).toBe('operator');
+  });
+
+  it('does not treat Object.prototype names as built-in roles', () => {
+    render(<MemberRoleEditor currentRole={'constructor' as TenantRole} onRoleChange={vi.fn()} />);
+    expect(trigger().textContent).toBe('constructor');
+  });
+
+  it('keeps a custom role when the menu opens and closes without a pick', () => {
+    const onRoleChange = vi.fn();
+    render(<MemberRoleEditor currentRole={'operator' as TenantRole} onRoleChange={onRoleChange} />);
+    fireEvent.click(trigger());
+    for (const label of Object.values(labels)) {
+      expect(option(label).querySelector('svg.opacity-100')).toBeNull();
+    }
+    fireEvent.click(trigger());
+    expect(onRoleChange).not.toHaveBeenCalled();
+    expect(trigger().textContent).toBe('operator');
+  });
+
+  it('reports a built-in role picked over a custom one', () => {
+    const onRoleChange = vi.fn();
+    render(<MemberRoleEditor currentRole={'operator' as TenantRole} onRoleChange={onRoleChange} />);
+    fireEvent.click(trigger());
+    fireEvent.click(option('Viewer'));
+    expect(onRoleChange).toHaveBeenCalledTimes(1);
+    expect(onRoleChange).toHaveBeenCalledWith('viewer');
+    expect(trigger().textContent).toBe('Viewer');
+  });
 });
