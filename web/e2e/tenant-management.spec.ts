@@ -814,6 +814,34 @@ test.describe('Tenant Members Management', () => {
       expect(mockApi.getUsers().find((u) => u.id === 'member-1')?.roles).toEqual(['member']);
     });
 
+    // #27: a member the server sends without a role is shown as one, not as a viewer.
+    test('should show a member without a role and let the owner give one', async ({ page }) => {
+      const users = [
+        createMockIAMUser({ id: 'owner-1', email: 'owner@example.com', roles: ['owner'] }),
+        createMockIAMUser({ id: 'member-1', email: 'norole@example.com', roles: [] }),
+      ];
+
+      const mockApi = await mockIAMUsersApi(page, { initialUsers: users });
+      await mockTenantApi(page);
+
+      await page.goto('/tenant/members');
+
+      const memberRow = page.getByRole('row').filter({ hasText: 'norole@example.com' });
+      const roleControl = memberRow.getByRole('combobox', { name: 'Select role' });
+      await expect(roleControl).toHaveText('No role');
+      await expect(memberRow).not.toContainText('Viewer');
+
+      await expect(roleControl).toBeEnabled();
+      await roleControl.click();
+      const viewerOption = page.getByRole('option', { name: /^Viewer/ });
+      await expect(viewerOption).toBeVisible();
+      await viewerOption.click();
+
+      await expect(page.getByText(/role updated/i).first()).toBeVisible();
+      await expect(roleControl).toHaveText('Viewer');
+      expect(mockApi.getUsers().find((u) => u.id === 'member-1')?.roles).toEqual(['viewer']);
+    });
+
     test('should handle API error when fetching members', async ({ page }) => {
       // Use 403 status to avoid SDK retry logic (500 is retried automatically)
       await mockIAMUsersApi(page, {
