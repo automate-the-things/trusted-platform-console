@@ -45,6 +45,7 @@ No feature is shipped.
 
 ## Later
 
+- **console-package** — the bundle as a signed, versioned artifact that go-trusted-platform embeds — [#54](../../issues/54) — blocked: [#1](../../issues/1), and the shared release template (handbook [#363](https://github.com/automate-the-things/handbook/issues/363))
 - **sbom** — signed SBOM for each release artifact, and a licence check on every pull request — no issue yet — open
 
 ## Future
