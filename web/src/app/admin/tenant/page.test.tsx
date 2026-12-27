@@ -1,4 +1,4 @@
-import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import TenantPage from './page';
@@ -70,6 +70,21 @@ describe('tenant page', () => {
 
     expect(await screen.findByText('Failed to fetch tenant information')).toBeTruthy();
     expect(screen.getByText('t-1')).toBeTruthy();
+  });
+
+  it('does not navigate from View Members, which is coming soon', async () => {
+    signIn({ sub: 'u-1', email: 'owner@example.com', tenant_id: 't-1', is_tenant_owner: true });
+    answer(200, { name: 'Acme', member_count: 3 });
+    render(<TenantPage />);
+
+    const members = await screen.findByText('View Members');
+    expect(screen.getByText('Coming Soon')).toBeTruthy();
+    fireEvent.click(members);
+    expect(router.push).not.toHaveBeenCalled();
+
+    // The card beside it still opens its page.
+    fireEvent.click(screen.getByText('Dashboard'));
+    expect(router.push).toHaveBeenCalledWith('/dashboard');
   });
 
   it('shows an empty workspace without a read when the token has no tenant', async () => {

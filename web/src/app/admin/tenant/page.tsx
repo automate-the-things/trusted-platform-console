@@ -143,7 +143,7 @@ export default function TenantPage() {
             </div>
           )}
 
-          <div className={styles.actionCard} onClick={() => router.push("/admin/members")}>
+          <div className={styles.actionCard} style={{ cursor: "default" }}>
             <div className={styles.actionIcon}>👥</div>
             <div className={styles.actionTitle}>View Members</div>
             <div className={styles.actionDescription}>
