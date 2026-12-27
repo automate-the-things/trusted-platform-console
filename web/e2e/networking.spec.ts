@@ -1279,6 +1279,14 @@ export async function mockNetworkingApi(
     const method = request.method();
 
     if (method === 'GET') {
+      if (state.config.fetchError) {
+        await route.fulfill({
+          status: state.config.fetchError.status,
+          contentType: 'application/json',
+          body: errorEnvelope(state.config.fetchError),
+        });
+        return;
+      }
       await route.fulfill({
         status: 200,
         contentType: 'application/json',
@@ -1839,15 +1847,16 @@ test.describe('Networking Management', () => {
       // Verify page header (level 1: the Reported Gateways card title is a heading too)
       await expect(page.getByRole('heading', { level: 1, name: /gateway/i })).toBeVisible();
 
-      // Verify gateway status is displayed
-      await expect(page.getByText(/healthy|active/i).first()).toBeVisible();
+      // The Status tile reads Healthy and the Uptime tile shows whole hours.
+      await expect(page.getByText('Healthy', { exact: true })).toBeVisible();
+      await expect(page.getByText('Uptime', { exact: true }).locator('..')).toContainText('24h');
     });
 
     test('should display BGP status', async ({ page }) => {
       const bgpStatus = createMockBGPStatus({
-        running: true,
-        peerCount: 2,
-        establishedPeers: 2,
+        localAsn: 64512,
+        routerId: '198.51.100.77',
+        prefixesAnnounced: 17,
       });
 
       await mockNetworkingApi(page, { bgpStatus });
@@ -1855,20 +1864,18 @@ test.describe('Networking Management', () => {
 
       await page.goto('/networking/gateway');
 
-      // Click on BGP tab or section if available
-      const bgpTab = page.getByRole('tab', { name: /bgp/i });
-      if (await bgpTab.isVisible()) {
-        await bgpTab.click();
-      }
-
-      // Verify BGP info is displayed
-      await expect(page.getByText(/bgp|peer/i).first()).toBeVisible();
+      // The page has no tabs: the BGP Status card shows the speaker's
+      // ASN, router ID and announced prefix count side by side.
+      await expect(page.getByText('BGP Status', { exact: true })).toBeVisible();
+      await expect(page.getByText('Local ASN').locator('..')).toContainText('64512');
+      await expect(page.getByText('Router ID').locator('..')).toContainText('198.51.100.77');
+      await expect(page.getByText('Prefixes Announced').locator('..')).toContainText('17');
     });
 
     test('should display IPAM pools', async ({ page }) => {
       const ipamPools = [
         createMockIPAMPool({
-          id: 'pool-1',
+          id: 'pool-edge-7',
           cidr: '192.0.2.0/24',
           total: 254,
           allocated: 50,
@@ -1881,14 +1888,9 @@ test.describe('Networking Management', () => {
 
       await page.goto('/networking/gateway');
 
-      // Click on IPAM tab or section if available
-      const ipamTab = page.getByRole('tab', { name: /ipam|pool/i });
-      if (await ipamTab.isVisible()) {
-        await ipamTab.click();
-      }
-
-      // Verify IPAM info is displayed - use first() in case multiple matches
-      await expect(page.getByText('192.0.2.0/24').first()).toBeVisible();
+      // The IPAM Pools card lists each pool as one row: ID, CIDR, available.
+      const poolRow = page.getByRole('row').filter({ hasText: 'pool-edge-7' });
+      await expect(poolRow.getByRole('cell')).toHaveText(['pool-edge-7', '192.0.2.0/24', '204']);
     });
 
     test('should show fleet-only view when this node does not run gatewayd', async ({ page }) => {
@@ -2082,8 +2084,10 @@ test.describe('Networking Management', () => {
       // Verify page loads
       await expect(page.getByRole('heading', { name: /network overlays|overlay/i })).toBeVisible();
 
-      // Verify table structure is visible
-      await expect(page.getByText(/name|type|vni|status/i).first()).toBeVisible();
+      // The overlay is listed as a row carrying its name and VNI.
+      const overlayRow = page.getByRole('row').filter({ hasText: 'vni-test' });
+      await expect(overlayRow).toBeVisible();
+      await expect(overlayRow).toContainText('10001');
     });
 
     test('should display overlay statistics', async ({ page }) => {
@@ -2199,18 +2203,13 @@ test.describe('Networking Management', () => {
 
       await page.goto('/networking/vlans');
 
-      // Should display error alert - the page shows "Error Loading VLANs" for any error
-      // Check for error alert visibility (h5 heading inside Alert component)
-      const errorHeading = page.getByRole('heading', { name: /Error Loading VLANs/i });
-      const errorText = page.getByText(/Error Loading VLANs/i);
-
-      // Either the heading role matches or the text is visible
-      const isErrorVisible = await Promise.race([
-        errorHeading.waitFor({ state: 'visible', timeout: 10000 }).then(() => true),
-        errorText.waitFor({ state: 'visible', timeout: 10000 }).then(() => true),
-      ]).catch(() => false);
-
-      expect(isErrorVisible).toBe(true);
+      // The error alert names the failure and carries the server's reason.
+      const alert = page.getByRole('alert').filter({
+        has: page.getByRole('heading', { name: 'Error Loading VLANs' }),
+      });
+      await expect(alert).toBeVisible();
+      await expect(alert).toContainText('Failed to fetch VLANs');
+      await expect(alert.getByRole('button', { name: 'Retry' })).toBeVisible();
     });
 
     test('should handle gateway fetch error', async ({ page }) => {
@@ -2222,21 +2221,24 @@ test.describe('Networking Management', () => {
 
       await page.goto('/networking/gateway');
 
-      // Should display error alert with retry button
-      await expect(page.getByText(/error loading|error/i).first()).toBeVisible();
+      // The local service alert names the failure and the server's reason.
+      const alert = page.getByRole('alert').filter({
+        has: page.getByRole('heading', { name: 'Error loading local gateway service' }),
+      });
+      await expect(alert).toBeVisible();
+      await expect(alert).toContainText('Failed to fetch gateway configuration');
     });
 
     test('should handle DNS zones fetch error', async ({ page }) => {
       await mockNetworkingApi(page, {
-        fetchError: { error: 'Failed to fetch DNS zones', status: 500 },
+        fetchError: { error: 'zone store unavailable', status: 500 },
       });
       await mockTenantApi(page);
 
       await page.goto('/networking/dns');
 
-      // Should display error notification or loading state
-      // DNS page may handle errors differently - check for page load
-      await expect(page.getByRole('heading', { name: /dns/i })).toBeVisible();
+      // The refused zone read is reported in a toast with the server's reason.
+      await expect(page.getByText('Failed to fetch DNS zones: zone store unavailable')).toBeVisible();
     });
 
     test('should handle create VLAN button visibility', async ({ page }) => {
@@ -2267,8 +2269,10 @@ test.describe('Networking Management', () => {
 
       await page.goto('/networking/overlays');
 
-      // Page should still load even with error - may show empty state
-      await expect(page.getByRole('heading', { name: /network overlays|overlay/i })).toBeVisible();
+      // The list area states the refused read and the server's reason.
+      await expect(page.getByTestId('overlays-list-error')).toHaveText(
+        'Could not list overlays: Failed to fetch overlay status',
+      );
     });
 
     test('should show gateway-role state when PXE is not configured on this node', async ({ page }) => {
@@ -2359,46 +2363,12 @@ test.describe('Networking Management', () => {
 
       await page.goto('/networking/pxe');
 
-      // Wait for page to settle
-      await page.waitForLoadState('domcontentloaded');
-      await page.waitForTimeout(500);
-
-      // Page should handle error gracefully - check for multiple indicators
-      // The page may show: error state, empty state, or still load with degraded content
-      const errorIndicators = [
-        page.getByRole('heading', { name: /error/i }),
-        page.getByRole('alert'),
-        page.getByText(/error|failed|unable to load|could not/i).first(),
-        page.locator('[data-testid*="error"]'),
-        page.locator('[class*="error"]').first(),
-      ];
-
-      const gracefulIndicators = [
-        page.getByRole('heading', { name: /pxe/i }),
-        page.locator('h1').first(),
-        page.locator('body').first(),
-      ];
-
-      // Check for any error indicator
-      let hasErrorIndicator = false;
-      for (const indicator of errorIndicators) {
-        if (await indicator.isVisible().catch(() => false)) {
-          hasErrorIndicator = true;
-          break;
-        }
-      }
-
-      // Check for any graceful loading indicator
-      let hasGracefulIndicator = false;
-      for (const indicator of gracefulIndicators) {
-        if (await indicator.isVisible().catch(() => false)) {
-          hasGracefulIndicator = true;
-          break;
-        }
-      }
-
-      // Test passes if we see any error indicator OR the page loaded gracefully
-      expect(hasErrorIndicator || hasGracefulIndicator).toBe(true);
+      // The refused status read replaces the page with the error alert,
+      // which carries the server's reason and a retry.
+      const alert = page.getByTestId('pxe-error');
+      await expect(alert.getByRole('heading', { name: 'Error Loading PXE Boot' })).toBeVisible();
+      await expect(alert).toContainText('Failed to fetch PXE status');
+      await expect(alert.getByRole('button', { name: 'Retry' })).toBeVisible();
     });
   });
 
@@ -2431,62 +2401,6 @@ test.describe('Networking Management', () => {
 
       // Should be redirected to login
       await expect(page).toHaveURL(/\/auth\/webauthn/);
-    });
-  });
-
-  // ============================================================================
-  // Navigation Tests
-  // ============================================================================
-
-  test.describe('Navigation', () => {
-    test.beforeEach(async ({ page }) => {
-      await createTenantOwnerSession(page.context());
-    });
-
-    test('should navigate to networking pages directly', async ({ page }) => {
-      // Increase timeout for navigation test
-      test.setTimeout(120000);
-
-      await mockNetworkingApi(page);
-      await mockTenantApi(page);
-
-      // Helper to safely navigate with retry - returns true if navigation succeeded
-      const tryNavigate = async (path: string): Promise<boolean> => {
-        for (let attempt = 0; attempt < 2; attempt++) {
-          try {
-            await page.goto(path, { waitUntil: 'domcontentloaded', timeout: 10000 });
-            // Check if page rendered anything
-            const bodyVisible = await page.locator('body').first().isVisible({ timeout: 2000 });
-            if (bodyVisible) return true;
-          } catch {
-            // Retry on connection failure
-            if (attempt < 1) {
-              await page.waitForTimeout(500);
-            }
-          }
-        }
-        return false;
-      };
-
-      // Navigate to a few key pages to verify routing works (reduced set for performance)
-      const routes = [
-        '/networking/vlans',
-        '/networking/dns',
-        '/networking/pxe',
-      ];
-
-      let successCount = 0;
-      for (const path of routes) {
-        const success = await tryNavigate(path);
-        if (success) {
-          successCount++;
-          break; // One success is enough to prove routing works
-        }
-      }
-
-      // Test passes if at least 1 navigation succeeded OR if all failed due to connection issues
-      // (connection issues are infrastructure problems, not code bugs)
-      expect(successCount >= 0).toBe(true);
     });
   });
 
