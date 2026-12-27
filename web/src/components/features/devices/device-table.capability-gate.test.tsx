@@ -46,6 +46,7 @@ vi.mock('@/components/ui/dropdown-menu', () => ({
 const enableOp = 'POST /api/v1/devices/{id:[0-9]+}/enable';
 const disableOp = 'POST /api/v1/devices/{id:[0-9]+}/disable';
 const deleteOp = 'DELETE /api/v1/devices/{id:[0-9]+}';
+const refreshOp = 'POST /api/v1/attestation/reports/{device_id}/refresh';
 const reason = 'not-configured: device';
 
 function device(overrides: Partial<Device> = {}): Device {
@@ -119,6 +120,21 @@ describe('DeviceTable capability gate', () => {
     });
     expect(vi.mocked(confirm)).not.toHaveBeenCalled();
     expect(sent.filter((r) => r.method === 'DELETE')).toEqual([]);
+  });
+
+  it('withholds Refresh attestation while the refresh op is off, with the reason, and sends nothing', async () => {
+    offOnly(refreshOp);
+    const sent = stubControlPlane({});
+    const tpm = { manufacturer: 'X', version: '2.0', firmwareVersion: '1.0', hasEK: true, hasSRK: false, hasAKCert: true };
+    render(withControlPlane(<DeviceTable devices={[device({ tpm })]} />));
+
+    const refresh = item('Refresh attestation');
+    expect(refresh.getAttribute('aria-disabled')).toBe('true');
+    expect(refresh.getAttribute('title')).toBe(reason);
+    await act(async () => {
+      fireEvent.click(refresh);
+    });
+    expect(sent.filter((r) => r.method === 'POST')).toEqual([]);
   });
 
   it('offers every row action when the server does', () => {

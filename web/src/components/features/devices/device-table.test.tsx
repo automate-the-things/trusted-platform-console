@@ -140,6 +140,51 @@ describe('DeviceTable Enable / Disable Device', () => {
     expect(await screen.findByText(/^Device enabled: Device re-admitted to quarantine/)).toBeDefined();
   });
 
+  it('shows a refused delete with the server message, keeps the row and leaves no unhandled rejection', async () => {
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown) => unhandled.push(reason);
+    process.on('unhandledRejection', onUnhandled);
+    try {
+      stubControlPlane({ 'DELETE /api/v1/devices/7': refused(409, 'device 7 still holds a lease') });
+      const onDeviceChange = vi.fn();
+      render(withControlPlane(<DeviceTable devices={[device()]} onDeviceChange={onDeviceChange} />));
+
+      await choose('Delete');
+      const toast = await screen.findByText('Error: device 7 still holds a lease');
+      expect(toast.closest('[data-variant]')?.getAttribute('data-variant')).toBe('destructive');
+      expect(screen.getByText('node-07')).toBeDefined();
+      expect(onDeviceChange).not.toHaveBeenCalled();
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(unhandled).toEqual([]);
+    } finally {
+      process.off('unhandledRejection', onUnhandled);
+    }
+  });
+
+  it('shows a thrown delete (lost connection) as an error and keeps the row', async () => {
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown) => unhandled.push(reason);
+    process.on('unhandledRejection', onUnhandled);
+    try {
+      stubControlPlane({});
+      vi.stubGlobal('fetch', async () => {
+        throw new TypeError('connection lost');
+      });
+      const onDeviceChange = vi.fn();
+      render(withControlPlane(<DeviceTable devices={[device()]} onDeviceChange={onDeviceChange} />));
+
+      await choose('Delete');
+
+      await waitFor(() => expect(document.querySelector('[data-variant="destructive"]')).not.toBeNull());
+      expect(screen.getByText('node-07')).toBeDefined();
+      expect(onDeviceChange).not.toHaveBeenCalled();
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(unhandled).toEqual([]);
+    } finally {
+      process.off('unhandledRejection', onUnhandled);
+    }
+  });
+
   it('offers no transition for a revoked device', () => {
     stubControlPlane({});
     render(withControlPlane(<DeviceTable devices={[device({ state: 'revoked', status: 'disabled' })]} />));
