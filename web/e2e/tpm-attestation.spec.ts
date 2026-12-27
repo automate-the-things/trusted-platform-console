@@ -4,6 +4,7 @@ import {
   createTenantMemberSession,
 } from './fixtures/auth-setup';
 import { mockTenantApi, ApiError } from './fixtures/api-mock';
+import { mockCapabilities } from './fixtures/capabilities-mock';
 import type { TPMInfoResponse } from 'trusted-platform-sdk';
 
 /**
@@ -1144,6 +1145,48 @@ test.describe('TPM Management', () => {
       await expect(page.getByText('Access Control')).toBeVisible();
     });
 
+    test('should read back the non-ASCII text it wrote', async ({ page }) => {
+      const handle = 0x1500013;
+      const text = 'Grüße, 世界 🔐';
+      await mockTPMApi(page, {
+        tpmInfo: createMockTPMInfo({
+          nvIndexes: [{ handle, type: 'ordinary', size: 64, authRead: false, authWrite: false }],
+        }),
+      });
+      await mockTenantApi(page);
+      await mockCapabilities(page, [
+        'GET /api/v1/tpm/info',
+        'GET /api/v1/tpm/nvram/{index}',
+        'PUT /api/v1/tpm/nvram/{index}',
+      ]);
+      // The mocked index holds bytes, as a TPM does: a write replaces the
+      // first ones and a read answers all of them.
+      const held = Buffer.alloc(64, 0xff);
+      await page.route(`**/api/v1/tpm/nvram/${handle}*`, async (route: Route, request: Request) => {
+        const write = request.method() === 'PUT';
+        if (write) Buffer.from(request.postDataJSON().data, 'base64').copy(held);
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify(write ? { status: { success: true } } : { data: held.toString('base64') }),
+        });
+      });
+
+      await page.goto('/tpm/nvram');
+      const row = page.getByRole('row').filter({ hasText: '0x01500013' });
+      const dialog = page.getByRole('dialog');
+
+      await row.getByRole('button', { name: 'Write', exact: true }).click();
+      await dialog.getByLabel('Data (UTF-8 text)').fill(text);
+      await dialog.getByRole('button', { name: 'Write', exact: true }).click();
+      await expect(dialog).toBeHidden();
+      expect(held.subarray(0, Buffer.byteLength(text)).toString('utf8')).toBe(text);
+
+      await row.getByRole('button', { name: 'Read', exact: true }).click();
+      await dialog.getByRole('button', { name: 'Read', exact: true }).click();
+      await expect(dialog.getByText(text, { exact: true })).toBeVisible();
+    });
+
     test('should handle NVRAM load error', async ({ page }) => {
       await mockTPMApi(page, {
         fetchError: { error: 'Failed to load NVRAM info', status: 500 },
@@ -1276,6 +1319,43 @@ test.describe('TPM Management', () => {
 
       // Should show success toast
       await expect(page.getByText(/unsealed successfully/i).first()).toBeVisible();
+    });
+
+    test('should unseal the non-ASCII text it sealed', async ({ page }) => {
+      const text = 'Grüße, 世界 🔐';
+      await mockTPMApi(page);
+      await mockTenantApi(page);
+      await mockCapabilities(page, ['POST /api/v1/tpm/seal', 'POST /api/v1/tpm/unseal']);
+      // Unseal answers the bytes that were sealed, not a fixed value.
+      let sealed = '';
+      await page.route('**/api/v1/tpm/seal', async (route: Route, request: Request) => {
+        sealed = request.postDataJSON().data;
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({ status: { success: true }, sealedData: btoa('sealed-blob') }),
+        });
+      });
+      await page.route('**/api/v1/tpm/unseal', (route: Route) =>
+        route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({ status: { success: true }, data: sealed }),
+        })
+      );
+
+      await page.goto('/tpm/seal');
+      await page.fill('input[id="seal-cn"]', 'test-secret');
+      await page.fill('textarea[id="seal-data"]', text);
+      await page.getByRole('button', { name: 'Seal Data', exact: true }).click();
+      await expect(page.getByText(/sealed data.*base64/i)).toBeVisible();
+      expect(Buffer.from(sealed, 'base64').toString('utf8')).toBe(text);
+
+      await page.getByRole('tab', { name: /unseal data/i }).click();
+      await page.fill('input[id="unseal-cn"]', 'test-secret');
+      await page.getByRole('button', { name: 'Unseal Data', exact: true }).click();
+      await expect(page.getByText('Unsealed Data', { exact: true })).toBeVisible();
+      await expect(page.getByRole('tabpanel').locator('textarea')).toHaveValue(text);
     });
 
     test('should handle seal error', async ({ page }) => {

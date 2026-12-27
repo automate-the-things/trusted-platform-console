@@ -9,7 +9,7 @@
  * update route; a refusal is shown as a destructive toast.
  */
 
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { useDevice, type DeviceProfile } from 'trusted-platform-sdk';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -41,10 +41,13 @@ export function DeviceProfileEditDialog({ profile, open, onOpenChange, onSaved }
   const [model, setModel] = useState(profile?.model ?? '');
   const [busy, setBusy] = useState(false);
 
-  useEffect(() => {
+  // A new profile replaces the fields, during render.
+  const [shownProfile, setShownProfile] = useState(profile);
+  if (shownProfile !== profile) {
+    setShownProfile(profile);
     setName(profile?.name ?? '');
     setModel(profile?.model ?? '');
-  }, [profile]);
+  }
 
   const nameValue = name.trim();
   const modelValue = model.trim();

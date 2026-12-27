@@ -44,28 +44,9 @@ import { useApi, useTPM, useToast } from "@/hooks";
 import { useCapabilities } from "@/hooks/use-capabilities";
 import { Gated } from "@/components/features/capabilities/gated";
 import { NotEnabled } from "@/components/features/capabilities/not-enabled";
+import { PCR_DESCRIPTIONS } from "@/lib/pcr-descriptions";
 import type { EventLogEntry } from "trusted-platform-sdk";
 
-
-const PCR_LABELS: Record<number, string> = {
-  0: "BIOS/UEFI code",
-  1: "BIOS/UEFI configuration",
-  2: "Option ROM code",
-  3: "Option ROM configuration",
-  4: "Master Boot Record",
-  5: "MBR/GPT configuration",
-  6: "State transitions / wake events",
-  7: "Secure Boot policy",
-  8: "GRUB bootloader / kernel cmdline",
-  9: "Kernel + initrd",
-  10: "IMA measurements",
-  11: "BitLocker / VSM",
-  12: "Boot manager",
-  13: "Authority for verifier",
-  14: "MOK (Machine Owner Keys)",
-  15: "OS-supplied measurements",
-  23: "Platform PCR (golden measurements)",
-};
 
 const EVENTLOG_OP = "GET /api/v1/tpm/eventlog";
 
@@ -271,9 +252,9 @@ export default function TPMEventLogPage() {
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {entries.slice(0, 200).map((e, i) => {
+                {entries.map((e, i) => {
                   const display = e.eventString;
-                  const label = PCR_LABELS[e.pcrIndex];
+                  const label = PCR_DESCRIPTIONS[e.pcrIndex];
                   return (
                     <TableRow key={i}>
                       <TableCell>
@@ -291,11 +272,6 @@ export default function TPMEventLogPage() {
                 })}
               </TableBody>
             </Table>
-          )}
-          {entries.length > 200 && (
-            <p className="text-xs text-muted-foreground mt-2">
-              Showing first 200 of {entries.length} events. Filter by PCR to see more.
-            </p>
           )}
         </CardContent>
       </Card>

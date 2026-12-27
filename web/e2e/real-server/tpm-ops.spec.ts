@@ -5,10 +5,11 @@ import { unwrapPayload } from './fixtures/wire';
 
 /**
  * TPM operations against the real platformd on the TPM simulator (#2069,
- * epic #1665, coverage-matrix slice 32): GetEventLog, ExtendPCR,
+ * epic #1665): GetEventLog, ExtendPCR,
  * MakeCredential, ActivateCredential and GetRandom, with GetAK filling the
- * AK name the credential flow needs; and Quote with VerifyQuote (#2068) on
- * /tpm/quote, which quotes with the platform AK.
+ * AK name the credential flow needs; Quote with VerifyQuote (#2068) on
+ * /tpm/quote, which quotes with the platform AK; and non-ASCII text sealed
+ * and unsealed, and written to an NV index and read back.
  *
  * No page.route mocks: every assertion compares the page with what the
  * server answered the page itself, or with a read through the SDK. Each
@@ -17,9 +18,14 @@ import { unwrapPayload } from './fixtures/wire';
  * reason, and a click on it must send nothing.
  *
  * The spec extends PCR 16 (a debug PCR) only, never the platform PCR 23.
+ * It defines one NV index, NV_INDEX, and removes it.
  */
 
 const PCR_INDEX = 16;
+const NV_INDEX = 0x1500013;
+const NV_SIZE = 64;
+/** Text of one to four UTF-8 bytes a character, shorter than NV_SIZE. */
+const TEXT = 'Grüße, 世界 🔐';
 
 interface ServerCapability {
   enabled: boolean;
@@ -301,5 +307,120 @@ test.describe('TPM quote', () => {
     const verifyResp = await verified;
     expect(verifyResp.ok(), `verify answered ${verifyResp.status()}`).toBeTruthy();
     await expect(adminPage.getByText('VERIFIED', { exact: true })).toBeVisible();
+  });
+});
+
+test.describe('TPM text round trip', () => {
+  test('unseals the non-ASCII text it sealed', async ({ adminPage, sdk }) => {
+    const sent = tpmRequests(adminPage);
+    const cn = `e2e-text-${Date.now()}`;
+    await adminPage.goto('/tpm/seal');
+    await adminPage.getByLabel('Common Name').fill(cn);
+    await adminPage.getByLabel('Data to Seal').fill(TEXT);
+
+    const seal = adminPage.getByRole('button', { name: 'Seal Data', exact: true });
+    if (!(await assertGate(sdk, seal, 'POST /api/v1/tpm/seal'))) {
+      await assertWithheld(adminPage, seal, sent, 'POST /api/v1/tpm/seal');
+      return;
+    }
+    const sealed = apiResponse(adminPage, 'POST', /^\/api\/v1\/tpm\/seal$/);
+    await seal.click();
+    const sealResp = await sealed;
+    expect(sealResp.ok(), `seal answered ${sealResp.status()}`).toBeTruthy();
+    expect(sealResp.request().postDataJSON()).toMatchObject({ cn, data: Buffer.from(TEXT).toString('base64') });
+
+    await adminPage.getByRole('tab', { name: 'Unseal Data' }).click();
+    await adminPage.getByLabel('Common Name').fill(cn);
+    const unseal = adminPage.getByRole('button', { name: 'Unseal Data', exact: true });
+    if (!(await assertGate(sdk, unseal, 'POST /api/v1/tpm/unseal'))) {
+      await assertWithheld(adminPage, unseal, sent, 'POST /api/v1/tpm/unseal');
+      return;
+    }
+    const unsealed = apiResponse(adminPage, 'POST', /^\/api\/v1\/tpm\/unseal$/);
+    await unseal.click();
+    const unsealResp = await unsealed;
+    expect(unsealResp.ok(), `unseal answered ${unsealResp.status()}`).toBeTruthy();
+    await expect(adminPage.getByRole('tabpanel').locator('textarea')).toHaveValue(TEXT);
+  });
+
+  test('reads back the non-ASCII text it wrote to an NV index', async ({ adminPage, sdk }) => {
+    const defineOp = 'POST /api/v1/tpm/nvram';
+    const readOp = 'GET /api/v1/tpm/nvram/{index}';
+    const writeOp = 'PUT /api/v1/tpm/nvram/{index}';
+    const undefineOp = 'DELETE /api/v1/tpm/nvram/{index}';
+    const indexPath = new RegExp(`^/api/v1/tpm/nvram/${NV_INDEX}$`);
+    // A withheld icon button is named by its reason, so controls are found by op.
+    const control = (within: Locator, op: string) => within.locator(`[data-capability-op="${op}"]`);
+    const listed = async () => {
+      const info = await sdk.tpm.getInfo();
+      expect(info.success, `getInfo failed: ${JSON.stringify(info.error)}`).toBeTruthy();
+      return (info.data?.nvIndexes ?? []).some((ix) => ix.handle === NV_INDEX);
+    };
+
+    const sent = tpmRequests(adminPage);
+    await adminPage.goto('/tpm/nvram');
+    const define = adminPage.getByRole('button', { name: 'Define Index' });
+    if (!(await assertGate(sdk, define, defineOp))) {
+      await assertWithheld(adminPage, define, sent, defineOp);
+      return;
+    }
+    // Without Undefine the test could not remove the index it defines.
+    expect((await serverCapability(sdk, undefineOp))?.enabled, `${undefineOp} is offered`).toBe(true);
+    expect(await listed(), `NV index ${NV_INDEX} is free`).toBe(false);
+
+    const dialog = adminPage.getByRole('dialog');
+    const row = adminPage.getByRole('row').filter({ hasText: '0x01500013' });
+    try {
+      await define.click();
+      await dialog.getByLabel(/^Handle/).fill('0x1500013');
+      await dialog.getByLabel('Size (bytes)').fill(String(NV_SIZE));
+      const defined = apiResponse(adminPage, 'POST', /^\/api\/v1\/tpm\/nvram$/);
+      await control(dialog, defineOp).click();
+      const defineResp = await defined;
+      expect(defineResp.ok(), `define answered ${defineResp.status()}`).toBeTruthy();
+      await expect(row).toBeVisible();
+
+      const openWrite = control(row, writeOp);
+      if (!(await assertGate(sdk, openWrite, writeOp))) {
+        await assertWithheld(adminPage, openWrite, sent, `PUT /api/v1/tpm/nvram/${NV_INDEX}`);
+        return;
+      }
+      await openWrite.click();
+      await dialog.getByLabel('Data (UTF-8 text)').fill(TEXT);
+      const written = apiResponse(adminPage, 'PUT', indexPath);
+      await control(dialog, writeOp).click();
+      const writeResp = await written;
+      expect(writeResp.ok(), `write answered ${writeResp.status()}`).toBeTruthy();
+      expect(writeResp.request().postDataJSON()).toMatchObject({ data: Buffer.from(TEXT).toString('base64') });
+      await expect(dialog).toBeHidden();
+
+      const openRead = control(row, readOp);
+      if (!(await assertGate(sdk, openRead, readOp))) {
+        await assertWithheld(adminPage, openRead, sent, `GET /api/v1/tpm/nvram/${NV_INDEX}`);
+        return;
+      }
+      await openRead.click();
+      const read = apiResponse(adminPage, 'GET', indexPath);
+      await control(dialog, readOp).click();
+      const readResp = await read;
+      expect(readResp.ok(), `read answered ${readResp.status()}`).toBeTruthy();
+      // The page shows the text alone, whatever the rest of the index holds.
+      await expect(dialog.getByText(TEXT, { exact: true })).toBeVisible();
+      await dialog.getByRole('button', { name: 'Close' }).first().click();
+      await expect(dialog).toBeHidden();
+
+      const undefine = control(row, undefineOp);
+      expect(await assertGate(sdk, undefine, undefineOp)).toBe(true);
+      adminPage.once('dialog', (d) => d.accept());
+      const removed = apiResponse(adminPage, 'DELETE', indexPath);
+      await undefine.click();
+      const removeResp = await removed;
+      expect(removeResp.ok(), `undefine answered ${removeResp.status()}`).toBeTruthy();
+      await expect(row).toHaveCount(0);
+      expect(await listed()).toBe(false);
+    } finally {
+      // A failed step above leaves the index: remove it through the SDK.
+      if (await listed()) await sdk.tpm.undefineNVRAM({ index: NV_INDEX });
+    }
   });
 });

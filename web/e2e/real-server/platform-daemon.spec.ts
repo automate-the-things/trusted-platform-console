@@ -4,7 +4,7 @@ import { unwrapPayload, wireCount } from './fixtures/wire';
 
 /**
  * Platform health and services against the real platformd (Refs #2047, epic
- * #1665, coverage-matrix slice 10 "UI PlatformDaemon").
+ * #1665, "UI PlatformDaemon").
  *
  * Nothing is mocked: each test waits for the page's own answer from the test
  * daemon and compares the card with it, so the assertions hold whatever the

@@ -52,37 +52,8 @@ import {
 } from "@/components/ui/dialog";
 import { Gated } from "@/components/features/capabilities/gated";
 import { textToBase64, useApi, useTPM, useTPMOps, useToast } from "@/hooks";
+import { PCR_DESCRIPTIONS } from "@/lib/pcr-descriptions";
 import type { PCRBank as SDKPCRBank } from "trusted-platform-sdk";
-
-/**
- * PCR descriptions for common indices
- */
-const pcrDescriptions: Record<number, string> = {
-  0: "BIOS/UEFI code",
-  1: "BIOS/UEFI configuration",
-  2: "Option ROM code",
-  3: "Option ROM configuration",
-  4: "Master Boot Record (MBR)",
-  5: "MBR configuration / GPT table",
-  6: "State transitions and wake events",
-  7: "Secure Boot policy",
-  8: "GRUB bootloader / OS loader",
-  9: "Kernel and initrd",
-  10: "IMA (Integrity Measurement Architecture)",
-  11: "Unified Kernel / systemd-boot",
-  12: "Kernel command line",
-  13: "Systemd boot measurements",
-  14: "MOK (Machine Owner Key) certificates",
-  15: "Debug PCR",
-  16: "Application support (debug)",
-  17: "DRTM - DCE/ACM",
-  18: "DRTM - MLE",
-  19: "DRTM - OS/MLE",
-  20: "DRTM - platform specific",
-  21: "DRTM - platform specific",
-  22: "DRTM - platform specific",
-  23: "Application support",
-};
 
 /**
  * TPM PCR Banks Viewer Page
@@ -101,11 +72,16 @@ export default function TPMPCRsPage() {
 
   const {
     data: pcrData,
-    isLoading: loading,
+    isLoading,
+    isFetching,
     error,
     refetch,
   } = useApi(
-    () => tpm.getPCRs({ indices: Array.from({ length: 24 }, (_, i) => i), bank: selectedAlgorithm }),
+    async () => {
+      const bank = selectedAlgorithm;
+      const resp = await tpm.getPCRs({ indices: Array.from({ length: 24 }, (_, i) => i), bank });
+      return { ...resp, data: resp.data && { bank, pcrValues: resp.data.pcrValues } };
+    },
     [selectedAlgorithm],
     {
       onError: (err) => {
@@ -117,6 +93,11 @@ export default function TPMPCRsPage() {
       },
     }
   );
+
+  // useApi keeps the last answer while the next read is pending and after it
+  // failed, so an answer counts only for the bank it was read from.
+  const pcrValues = pcrData?.bank === selectedAlgorithm ? pcrData.pcrValues : undefined;
+  const loading = isLoading || (isFetching && !pcrValues);
 
   const { extendPCR } = useTPMOps();
   const [extendIndex, setExtendIndex] = React.useState("16");
@@ -146,18 +127,22 @@ export default function TPMPCRsPage() {
     }
   };
 
-  const copyToClipboard = (text: string) => {
-    navigator.clipboard.writeText(text);
-    toast({
-      title: "Copied to clipboard",
-      description: "PCR value has been copied to clipboard",
-      variant: "success",
-    });
+  const copyToClipboard = async (text: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      toast({
+        title: "Copied to clipboard",
+        description: "PCR value has been copied to clipboard",
+        variant: "success",
+      });
+    } catch {
+      toast({ title: "Copy failed", description: "The browser refused access to the clipboard", variant: "destructive" });
+    }
   };
 
   const copyAllPCRs = () => {
-    if (!pcrData?.pcrValues) return;
-    const pcrText = pcrData.pcrValues
+    if (!pcrValues) return;
+    const pcrText = pcrValues
       .map((pcr) => `PCR[${pcr.index}]: ${pcr.value}`)
       .join("\n");
     copyToClipboard(pcrText);
@@ -169,14 +154,14 @@ export default function TPMPCRsPage() {
   };
 
   const pcrStats = React.useMemo(() => {
-    if (!pcrData?.pcrValues) return { total: 0, measured: 0, zero: 0 };
-    const measured = pcrData.pcrValues.filter((p) => !isZeroPCR(p.value)).length;
+    if (!pcrValues) return { total: "—", measured: "—", zero: "—" };
+    const measured = pcrValues.filter((p) => !isZeroPCR(p.value)).length;
     return {
-      total: pcrData.pcrValues.length,
+      total: pcrValues.length,
       measured,
-      zero: pcrData.pcrValues.length - measured,
+      zero: pcrValues.length - measured,
     };
-  }, [pcrData]);
+  }, [pcrValues]);
 
   return (
     <div className="space-y-6">
@@ -279,7 +264,7 @@ export default function TPMPCRsPage() {
                 Platform Configuration Register measurements
               </CardDescription>
             </div>
-            <Button variant="outline" size="sm" onClick={copyAllPCRs}>
+            <Button variant="outline" size="sm" onClick={copyAllPCRs} disabled={!pcrValues?.length}>
               <Copy className="mr-2 h-4 w-4" />
               Copy All
             </Button>
@@ -291,9 +276,11 @@ export default function TPMPCRsPage() {
               <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
               <span className="ml-2 text-muted-foreground">Loading PCRs...</span>
             </div>
-          ) : !pcrData?.pcrValues || pcrData.pcrValues.length === 0 ? (
+          ) : !pcrValues || pcrValues.length === 0 ? (
             <div className="text-center py-8 text-muted-foreground">
-              No PCR bank data available for {selectedAlgorithm}
+              {error
+                ? `The ${selectedAlgorithm} bank could not be read`
+                : `No PCR bank data available for ${selectedAlgorithm}`}
             </div>
           ) : (
             <div className="rounded-md border">
@@ -308,7 +295,7 @@ export default function TPMPCRsPage() {
                 </TableHeader>
                 <TableBody>
                   <TooltipProvider>
-                    {pcrData.pcrValues.map((pcr) => {
+                    {pcrValues.map((pcr) => {
                       const isZero = isZeroPCR(pcr.value);
                       const hexValue = Array.from(atob(pcr.value), c =>
                         c.charCodeAt(0).toString(16).padStart(2, '0')
@@ -332,7 +319,7 @@ export default function TPMPCRsPage() {
                           <TableCell>
                             <div className="flex items-center gap-2">
                               <span className="text-sm text-muted-foreground">
-                                {pcrDescriptions[pcr.index] || "Reserved"}
+                                {PCR_DESCRIPTIONS[pcr.index] || "Reserved"}
                               </span>
                               <Tooltip>
                                 <TooltipTrigger>
@@ -340,7 +327,7 @@ export default function TPMPCRsPage() {
                                 </TooltipTrigger>
                                 <TooltipContent>
                                   <p className="max-w-xs">
-                                    PCR {pcr.index}: {pcrDescriptions[pcr.index] || "Reserved"}
+                                    PCR {pcr.index}: {PCR_DESCRIPTIONS[pcr.index] || "Reserved"}
                                   </p>
                                 </TooltipContent>
                               </Tooltip>

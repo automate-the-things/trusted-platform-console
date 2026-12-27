@@ -36,11 +36,6 @@ import { useCapabilities } from "@/hooks/use-capabilities";
 import { Gated } from "@/components/features/capabilities/gated";
 import { NotEnabled } from "@/components/features/capabilities/not-enabled";
 import type {
-  ApiResponse,
-  GetEKResponse,
-  GetIAKInfoResponse,
-  GetIDevIDInfoResponse,
-  GetSRKResponse,
   TPMCapability,
   TPMVersion,
 } from "trusted-platform-sdk";
@@ -66,13 +61,19 @@ interface TPMInfo {
   familyIndicator: string;
   lockoutCounter: number;
   lockoutRecovery: number;
-  maxAuthFail: number;
+  /** Undefined when the server sent none. */
+  maxAuthFail: number | undefined;
 }
 
+/** What the reads show of a key; a read that failed or was not made shows nothing. */
+type KeyState = "present" | "absent" | "unknown";
+
 interface TPMCapabilities {
-  hasEK: boolean;
-  hasSRK: boolean;
-  hasOwner: boolean;
+  ek: KeyState;
+  srk: KeyState;
+  iak: KeyState;
+  idevid: KeyState;
+  owner: KeyState;
   ownerAuthSet: boolean;
   endorsementAuthSet: boolean;
   lockoutAuthSet: boolean;
@@ -86,12 +87,37 @@ interface TPMStatus {
   available: boolean;
   enabled: boolean;
   activated: boolean;
-  owned: boolean;
+  /** Undefined when the reads do not show it. */
+  owned: boolean | undefined;
   info: TPMInfo;
   capabilities: TPMCapabilities;
 }
 
 const INFO_OP = "GET /api/v1/tpm/info";
+
+/**
+ * keyState reads one key probe. Only an answer without the key, or a 404,
+ * shows that the key is absent. The status decides, never the message text.
+ * An error counts before the data, which useApi keeps from the read before.
+ */
+function keyState<T>(
+  data: T | null | undefined,
+  error: { status?: number; code?: string } | undefined,
+  hasKey: (data: T) => boolean,
+): KeyState {
+  if (error) {
+    const missing = error.status !== undefined ? error.status === 404 : error.code === "NOT_FOUND";
+    return missing ? "absent" : "unknown";
+  }
+  if (data === undefined || data === null) return "unknown";
+  return hasKey(data) ? "present" : "absent";
+}
+
+function KeyBadge({ name, state, present = `${name} Present` }: { name: string; state: KeyState; present?: string }) {
+  if (state === "present") return <Badge>{present}</Badge>;
+  if (state === "absent") return <Badge variant="secondary">{`No ${name}`}</Badge>;
+  return <Badge variant="outline">{`${name} unknown`}</Badge>;
+}
 
 export default function TPMStatusPage() {
   const { toast } = useToast();
@@ -130,27 +156,27 @@ export default function TPMStatusPage() {
   // than the server-reported `capabilities` array, which currently
   // ships as `[]` from /api/v1/tpm/info — the previous `findCapability(caps, 'hasEK')`
   // path always evaluated to `false` and rendered "No EK / No SRK /
-  // No Owner" badges on a fully-provisioned TPM. Each fetch is
-  // tolerant: a 404 / empty body simply means the corresponding key
-  // isn't yet provisioned. We keep the four lookups parallel so a
-  // single slow endpoint doesn't stall the page.
-  const { data: ekProbe, refetch: refetchEK } = useApi(
-    () => tpm.getEK().catch((): ApiResponse<GetEKResponse> => ({ success: false })),
+  // No Owner" badges on a fully-provisioned TPM. A 404 / empty body
+  // means the corresponding key isn't yet provisioned; any other
+  // failure leaves the key unknown (see keyState). We keep the four
+  // lookups parallel so a single slow endpoint doesn't stall the page.
+  const { data: ekProbe, error: ekError, refetch: refetchEK } = useApi(
+    () => tpm.getEK(),
     [],
     { enabled: ekOn, onError: () => {} }
   );
-  const { data: srkProbe, refetch: refetchSRK } = useApi(
-    () => tpm.getSRK().catch((): ApiResponse<GetSRKResponse> => ({ success: false })),
+  const { data: srkProbe, error: srkError, refetch: refetchSRK } = useApi(
+    () => tpm.getSRK(),
     [],
     { enabled: srkOn, onError: () => {} }
   );
-  const { data: iakProbe, refetch: refetchIAK } = useApi(
-    () => idevid.getIAKInfo().catch((): ApiResponse<GetIAKInfoResponse> => ({ success: false })),
+  const { data: iakProbe, error: iakError, refetch: refetchIAK } = useApi(
+    () => idevid.getIAKInfo(),
     [],
     { enabled: iakOn, onError: () => {} }
   );
-  const { data: idevidProbe, refetch: refetchIDevID } = useApi(
-    () => idevid.getIDevIDInfo().catch((): ApiResponse<GetIDevIDInfoResponse> => ({ success: false })),
+  const { data: idevidProbe, error: idevidError, refetch: refetchIDevID } = useApi(
+    () => idevid.getIDevIDInfo(),
     [],
     { enabled: idevidOn, onError: () => {} }
   );
@@ -191,6 +217,20 @@ export default function TPMStatusPage() {
     const info = infoData;
     const caps = info.capabilities;
     const props = parsePropertyBlob(info.properties?.info || '');
+    // The legacy `findCapability(caps, 'hasEK')` path stays as a fallback
+    // for hypothetical future server builds that DO populate the
+    // capabilities array; the primary signal is the dedicated endpoint.
+    const orCapability = (state: KeyState, name: string): KeyState =>
+      findCapability(caps, name)?.supported ? "present" : state;
+    const ek = orCapability(keyState(ekProbe, ekError, (d) => !!d.publicKey), 'hasEK');
+    const srk = orCapability(keyState(srkProbe, srkError, (d) => !!d.publicKey), 'hasSRK');
+    const iak = keyState(iakProbe, iakError, (d) => !!d.keyInfo);
+    const idevidState = keyState(idevidProbe, idevidError, (d) => !!d.keyInfo);
+    const ownerKeys = [ek, srk, iak];
+    const maxAuthFail = parseInt(props['Max Auth Failures'] || findCapability(caps, 'maxAuthFail')?.value || '', 10);
+    let owned: boolean | undefined;
+    if ((ek === "present" && srk === "present") || findCapability(caps, 'ownershipEstablished')?.supported) owned = true;
+    else if (ek === "absent" || srk === "absent") owned = false;
     return {
       available: true,
       enabled: true,
@@ -202,10 +242,8 @@ export default function TPMStatusPage() {
       // resolved false on a fully-provisioned TPM — the badge said
       // "Not Owned / TPM needs provisioning" while EK + SRK + IAK
       // were all resident at their TCG handles. Driving off real
-      // probe data fixes that.
-      owned:
-        (!!ekProbe?.publicKey && !!srkProbe?.publicKey) ||
-        (findCapability(caps, 'ownershipEstablished')?.supported ?? false),
+      // probe data fixes that. A failed probe shows neither.
+      owned,
       info: {
         manufacturer: info.manufacturer?.name || props['Manufacturer'] || 'Unknown',
         manufacturerId: info.manufacturer?.id?.toString?.(16) || props['Vendor ID'] || '—',
@@ -217,26 +255,26 @@ export default function TPMStatusPage() {
         familyIndicator: props['Family'] || SPEC_VERSION[info.version] || '2.0',
         lockoutCounter: parseInt(props['Lockout Counter'] || findCapability(caps, 'lockoutCounter')?.value || '0', 10),
         lockoutRecovery: parseInt(props['Lockout Recovery'] || findCapability(caps, 'lockoutRecovery')?.value || '0', 10),
-        maxAuthFail: parseInt(props['Max Auth Failures'] || findCapability(caps, 'maxAuthFail')?.value || '32', 10),
+        maxAuthFail: Number.isNaN(maxAuthFail) ? undefined : maxAuthFail,
       },
       capabilities: {
         // Real handle presence — see the parallel fetches in the
-        // component body. The legacy `findCapability(caps, 'hasEK')`
-        // path is kept as a fallback for hypothetical future server
-        // builds that DO populate the capabilities array, but the
-        // primary signal is "did the dedicated endpoint return a
-        // payload?".
-        hasEK: !!ekProbe?.publicKey || (findCapability(caps, 'hasEK')?.supported ?? false),
-        hasSRK: !!srkProbe?.publicKey || (findCapability(caps, 'hasSRK')?.supported ?? false),
+        // component body.
+        ek,
+        srk,
+        iak,
+        idevid: idevidState,
         // "Owner" in TPM 2.0 means the OWNER hierarchy has an auth
         // value set; an EK + SRK + IAK trio always implies an
         // owner-equivalent provisioning event. Any of those keys
         // existing satisfies the "ownership established" predicate
-        // for display purposes.
-        hasOwner: !!ekProbe?.publicKey || !!srkProbe?.publicKey ||
-                  !!iakProbe?.keyInfo || (findCapability(caps, 'hasOwner')?.supported ?? false),
-        ownerAuthSet: findCapability(caps, 'ownerAuthSet')?.supported ?? !!srkProbe?.publicKey,
-        endorsementAuthSet: findCapability(caps, 'endorsementAuthSet')?.supported ?? !!ekProbe?.publicKey,
+        // for display purposes; only all three absent shows there is none.
+        owner: orCapability(
+          ownerKeys.includes("present") ? "present" : ownerKeys.includes("unknown") ? "unknown" : "absent",
+          'hasOwner'
+        ),
+        ownerAuthSet: findCapability(caps, 'ownerAuthSet')?.supported ?? srk === "present",
+        endorsementAuthSet: findCapability(caps, 'endorsementAuthSet')?.supported ?? ek === "present",
         lockoutAuthSet: findCapability(caps, 'lockoutAuthSet')?.supported ?? false,
         isPhysicalPresenceEnabled: findCapability(caps, 'physicalPresence')?.supported ?? false,
         isPlatformHierarchyEnabled: findCapability(caps, 'platformHierarchy')?.supported ?? true,
@@ -244,7 +282,7 @@ export default function TPMStatusPage() {
         isEndorsementHierarchyEnabled: findCapability(caps, 'endorsementHierarchy')?.supported ?? true,
       },
     };
-  }, [infoData, ekProbe, srkProbe, iakProbe, idevidProbe]);
+  }, [infoData, ekProbe, ekError, srkProbe, srkError, iakProbe, iakError, idevidProbe, idevidError]);
 
   const getStatusBadge = (enabled: boolean, label: string) => (
     <Badge variant={enabled ? "default" : "secondary"}>
@@ -371,11 +409,13 @@ export default function TPMStatusPage() {
                     <AlertCircle className="h-5 w-5 text-orange-500" />
                   )}
                   <span className="text-2xl font-bold">
-                    {status.owned ? "Owned" : "Not Owned"}
+                    {status.owned === undefined ? "Unknown" : status.owned ? "Owned" : "Not Owned"}
                   </span>
                 </div>
                 <p className="text-xs text-muted-foreground">
-                  {status.owned ? "TPM is provisioned" : "TPM needs provisioning"}
+                  {status.owned === undefined
+                    ? "The key reads did not show whether the TPM is provisioned"
+                    : status.owned ? "TPM is provisioned" : "TPM needs provisioning"}
                 </p>
               </CardContent>
             </Card>
@@ -418,7 +458,7 @@ export default function TPMStatusPage() {
                   </div>
                   <div className="flex justify-between">
                     <dt className="text-sm text-muted-foreground">Max Auth Failures</dt>
-                    <dd className="text-sm font-medium">{status.info.maxAuthFail}</dd>
+                    <dd className="text-sm font-medium">{status.info.maxAuthFail ?? "Unknown"}</dd>
                   </div>
                 </dl>
               </CardContent>
@@ -436,21 +476,11 @@ export default function TPMStatusPage() {
                   <div>
                     <h4 className="text-sm font-medium mb-2">Key Presence</h4>
                     <div className="flex flex-wrap gap-2">
-                      <Badge variant={status.capabilities.hasEK ? "default" : "secondary"}>
-                        {status.capabilities.hasEK ? "EK Present" : "No EK"}
-                      </Badge>
-                      <Badge variant={status.capabilities.hasSRK ? "default" : "secondary"}>
-                        {status.capabilities.hasSRK ? "SRK Present" : "No SRK"}
-                      </Badge>
-                      <Badge variant={iakProbe ? "default" : "secondary"}>
-                        {iakProbe ? "IAK Present" : "No IAK"}
-                      </Badge>
-                      <Badge variant={idevidProbe ? "default" : "secondary"}>
-                        {idevidProbe ? "IDevID Present" : "No IDevID"}
-                      </Badge>
-                      <Badge variant={status.capabilities.hasOwner ? "default" : "secondary"}>
-                        {status.capabilities.hasOwner ? "Owner Set" : "No Owner"}
-                      </Badge>
+                      <KeyBadge name="EK" state={status.capabilities.ek} />
+                      <KeyBadge name="SRK" state={status.capabilities.srk} />
+                      <KeyBadge name="IAK" state={status.capabilities.iak} />
+                      <KeyBadge name="IDevID" state={status.capabilities.idevid} />
+                      <KeyBadge name="Owner" state={status.capabilities.owner} present="Owner Set" />
                     </div>
                   </div>
 

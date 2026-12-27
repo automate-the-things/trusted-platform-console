@@ -82,10 +82,12 @@ export default function TPMLockoutPage() {
 
   const lockout = React.useMemo(() => {
     const caps = tpmInfo?.capabilities;
-    const counter = parseInt(findCapability(caps, "lockoutCounter")?.value || "0", 10);
-    const intervalSec = parseInt(findCapability(caps, "lockoutInterval")?.value || "0", 10);
-    const recoverySec = parseInt(findCapability(caps, "lockoutRecovery")?.value || "0", 10);
-    const maxAuthFail = parseInt(findCapability(caps, "maxAuthFail")?.value || "0", 10);
+    // A value that is missing or not a number reads 0.
+    const numberOf = (name: string) => parseInt(findCapability(caps, name)?.value || "0", 10) || 0;
+    const counter = numberOf("lockoutCounter");
+    const intervalSec = numberOf("lockoutInterval");
+    const recoverySec = numberOf("lockoutRecovery");
+    const maxAuthFail = numberOf("maxAuthFail");
     return {
       counter,
       maxAuthFail,
@@ -152,7 +154,7 @@ export default function TPMLockoutPage() {
                 </Badge>
                 <p className="text-xs text-muted-foreground mt-2">
                   {lockout.isLockedOut
-                    ? "Failed auth threshold reached &mdash; LOCKOUT hierarchy refuses commands until recovery"
+                    ? "Failed auth threshold reached — LOCKOUT hierarchy refuses commands until recovery"
                     : "Auth counter below failure threshold"}
                 </p>
               </CardContent>

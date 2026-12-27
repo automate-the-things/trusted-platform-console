@@ -13,11 +13,12 @@ const tpm = {
   quote: vi.fn(),
   verifyQuote: vi.fn(),
 };
+const toast = vi.fn();
 
 vi.mock("@/hooks", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/hooks")>()),
   useTPM: () => tpm,
-  useToast: () => ({ toast: vi.fn() }),
+  useToast: () => ({ toast }),
 }));
 
 // Every op on: the capability gate is covered by page.capability-gate.test.tsx.
@@ -132,5 +133,56 @@ describe("TPMQuotePage channel binding", () => {
     expect(await screen.findByText(/not bound to the nonce and channel binding/)).toBeTruthy();
     expect(screen.getByLabelText("Attestation")).toHaveProperty("value", "");
     expect(screen.getByLabelText(/Channel binding/)).toHaveProperty("value", "");
+  });
+});
+
+// #13: the page says "copied" only when the clipboard took the value.
+describe("TPMQuotePage copy", () => {
+  const writeText = vi.fn();
+
+  afterEach(() => {
+    cleanup();
+    vi.clearAllMocks();
+  });
+
+  async function copySignature() {
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    node(boundTo(callerBinding), callerBinding);
+    render(<TPMQuotePage />);
+    generate();
+    await waitFor(() => expect(screen.getAllByDisplayValue("c2ln")).toHaveLength(2));
+    toast.mockClear();
+    fireEvent.click(screen.getAllByDisplayValue("c2ln")[0]?.parentElement?.querySelector("button") as HTMLButtonElement);
+    expect(writeText).toHaveBeenCalledWith("c2ln");
+  }
+
+  it("says that a copy worked", async () => {
+    writeText.mockResolvedValue(undefined);
+    await copySignature();
+
+    await waitFor(() => expect(toast).toHaveBeenCalledWith({ title: "Signature copied", variant: "success" }));
+  });
+
+  it("reports a copy that the clipboard refuses", async () => {
+    writeText.mockImplementation(async () => {
+      throw new Error("denied");
+    });
+    await copySignature();
+
+    await waitFor(() =>
+      expect(toast).toHaveBeenCalledWith(expect.objectContaining({ title: "Copy failed", variant: "destructive" })),
+    );
+    expect(toast).not.toHaveBeenCalledWith(expect.objectContaining({ variant: "success" }));
+  });
+});
+
+describe("TPMQuotePage PCR descriptions", () => {
+  afterEach(() => {
+    cleanup();
+  });
+
+  it("names both uses of PCR 8", () => {
+    render(<TPMQuotePage />);
+    expect(screen.getByLabelText("PCR 8 GRUB bootloader / kernel cmdline")).toBeTruthy();
   });
 });

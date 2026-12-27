@@ -144,6 +144,26 @@ describe('invitations page', () => {
     });
 
     expect(writeText).toHaveBeenCalledWith(`${window.location.origin}/auth/webauthn?invitation=tok-1`);
+    expect(await screen.findByText('Invitation link copied to clipboard!')).toBeTruthy();
+  });
+
+  // #13: the page says "copied" only when the clipboard took the link.
+  it('reports an invitation link that the clipboard refuses', async () => {
+    const writeText = vi.fn(async () => {
+      throw new Error('denied');
+    });
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+    stubControlPlane(routes());
+    render(<InvitationsPage />);
+    await screen.findByText('a@example.com');
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Copy Link' }));
+    });
+
+    expect(writeText).toHaveBeenCalledTimes(1);
+    expect(await screen.findByText('The invitation link was not copied: the browser refused access to the clipboard')).toBeTruthy();
+    expect(screen.queryByText('Invitation link copied to clipboard!')).toBeNull();
   });
 });
 
@@ -174,6 +194,16 @@ describe('invitations page for a non-owner', () => {
     await screen.findByText('Access Denied');
 
     expect(sent.some((r) => r.method === 'POST' || r.method === 'DELETE')).toBe(false);
+  });
+
+  it('sends a visitor without a token to sign in', async () => {
+    document.cookie = 'jwt=; path=/; expires=Thu, 01 Jan 1970 00:00:00 GMT';
+    const sent = stubControlPlane(routes());
+    router.push.mockClear();
+    render(<InvitationsPage />);
+
+    await waitFor(() => expect(router.push).toHaveBeenCalledWith('/auth/webauthn'));
+    expect(sent).toHaveLength(0);
   });
 
   it('navigates back to the dashboard from Access Denied', async () => {
