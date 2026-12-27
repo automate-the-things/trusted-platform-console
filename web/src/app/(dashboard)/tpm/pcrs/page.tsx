@@ -146,8 +146,19 @@ export default function TPMPCRsPage() {
     }
   };
 
-  const copyToClipboard = (text: string) => {
-    navigator.clipboard.writeText(text);
+  // The success toast shows only once the browser has taken the text; a
+  // refused clipboard write (no permission, no secure context) is reported.
+  const copyToClipboard = async (text: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch (err) {
+      toast({
+        title: "Copy failed",
+        description: err instanceof Error ? err.message : String(err),
+        variant: "destructive",
+      });
+      return;
+    }
     toast({
       title: "Copied to clipboard",
       description: "PCR value has been copied to clipboard",
@@ -160,7 +171,7 @@ export default function TPMPCRsPage() {
     const pcrText = pcrData.pcrValues
       .map((pcr) => `PCR[${pcr.index}]: ${pcr.value}`)
       .join("\n");
-    copyToClipboard(pcrText);
+    void copyToClipboard(pcrText);
   };
 
   const isZeroPCR = (value: string) => {
@@ -361,7 +372,7 @@ export default function TPMPCRsPage() {
                             <Button
                               variant="ghost"
                               size="icon"
-                              onClick={() => copyToClipboard(hexValue)}
+                              onClick={() => void copyToClipboard(hexValue)}
                             >
                               <Copy className="h-4 w-4" />
                             </Button>
