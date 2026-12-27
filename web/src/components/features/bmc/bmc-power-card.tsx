@@ -22,6 +22,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { useToast } from '@/hooks/use-toast';
+import { errorMessage } from '@/lib/backend-unavailable';
 import {
   BMC_POWER_ACTIONS,
   bmcPowerActionLabel,
@@ -47,8 +48,17 @@ export function BMCPowerCard({ profileID, onChanged }: BMCPowerCardProps) {
   const send = async (a: BMCPowerAction) => {
     const label = bmcPowerActionLabel(a);
     setBusy(true);
-    const res = await power.run(a);
-    setBusy(false);
+    let res: Awaited<ReturnType<typeof power.run>>;
+    try {
+      res = await power.run(a);
+    } catch (err) {
+      // A call that throws (a lost connection) is a failure too, and the
+      // actions work again.
+      toast({ title: `${label} failed`, description: errorMessage(err), variant: 'destructive' });
+      return;
+    } finally {
+      setBusy(false);
+    }
     if (res.success) {
       toast({ title: `${label} sent`, description: `BMC profile ${profileID}`, variant: 'success' });
       onChanged?.();

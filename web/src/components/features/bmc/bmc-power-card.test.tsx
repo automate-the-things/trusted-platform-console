@@ -2,6 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import {
+  lost,
   ok,
   refused,
   stubControlPlane,
@@ -10,6 +11,20 @@ import {
   type SentRequest,
 } from '@/test/control-plane-fetch';
 import { BMCPowerCard } from './bmc-power-card';
+
+// thrown.on makes the power call reject, as a call that throws does; the
+// SDK itself answers a dropped connection with success=false.
+const thrown = vi.hoisted(() => ({ on: false }));
+vi.mock('@/hooks/use-bmc-power', async (importOriginal) => {
+  const real = await importOriginal<typeof import('@/hooks/use-bmc-power')>();
+  return {
+    ...real,
+    useBMCPower: (profileID: string) => {
+      const power = real.useBMCPower(profileID);
+      return thrown.on ? { ...power, run: () => Promise.reject(new TypeError('Failed to fetch')) } : power;
+    },
+  };
+});
 
 const POWER = 'POST /api/v1/bmc/42/power';
 const POWER_OP = 'POST /api/v1/bmc/{profileID:[0-9]+}/power';
@@ -53,6 +68,7 @@ describe('BMCPowerCard', () => {
   afterEach(() => {
     cleanup();
     vi.unstubAllGlobals();
+    thrown.on = false;
   });
 
   it('gates each power action on the server power op', async () => {
@@ -154,6 +170,22 @@ describe('BMCPowerCard', () => {
     await click('Confirm');
 
     const toast = await screen.findByText('Power cycle failed: bmc: power cycle refused while provisioning');
+    expect(toast.getAttribute('data-variant')).toBe('destructive');
+    await waitFor(() => expect(button('Power on').disabled).toBe(false));
+    expect(onChanged).not.toHaveBeenCalled();
+  });
+
+  // A connection that drops makes the call throw: the card says so and its
+  // controls work again.
+  it('reports a power call that throws and enables the actions again', async () => {
+    stub({ [POWER]: lost() });
+    thrown.on = true;
+    const onChanged = vi.fn();
+    await renderCard(onChanged);
+
+    await click('Power on');
+
+    const toast = await screen.findByText('Power on failed: Failed to fetch');
     expect(toast.getAttribute('data-variant')).toBe('destructive');
     await waitFor(() => expect(button('Power on').disabled).toBe(false));
     expect(onChanged).not.toHaveBeenCalled();
