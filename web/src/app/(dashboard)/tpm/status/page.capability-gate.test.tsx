@@ -88,7 +88,9 @@ describe("TPMStatusPage capability gate", () => {
     expect(tpm.getSRK).not.toHaveBeenCalled();
     expect(idevid.getIAKInfo).not.toHaveBeenCalled();
     expect(idevid.getIDevIDInfo).not.toHaveBeenCalled();
-    expect(screen.getByText("No EK")).toBeTruthy();
+    // #13: a read that is not offered does not show that the key is absent.
+    expect(screen.getByText("EK unknown")).toBeTruthy();
+    expect(screen.queryByText("No EK")).toBeNull();
   });
 
   it("reads every endpoint and leaves Refresh enabled when the server offers them", async () => {
