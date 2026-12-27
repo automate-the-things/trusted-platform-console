@@ -1,7 +1,7 @@
 // #2033: the permissions page reads the capability gate. Each of the groups,
 // policies and roles lists is fetched only when the server offers its GET op
 // and the capabilities have loaded; with all three off the page says so.
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import PermissionsPage from './page';
 
@@ -130,5 +130,30 @@ describe('PermissionsPage capability gate', () => {
     expect(h.iam.listPolicies).toHaveBeenCalledTimes(1);
     expect(h.iam.listRoles).toHaveBeenCalledTimes(1);
     expect(screen.queryByTestId('iam-permissions-not-enabled')).toBeNull();
+  });
+
+  // A list the server does not offer is not empty: its count is a dash and
+  // its tab says the list is not enabled, with the reason.
+  it('shows a dash and a not-enabled notice for the group list when only it is off', () => {
+    off(groupsOp);
+    render(<PermissionsPage />);
+
+    expect(screen.getByTestId('iam-permissions-count-groups').textContent).toBe('—');
+    expect(screen.getByRole('tab', { name: 'Groups (—)' })).toBeTruthy();
+    expect(screen.getByTestId('iam-permissions-groups-not-enabled').textContent).toContain(reason);
+    expect(screen.getByTestId('iam-permissions-count-policies').textContent).toBe('0');
+    expect(screen.getByTestId('iam-permissions-count-permissions').textContent).toBe('0');
+  });
+
+  it('shows a dash and a not-enabled notice for permissions when roles are off', () => {
+    off(rolesOp);
+    render(<PermissionsPage />);
+
+    expect(screen.getByTestId('iam-permissions-count-permissions').textContent).toBe('—');
+    expect(screen.getByTestId('iam-permissions-count-resources').textContent).toBe('—');
+    expect(screen.getByTestId('iam-permissions-count-groups').textContent).toBe('0');
+    const tab = screen.getByRole('tab', { name: 'Permissions (—)' });
+    fireEvent.mouseDown(tab, { button: 0 });
+    expect(screen.getByTestId('iam-permissions-permissions-not-enabled').textContent).toContain(reason);
   });
 });
