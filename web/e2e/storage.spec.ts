@@ -1455,8 +1455,7 @@ function utf8Base64(text: string): string {
 
 /** Opens the actions menu of the table row that holds the given key */
 async function openRowActions(page: Page, key: string): Promise<void> {
-  // The trigger is an icon-only button, the last button of the row.
-  await page.getByRole('row').filter({ hasText: key }).getByRole('button').last().click();
+  await page.getByRole('button', { name: `Actions for ${key}`, exact: true }).click();
 }
 
 test.describe('Storage - Key-Value Store', () => {
