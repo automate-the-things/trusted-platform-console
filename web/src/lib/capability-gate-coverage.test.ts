@@ -2,6 +2,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
+import { servedRoutes as served } from '@/test/fixtures/server-routes'
 import { webPath } from './web-path'
 
 // #2033 slice 1 (docs/plans/2033.md): the guard that keeps "every control in
@@ -12,15 +13,6 @@ import { webPath } from './web-path'
 //   (c) every page.tsx and *-client.tsx under web/src/app reads the
 //       capability gate, wraps a dynamic route's client, or is named in
 //       EXEMPT (with a reason).
-
-const goldenPath = path.resolve(process.cwd(), '..', 'pkg', 'webservice', 'v1', 'testdata', 'routes.golden')
-const served = new Set(
-  fs
-    .readFileSync(goldenPath, 'utf8')
-    .split('\n')
-    .map((l) => l.trim())
-    .filter((l) => l !== ''),
-)
 
 // Ops a page gates on that the server does not serve: each is the route its
 // SDK method requests, and reads "not offered by this server" through
@@ -48,6 +40,11 @@ const NOT_SERVED: string[] = [
   'PATCH /api/v1/users/{id}/factors/{factor_id}/label',
   'PUT /api/v1/users/{id}/factors/{factor_id}/rotate',
   'DELETE /api/v1/users/{id}/factors/{factor_id}',
+  // components/features/platform/platform-service-control-card.tsx: the SDK
+  // has no method for these either (see hooks/use-platform-services.ts)
+  'POST /api/v1/platform/services/{service}/start',
+  'POST /api/v1/platform/services/{service}/stop',
+  'POST /api/v1/platform/services/{service}/restart',
 ]
 
 // Pages under web/src/app that are not gated, each with its reason. Paths are
