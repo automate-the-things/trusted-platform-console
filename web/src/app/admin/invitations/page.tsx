@@ -46,6 +46,24 @@ async function readUser(): Promise<User | null> {
   return getUserFromToken();
 }
 
+// refusalReason reads the reason the server gave for a refused call from the
+// platform error envelope ({ error } or { message }, as the SDK reads it). An
+// answer without a readable reason (empty, not JSON, no string field) yields
+// the fallback text.
+async function refusalReason(response: Response, fallback: string): Promise<string> {
+  try {
+    const body: unknown = await response.json();
+    if (body && typeof body === "object") {
+      const { message, error } = body as Record<string, unknown>;
+      if (typeof message === "string" && message) return message;
+      if (typeof error === "string" && error) return error;
+    }
+  } catch {
+    // Not JSON: keep the fallback.
+  }
+  return fallback;
+}
+
 async function loadInvitations(): Promise<Invitation[]> {
   const baseUrl = getBaseUrl();
   const jwt = getCookie("jwt");
@@ -57,7 +75,7 @@ async function loadInvitations(): Promise<Invitation[]> {
   });
 
   if (!response.ok) {
-    throw new Error("Failed to fetch invitations");
+    throw new Error(await refusalReason(response, "Failed to fetch invitations"));
   }
 
   const data = await response.json();
@@ -74,6 +92,8 @@ export default function InvitationsPage() {
   const [loading, setLoading] = useState(false);
   const [fetchingInvitations, setFetchingInvitations] = useState(true);
   const [notification, setNotification] = useState<Notification | null>(null);
+  // A failed load stands in place of the list until a Retry reads it.
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [isTenantOwner, setIsTenantOwner] = useState(false);
   // No verdict until the token is read: neither Access Denied nor the form.
   const [userRead, setUserRead] = useState(false);
@@ -81,6 +101,19 @@ export default function InvitationsPage() {
   const showNotification = (message: string, type: NotificationType) => {
     setNotification({ message, type });
     setTimeout(() => setNotification(null), 5000);
+  };
+
+  const fetchInvitations = () => {
+    setFetchingInvitations(true);
+    setLoadError(null);
+    return loadInvitations()
+      .then(setInvitations)
+      .catch((error: unknown) => {
+        setLoadError(
+          error instanceof Error ? error.message : "Failed to fetch invitations"
+        );
+      })
+      .finally(() => setFetchingInvitations(false));
   };
 
   useEffect(() => {
@@ -102,15 +135,7 @@ export default function InvitationsPage() {
       }
 
       setIsTenantOwner(true);
-      return loadInvitations()
-        .then(setInvitations)
-        .catch((error: unknown) => {
-          showNotification(
-            error instanceof Error ? error.message : "Failed to fetch invitations",
-            "error"
-          );
-        })
-        .finally(() => setFetchingInvitations(false));
+      return fetchInvitations();
     });
   }, [router]);
 
@@ -138,8 +163,7 @@ export default function InvitationsPage() {
       });
 
       if (!response.ok) {
-        const errorData = await response.json();
-        throw new Error(errorData.error || "Failed to create invitation");
+        throw new Error(await refusalReason(response, "Failed to create invitation"));
       }
 
       const data = await response.json();
@@ -175,7 +199,7 @@ export default function InvitationsPage() {
       });
 
       if (!response.ok) {
-        throw new Error("Failed to revoke invitation");
+        throw new Error(await refusalReason(response, "Failed to revoke invitation"));
       }
 
       setInvitations(invitations.filter((inv) => inv.id !== id));
@@ -299,6 +323,17 @@ export default function InvitationsPage() {
         <h2 className={styles.cardTitle}>Pending Invitations</h2>
         {fetchingInvitations ? (
           <div className={styles.loading}>Loading invitations...</div>
+        ) : loadError !== null ? (
+          <div className={styles.errorNotification} role="alert">
+            <p>{loadError}</p>
+            <button
+              type="button"
+              onClick={() => void fetchInvitations()}
+              className={styles.button}
+            >
+              Retry
+            </button>
+          </div>
         ) : invitations.length === 0 ? (
           <p className={styles.emptyMessage}>No pending invitations</p>
         ) : (

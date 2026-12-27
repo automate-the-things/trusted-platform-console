@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { ok, stubControlPlane } from '@/test/control-plane-fetch';
+import { ok, refused, stubControlPlane } from '@/test/control-plane-fetch';
 import InvitationsPage from './page';
 
 // The invitations page reads the server's envelope (#2035, Codex round 4 on
@@ -144,6 +144,57 @@ describe('invitations page', () => {
     });
 
     expect(writeText).toHaveBeenCalledWith(`${window.location.origin}/auth/webauthn?invitation=tok-1`);
+  });
+});
+
+// A refused call shows the reason the server gave ({ error } in the platform
+// envelope, as the SDK reads it), and a failed load stands in place of the
+// list until a Retry reads it again.
+describe('invitations page when the server refuses', () => {
+  it('shows the reason of a refused load in place of the list, and Retry lists the invitations', async () => {
+    const answers = routes();
+    const listed = answers[`GET ${INVITATIONS}`];
+    answers[`GET ${INVITATIONS}`] = refused(503, 'invitation store unavailable');
+    const sent = stubControlPlane(answers);
+    render(<InvitationsPage />);
+
+    expect(await screen.findByText('invitation store unavailable')).toBeTruthy();
+    expect(screen.queryByText('No pending invitations')).toBeNull();
+
+    answers[`GET ${INVITATIONS}`] = listed;
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    });
+
+    expect(await screen.findByText('a@example.com')).toBeTruthy();
+    expect(screen.queryByText('invitation store unavailable')).toBeNull();
+    expect(sent.filter((r) => r.method === 'GET' && r.path === INVITATIONS)).toHaveLength(2);
+  });
+
+  it('shows the fixed text for a refused load without a readable reason', async () => {
+    const answers = routes();
+    answers[`GET ${INVITATIONS}`] = { status: 502, body: undefined };
+    stubControlPlane(answers);
+    render(<InvitationsPage />);
+
+    expect(await screen.findByText('Failed to fetch invitations')).toBeTruthy();
+    expect(screen.queryByText('No pending invitations')).toBeNull();
+  });
+
+  it('shows the reason of a refused revoke and keeps the invitation', async () => {
+    const answers = routes();
+    answers[`DELETE ${INVITATIONS}/inv-1`] = refused(409, 'invitation already accepted');
+    stubControlPlane(answers);
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    render(<InvitationsPage />);
+    await screen.findByText('a@example.com');
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Revoke' }));
+    });
+
+    expect(await screen.findByText('invitation already accepted')).toBeTruthy();
+    expect(screen.getByText('a@example.com')).toBeTruthy();
   });
 });
 
