@@ -4,12 +4,13 @@
  * Platform daemon services hook: ListServices, GetServiceStatus and the
  * StartService, StopService and RestartService actions (#2047).
  *
- * The hook calls the SDK PlatformService (listServices, getServiceStatus,
- * startService, stopService, restartService) on the mounted client.
+ * The hook lists and reads through the SDK PlatformService. The SDK
+ * (v0.2.99-alpha) has no method for the three actions, so they go through the
+ * mounted client's ApiClient, on the routes the card's gates name.
  */
 
 import { useMemo } from 'react';
-import { usePlatform } from 'trusted-platform-sdk';
+import { usePlatform, usePlatformClient } from 'trusted-platform-sdk';
 
 export type ServiceAction = 'start' | 'stop' | 'restart';
 
@@ -39,17 +40,16 @@ export interface ServiceActionResult {
 
 export function usePlatformServices() {
   const platform = usePlatform();
+  const client = usePlatformClient();
   return useMemo(
     () => ({
       listServices: () => platform.listServices(),
       getService: (name: string) => platform.getServiceStatus(name),
       act: (name: string, action: ServiceAction) =>
-        action === 'start'
-          ? platform.startService(name)
-          : action === 'stop'
-            ? platform.stopService(name)
-            : platform.restartService(name),
+        client
+          .getApiClient()
+          .post<ServiceActionResult>(`/v1/platform/services/${encodeURIComponent(name)}/${action}`, {}),
     }),
-    [platform]
+    [platform, client]
   );
 }
