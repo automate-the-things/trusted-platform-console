@@ -2317,6 +2317,76 @@ test.describe('Device IDevID', () => {
       // Search should be cleared
       await expect(searchInput).toHaveValue('');
     });
+
+    // The server route takes no filter: the page filters the rows it read and
+    // reads nothing again for a filter change.
+    function countListReads(page: Page): { reads: () => number; urls: string[] } {
+      const urls: string[] = [];
+      page.on('request', (request) => {
+        const url = new URL(request.url());
+        if (request.method() === 'GET' && url.pathname === '/api/v1/idevid') urls.push(request.url());
+      });
+      return { reads: () => urls.length, urls };
+    }
+
+    test('filters the rows read: search, status and expiry leave rows out without a new read', async ({ page }) => {
+      const hour = 60 * 60 * 1000;
+      await mockIDevIDApi(page, {
+        initialIDevIDs: [
+          createMockIDevID({ id: 'idv-gw', deviceName: 'Gateway-Node', status: 'active', expiresAt: new Date(Date.now() + hour).toISOString() }),
+          createMockIDevID({ id: 'idv-sn', deviceName: 'Sensor-Node', status: 'revoked' }),
+        ],
+      });
+      await mockDeviceApi(page, { initialDevices: [] });
+      await mockTenantApi(page);
+      const list = countListReads(page);
+
+      await page.goto('/devices/idevid');
+      const gateway = page.getByRole('cell', { name: 'Gateway-Node' });
+      const sensor = page.getByRole('cell', { name: 'Sensor-Node' });
+      await expect(gateway).toBeVisible();
+      await expect(sensor).toBeVisible();
+      const reads = list.reads();
+
+      const searchInput = page.getByPlaceholder(/search certificates/i);
+      await searchInput.fill('sensor');
+      await expect(gateway).toHaveCount(0);
+      await expect(sensor).toBeVisible();
+
+      await page.getByRole('button', { name: /clear filters/i }).click();
+      await expect(gateway).toBeVisible();
+      await expect(sensor).toBeVisible();
+
+      await page.locator('button').filter({ hasText: /all statuses/i }).click();
+      await page.getByRole('option', { name: /revoked/i }).click();
+      await expect(gateway).toHaveCount(0);
+      await expect(sensor).toBeVisible();
+
+      await page.getByRole('button', { name: /clear filters/i }).click();
+      await page.locator('button').filter({ hasText: /all certificates/i }).click();
+      await page.getByRole('option', { name: /expiring in 7 days/i }).click();
+      await expect(sensor).toHaveCount(0);
+      await expect(gateway).toBeVisible();
+
+      expect(list.reads()).toBe(reads);
+      for (const url of list.urls) expect(new URL(url).search).toBe('');
+    });
+
+    test('says that no certificate matches when a filter leaves no row', async ({ page }) => {
+      await mockIDevIDApi(page, {
+        initialIDevIDs: [createMockIDevID({ id: 'idv-only', deviceName: 'Only-Node' })],
+      });
+      await mockDeviceApi(page, { initialDevices: [] });
+      await mockTenantApi(page);
+
+      await page.goto('/devices/idevid');
+      await expect(page.getByRole('cell', { name: 'Only-Node' })).toBeVisible();
+
+      await page.getByPlaceholder(/search certificates/i).fill('no-such-certificate');
+      await expect(page.getByRole('cell', { name: 'Only-Node' })).toHaveCount(0);
+      await expect(page.getByText(/no idevid certificate matches the filters/i)).toBeVisible();
+      await expect(page.getByText(/no idevid certificates found/i)).toHaveCount(0);
+    });
   });
 
   test.describe('Issue IDevID Certificate', () => {
