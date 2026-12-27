@@ -176,6 +176,16 @@ describe('invitations page for a non-owner', () => {
     expect(sent.some((r) => r.method === 'POST' || r.method === 'DELETE')).toBe(false);
   });
 
+  it('sends a visitor without a token to sign in', async () => {
+    document.cookie = 'jwt=; path=/; expires=Thu, 01 Jan 1970 00:00:00 GMT';
+    const sent = stubControlPlane(routes());
+    router.push.mockClear();
+    render(<InvitationsPage />);
+
+    await waitFor(() => expect(router.push).toHaveBeenCalledWith('/auth/webauthn'));
+    expect(sent).toHaveLength(0);
+  });
+
   it('navigates back to the dashboard from Access Denied', async () => {
     stubControlPlane(routes());
     router.push.mockClear();
