@@ -171,7 +171,55 @@ describe('VMTable Delete confirm', () => {
   });
 });
 
+// #14: Stop and Reboot interrupt a running workload, so they ask first, as
+// Delete does.
+describe('VMTable Stop and Reboot confirm', () => {
+  async function click(name: 'Stop' | 'Reboot', answer: boolean) {
+    const confirm = vi.fn(() => answer);
+    vi.stubGlobal('confirm', confirm);
+    const path = `/api/v1/compute/vms/vm-2/${name.toLowerCase()}`;
+    const sent = stubControlPlane({
+      'GET /api/v1/capabilities': caps(),
+      [`POST ${path}`]: ok({ status: { code: 0, message: 'ok' } }),
+    });
+    renderTable();
+    await waitFor(() => expect(item(name).disabled).toBe(false));
+    await act(async () => {
+      fireEvent.click(item(name));
+    });
+    const calls = () => sent.filter((r) => r.method === 'POST' && r.path === path).length;
+    return { confirm, calls };
+  }
+
+  for (const name of ['Stop', 'Reboot'] as const) {
+    it(`sends no ${name} when the question is declined`, async () => {
+      const { confirm, calls } = await click(name, false);
+
+      expect(confirm).toHaveBeenCalledTimes(1);
+      expect(String((confirm.mock.calls[0] as unknown[] | undefined)?.[0] ?? '')).toContain('web-2');
+      await new Promise((r) => setTimeout(r, 50));
+      expect(calls()).toBe(0);
+    });
+
+    it(`sends one ${name} when the question is accepted`, async () => {
+      const { confirm, calls } = await click(name, true);
+
+      expect(confirm).toHaveBeenCalledTimes(1);
+      await waitFor(() => expect(calls()).toBe(1));
+    });
+  }
+});
+
 describe('VMTable rows', () => {
+  it('shows a missing creation time as not reported, not as now', () => {
+    stubControlPlane({ 'GET /api/v1/capabilities': caps() });
+    render(withControlPlane(<VMTable vms={[{ ...stopped, createdAt: undefined }]} onRefresh={vi.fn()} />));
+
+    const row = screen.getByTestId('vm-row');
+    expect(row.textContent).toContain('not reported');
+    expect(row.textContent).not.toMatch(/less than a minute ago/);
+  });
+
   it('links each VM name to its detail page', () => {
     stubControlPlane({ 'GET /api/v1/capabilities': caps() });
     renderTable();

@@ -22,10 +22,15 @@ export function vmStateName(state: VMState | undefined): string | undefined {
 
 /**
  * vmStatus reads a VM's state into the console's VM status (`running`). A VM
- * the daemon reports no state for is shown as creating.
+ * the daemon reports no state for is shown as creating, and a paused VM is
+ * suspended: the console counts and filters both as one state.
  */
 export function vmStatus(state: VMState | undefined): VM["status"] {
-  return (vmStateName(state)?.toLowerCase() || "creating") as VM["status"];
+  const name = vmStateName(state)?.toLowerCase();
+  if (name === "paused") {
+    return "suspended";
+  }
+  return (name || "creating") as VM["status"];
 }
 
 /**

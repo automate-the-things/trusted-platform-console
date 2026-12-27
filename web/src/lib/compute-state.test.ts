@@ -17,6 +17,10 @@ describe("compute state", () => {
     expect(vmStatus("VM_STATE_STOPPED")).toBe("stopped");
   });
 
+  it("counts a paused VM as suspended", () => {
+    expect(vmStatus("VM_STATE_PAUSED")).toBe("suspended");
+  });
+
   it("reads container states into console statuses", () => {
     expect(containerStatus("CONTAINER_STATE_RUNNING")).toBe("running");
     expect(containerStatus("CONTAINER_STATE_ERROR")).toBe("error");

@@ -64,6 +64,9 @@ export default function ContainersPage() {
   );
 
   const computeUnavailable = isServiceNotConfigured(containersError);
+  // A failed read with no earlier answer has nothing to count or list: the
+  // page shows the error and Retry in place of zero counters and an empty table.
+  const listFailed = Boolean(containersError) && !containersData;
 
   // Transform SDK containers to local Container type for UI compatibility
   const containers: Container[] = useMemo(() => {
@@ -73,7 +76,7 @@ export default function ContainersPage() {
       name: container.config?.name || container.id,
       image: container.config?.image || '',
       status: containerStatus(container.state),
-      createdAt: container.createdAt || new Date().toISOString(),
+      createdAt: container.createdAt || undefined,
       ports: container.config?.ports?.map((p) => ({
         container: p.containerPort,
         host: p.hostPort,
@@ -161,6 +164,7 @@ export default function ContainersPage() {
         </div>
       </div>
 
+      {listFailed ? null : (
       <div className="grid gap-4 md:grid-cols-4">
         <div className="rounded-lg border border-border bg-card p-6">
           <div className="text-sm font-medium text-muted-foreground">Total</div>
@@ -179,6 +183,7 @@ export default function ContainersPage() {
           <div className="text-3xl font-bold mt-2 text-red-500">{stats.error}</div>
         </div>
       </div>
+      )}
 
       <div className="flex items-center gap-4">
         <div className="flex items-center gap-2">
@@ -198,7 +203,24 @@ export default function ContainersPage() {
         </div>
       </div>
 
-      {capsLoading || loading ? (
+      {containersError ? (
+        <div className="space-y-4">
+          <div
+            role="alert"
+            className="rounded-lg border border-destructive/50 bg-destructive/10 p-6"
+            data-testid="container-list-error"
+          >
+            <p className="font-medium text-destructive">Error loading containers</p>
+            <p className="text-sm text-muted-foreground mt-1">{containersError.message}</p>
+            <Button variant="outline" size="sm" className="mt-3" onClick={() => fetchContainers()} disabled={loading}>
+              Retry
+            </Button>
+          </div>
+          {containersData ? (
+            <ContainerTable containers={filteredContainers} onRefresh={() => fetchContainers()} />
+          ) : null}
+        </div>
+      ) : capsLoading || loading ? (
         <div className="flex items-center justify-center h-64">
           <RefreshCw className="h-8 w-8 animate-spin text-muted-foreground" />
         </div>

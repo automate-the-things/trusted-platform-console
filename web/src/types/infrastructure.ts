@@ -8,7 +8,8 @@ export interface VM {
   memoryMB: number;
   storageMB: number;
   ipAddress?: string;
-  createdAt: string;
+  /** When the daemon reports no creation time, this is absent. */
+  createdAt?: string;
 }
 
 export interface VMDetail extends VM {
@@ -74,7 +75,8 @@ export interface Container {
   image: string;
   status: 'running' | 'stopped' | 'creating' | 'error';
   ports: ContainerPort[];
-  createdAt: string;
+  /** When the daemon reports no creation time, this is absent. */
+  createdAt?: string;
 }
 
 export interface ContainerPort {

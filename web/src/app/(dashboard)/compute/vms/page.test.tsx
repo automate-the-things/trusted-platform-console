@@ -1,7 +1,7 @@
-import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { ok, stubControlPlane, withControlPlane } from '@/test/control-plane-fetch';
+import { lost, ok, refused, stubControlPlane, withControlPlane, type Answer } from '@/test/control-plane-fetch';
 import VMsPage from './page';
 
 // #2044: the VM list's Create VM button sits behind the server's capability gate.
@@ -80,5 +80,51 @@ describe('VMsPage Create VM', () => {
       expect(create.disabled).toBe(true);
       expect(create.title).toBe(REASON);
     });
+  });
+});
+
+// #14: a failed read is an error with Retry, never an empty list with zero
+// counters, and a paused machine is counted as suspended.
+describe('VMsPage list states', () => {
+  function renderList(answer: Answer) {
+    const sent = stubControlPlane({
+      'GET /api/v1/capabilities': ok({
+        capabilities: [{ op: LIST_OP, kind: 'route', enabled: true }],
+        total: 1,
+        enabled: 1,
+      }),
+      [LIST_OP]: answer,
+    });
+    render(withControlPlane(<VMsPage />));
+    return sent;
+  }
+
+  for (const [name, answer] of [
+    ['refused', refused(403, 'permission denied')],
+    ['thrown', lost()],
+  ] as const) {
+    it(`shows a ${name} read as an error with Retry, without an empty list or counters`, async () => {
+      const sent = renderList(answer);
+
+      const alert = await screen.findByTestId('vm-list-error', {}, { timeout: 10000 });
+      if (name === 'refused') expect(alert.textContent).toContain('permission denied');
+      expect(screen.queryByTestId('vm-table-empty')).toBeNull();
+      expect(screen.queryByText('No virtual machines found')).toBeNull();
+      expect(screen.queryByText('Total VMs')).toBeNull();
+
+      const reads = () => sent.filter((r) => r.method === 'GET' && r.path === LIST_OP.slice(4)).length;
+      const before = reads();
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+      });
+      await waitFor(() => expect(reads()).toBeGreaterThan(before));
+    }, 15000);
+  }
+
+  it('counts a paused machine as suspended', async () => {
+    renderList(ok({ vms: [{ id: 'vm-p', state: 'VM_STATE_PAUSED', config: { name: 'paused-1' } }] }));
+
+    await waitFor(() => expect(screen.getByTestId('vm-count-suspended').textContent).toBe('1'));
+    expect(screen.getByTestId('vm-row').textContent).toContain('suspended');
   });
 });

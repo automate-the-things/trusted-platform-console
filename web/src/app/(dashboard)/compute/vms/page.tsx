@@ -66,6 +66,9 @@ export default function VMsPage() {
   );
 
   const computeUnavailable = isServiceNotConfigured(vmsError);
+  // A failed read with no earlier answer has nothing to count or list: the
+  // page shows the error and Retry in place of zero counters and an empty table.
+  const listFailed = Boolean(vmsError) && !vmsData;
 
   // Transform SDK VMs to local VM type for UI compatibility
   const vms: VM[] = useMemo(() => {
@@ -78,7 +81,7 @@ export default function VMsPage() {
       memoryMB: vm.config?.memory?.sizeMb || 0,
       storageMB: (vm.config?.disks?.[0]?.sizeGb || 0) * 1024, // Convert GB to MB
       ipAddress: undefined, // IP is assigned at runtime, not in config
-      createdAt: vm.createdAt || new Date().toISOString(),
+      createdAt: vm.createdAt || undefined,
     }));
   }, [vmsData]);
 
@@ -138,6 +141,7 @@ export default function VMsPage() {
         </div>
       </div>
 
+      {listFailed ? null : (
       <div className="grid gap-4 md:grid-cols-4">
         <div className="rounded-lg border border-border bg-card p-6">
           <div className="text-sm font-medium text-muted-foreground">Total VMs</div>
@@ -153,11 +157,12 @@ export default function VMsPage() {
         </div>
         <div className="rounded-lg border border-border bg-card p-6">
           <div className="text-sm font-medium text-muted-foreground">Suspended</div>
-          <div className="text-3xl font-bold mt-2 text-yellow-500">
+          <div className="text-3xl font-bold mt-2 text-yellow-500" data-testid="vm-count-suspended">
             {stats.suspended}
           </div>
         </div>
       </div>
+      )}
 
       <div className="flex items-center gap-4">
         <div className="flex items-center gap-2">
@@ -181,6 +186,21 @@ export default function VMsPage() {
         <div className="rounded-lg border border-border bg-card p-6" data-testid="vm-list-off">
           <p className="font-medium">Listing VMs is not enabled on this server</p>
           <p className="text-sm text-muted-foreground mt-1">{listCap.reason}</p>
+        </div>
+      ) : vmsError && !computeUnavailable ? (
+        <div className="space-y-4">
+          <div
+            role="alert"
+            className="rounded-lg border border-destructive/50 bg-destructive/10 p-6"
+            data-testid="vm-list-error"
+          >
+            <p className="font-medium text-destructive">Error loading virtual machines</p>
+            <p className="text-sm text-muted-foreground mt-1">{vmsError.message}</p>
+            <Button variant="outline" size="sm" className="mt-3" onClick={() => fetchVMs()} disabled={loading}>
+              Retry
+            </Button>
+          </div>
+          {vmsData ? <VMTable vms={filteredVMs} onRefresh={() => fetchVMs()} /> : null}
         </div>
       ) : capsLoading || loading ? (
         <div className="flex items-center justify-center h-64">

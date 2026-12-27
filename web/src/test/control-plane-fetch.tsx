@@ -28,6 +28,14 @@ export function refused(status: number, message: string): Answer {
 }
 
 /**
+ * lost stands for a connection that drops: the stubbed fetch throws instead of
+ * answering, as the browser's fetch does when the network is gone.
+ */
+export function lost(): Answer {
+  return { status: 0, body: null };
+}
+
+/**
  * stubControlPlane replaces fetch with a router over "METHOD /path" keys,
  * so a component test drives the real SDK client across the same boundary
  * the browser crosses. A request with no route answers 404. Every request
@@ -47,6 +55,9 @@ export function stubControlPlane(routes: Record<string, Answer>): SentRequest[] 
       // first; a key without one matches any query.
       const answer = (url.search ? routes[`${method} ${url.pathname}${url.search}`] : undefined)
         ?? routes[`${method} ${url.pathname}`] ?? refused(404, `no route for ${method} ${url.pathname}`);
+      if (answer.status === 0) {
+        throw new TypeError('Failed to fetch');
+      }
       return new Response(JSON.stringify(answer.body), {
         status: answer.status,
         headers: { 'Content-Type': 'application/json' },

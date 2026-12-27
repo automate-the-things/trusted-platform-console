@@ -1431,7 +1431,8 @@ test.describe('Compute Management', () => {
       // Click on actions menu button
       await page.getByRole('row', { name: /running-vm/i }).getByRole('button').click();
 
-      // Click stop
+      // Click stop and accept the question the table asks first
+      page.once('dialog', (dialog) => void dialog.accept());
       await page.getByRole('menuitem', { name: /stop/i }).click();
 
       // Should show success message
@@ -1454,7 +1455,8 @@ test.describe('Compute Management', () => {
       await expect(actionButton).toBeEnabled();
       await actionButton.click();
 
-      // Click reboot
+      // Click reboot and accept the question the table asks first
+      page.once('dialog', (dialog) => void dialog.accept());
       await page.getByRole('menuitem', { name: /reboot/i }).click();
 
       // Should show success message
@@ -1612,7 +1614,8 @@ test.describe('Compute Management', () => {
       // Click on actions menu button
       await page.getByRole('row', { name: /stop-container/i }).getByRole('button').click();
 
-      // Click stop
+      // Click stop and accept the question the table asks first
+      page.once('dialog', (dialog) => void dialog.accept());
       await page.getByRole('menuitem', { name: /stop/i }).click();
 
       // Should show success message
@@ -1633,7 +1636,8 @@ test.describe('Compute Management', () => {
       // Click on actions menu button
       await page.getByRole('row', { name: /delete-container/i }).getByRole('button').click();
 
-      // Click delete
+      // Click delete and accept the question the table asks first
+      page.once('dialog', (dialog) => void dialog.accept());
       await page.getByRole('menuitem', { name: /delete/i }).click();
 
       // Should show success message

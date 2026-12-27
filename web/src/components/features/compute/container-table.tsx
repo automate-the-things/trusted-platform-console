@@ -126,14 +126,20 @@ export function ContainerTable({
     startContainerMutation.mutate(containerId);
   };
 
-  const handleStop = (containerId: string) => {
-    setLoading(containerId);
-    stopContainerMutation.mutate(containerId);
+  const handleStop = (container: Container) => {
+    if (!window.confirm(`Stop container "${container.name || container.id}"? Its workload stops running.`)) {
+      return;
+    }
+    setLoading(container.id);
+    stopContainerMutation.mutate(container.id);
   };
 
-  const handleDelete = (containerId: string) => {
-    setLoading(containerId);
-    deleteContainerMutation.mutate(containerId);
+  const handleDelete = (container: Container) => {
+    if (!window.confirm(`Delete container "${container.name || container.id}"? This cannot be undone.`)) {
+      return;
+    }
+    setLoading(container.id);
+    deleteContainerMutation.mutate(container.id);
   };
 
   const formatPorts = (ports: Container['ports']) => {
@@ -182,9 +188,9 @@ export function ContainerTable({
                   {formatPorts(container.ports)}
                 </TableCell>
                 <TableCell>
-                  {formatDistanceToNow(new Date(container.createdAt), {
-                    addSuffix: true,
-                  })}
+                  {container.createdAt
+                    ? formatDistanceToNow(new Date(container.createdAt), { addSuffix: true })
+                    : <span className="text-muted-foreground">not reported</span>}
                 </TableCell>
                 <TableCell className="text-right">
                   <DropdownMenu>
@@ -213,7 +219,7 @@ export function ContainerTable({
                       {container.status === 'running' && (
                         <>
                           <DropdownMenuItem
-                            onClick={() => handleStop(container.id)}
+                            onClick={() => handleStop(container)}
                             disabled={!stopCap.enabled}
                             title={stopCap.enabled ? undefined : stopCap.reason}
                           >
@@ -236,7 +242,7 @@ export function ContainerTable({
                       )}
                       <DropdownMenuSeparator />
                       <DropdownMenuItem
-                        onClick={() => handleDelete(container.id)}
+                        onClick={() => handleDelete(container)}
                         disabled={!deleteCap.enabled}
                         title={deleteCap.enabled ? undefined : deleteCap.reason}
                         className="text-destructive"

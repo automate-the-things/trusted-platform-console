@@ -137,14 +137,20 @@ export function VMTable({ vms, onRefresh, onConsole }: VMTableProps) {
     startVMMutation.mutate(vmId);
   };
 
-  const handleStop = (vmId: string) => {
-    setLoading(vmId);
-    stopVMMutation.mutate(vmId);
+  const handleStop = (vm: VM) => {
+    if (!window.confirm(`Stop VM "${vm.name || vm.id}"? Its workload stops running.`)) {
+      return;
+    }
+    setLoading(vm.id);
+    stopVMMutation.mutate(vm.id);
   };
 
-  const handleReboot = (vmId: string) => {
-    setLoading(vmId);
-    rebootVMMutation.mutate(vmId);
+  const handleReboot = (vm: VM) => {
+    if (!window.confirm(`Reboot VM "${vm.name || vm.id}"? Its workload is interrupted while it restarts.`)) {
+      return;
+    }
+    setLoading(vm.id);
+    rebootVMMutation.mutate(vm.id);
   };
 
   const handleDelete = (vm: VM) => {
@@ -215,7 +221,9 @@ export function VMTable({ vms, onRefresh, onConsole }: VMTableProps) {
                   {vm.ipAddress || '-'}
                 </TableCell>
                 <TableCell>
-                  {formatDistanceToNow(new Date(vm.createdAt), { addSuffix: true })}
+                  {vm.createdAt
+                    ? formatDistanceToNow(new Date(vm.createdAt), { addSuffix: true })
+                    : <span className="text-muted-foreground">not reported</span>}
                 </TableCell>
                 <TableCell className="text-right">
                   <DropdownMenu>
@@ -246,7 +254,7 @@ export function VMTable({ vms, onRefresh, onConsole }: VMTableProps) {
                         <>
                           <Gated op="POST /api/v1/compute/vms/{id}/stop">
                             <DropdownMenuItem
-                              onClick={() => handleStop(vm.id)}
+                              onClick={() => handleStop(vm)}
                             >
                               <Square className="mr-2 h-4 w-4" />
                               Stop
@@ -254,7 +262,7 @@ export function VMTable({ vms, onRefresh, onConsole }: VMTableProps) {
                           </Gated>
                           <Gated op="POST /api/v1/compute/vms/{id}/reboot">
                             <DropdownMenuItem
-                              onClick={() => handleReboot(vm.id)}
+                              onClick={() => handleReboot(vm)}
                             >
                               <RotateCw className="mr-2 h-4 w-4" />
                               Reboot
