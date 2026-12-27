@@ -26,6 +26,35 @@ async function copyAll() {
   });
 }
 
+describe('TPMPCRsPage row copy', () => {
+  afterEach(() => {
+    cleanup();
+    vi.unstubAllGlobals();
+  });
+
+  it('names the copy button of each PCR with its index and bank', async () => {
+    stubControlPlane({
+      'GET /api/v1/capabilities': ok({ capabilities: [], total: 0, enabled: 0 }),
+      'POST /api/v1/tpm/pcrs': ok({
+        pcrValues: [
+          { index: 0, value: 'AAAA', bank: 'SHA256' },
+          { index: 7, value: 'AQID', bank: 'SHA256' },
+        ],
+      }),
+    });
+    const writeText = vi.fn(() => Promise.resolve());
+    stubClipboard(writeText);
+    render(withControlPlane(<TPMPCRsPage />));
+
+    await screen.findByRole('button', { name: 'Copy PCR 0 SHA256 value' });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Copy PCR 7 SHA256 value' }));
+    });
+
+    expect(writeText).toHaveBeenCalledWith('010203');
+  });
+});
+
 describe('TPMPCRsPage Copy All', () => {
   afterEach(() => {
     cleanup();

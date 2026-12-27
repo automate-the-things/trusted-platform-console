@@ -355,6 +355,7 @@ export default function TPMPCRsPage() {
                             <Button
                               variant="ghost"
                               size="icon"
+                              aria-label={`Copy PCR ${pcr.index} ${selectedAlgorithm} value`}
                               onClick={() => void copyToClipboard(hexValue)}
                             >
                               <Copy className="h-4 w-4" />
