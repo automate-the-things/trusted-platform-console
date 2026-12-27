@@ -1,5 +1,5 @@
 // Real-server spec for the Network Zones page (/networking/zones), row #2065
-// of the UI epic #1665 (coverage-matrix slice 28).
+// of the UI epic #1665.
 //
 // It runs against the real platformd of the real-server harness: no
 // page.route and no api-mock. Every assertion reads the server's own answer
