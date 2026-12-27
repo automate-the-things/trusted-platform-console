@@ -14,7 +14,6 @@ import {
   RefreshCw,
   XCircle,
   Download,
-  CheckCircle,
   AlertCircle,
   Key,
   Shield,
@@ -88,10 +87,6 @@ export default function IDevIDDetailPage() {
   const title = cert?.subjectCn || 'IDevID';
   const [isLoading, setIsLoading] = useState(true);
   const [isVerifying, setIsVerifying] = useState(false);
-  const [verificationResult, setVerificationResult] = useState<{
-    valid: boolean;
-    errors?: string[];
-  } | null>(null);
 
   // A new IDevID, or the read turning on, starts a read: loading from the
   // render that changes them.
@@ -366,36 +361,6 @@ export default function IDevIDDetailPage() {
             This certificate will expire on {formatDate(cert.expiresAt)}.
             Consider renewing it to avoid service interruption.
           </AlertDescription>
-        </Alert>
-      )}
-
-      {verificationResult && (
-        <Alert variant={verificationResult.valid ? 'default' : 'destructive'}>
-          {verificationResult.valid ? (
-            <>
-              <CheckCircle className="h-4 w-4" />
-              <AlertTitle>Certificate Chain Valid</AlertTitle>
-              <AlertDescription>
-                The certificate chain has been successfully verified.
-              </AlertDescription>
-            </>
-          ) : (
-            <>
-              <AlertCircle className="h-4 w-4" />
-              <AlertTitle>Certificate Chain Invalid</AlertTitle>
-              <AlertDescription>
-                {verificationResult.errors && verificationResult.errors.length > 0 ? (
-                  <ul className="mt-2 list-inside list-disc">
-                    {verificationResult.errors.map((error, index) => (
-                      <li key={index}>{error}</li>
-                    ))}
-                  </ul>
-                ) : (
-                  'Certificate chain validation failed.'
-                )}
-              </AlertDescription>
-            </>
-          )}
         </Alert>
       )}
 
