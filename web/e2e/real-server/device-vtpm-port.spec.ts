@@ -13,9 +13,10 @@ import { test, expect } from './fixtures';
  * a refused seed or a refused list fails the case (Codex round 3 on #2509).
  *
  * The page maps every bundle to state `active` and an empty PCR profile
- * (devices/vtpm/page.tsx :63-78), so the Sealed, Migrating and Suspended
- * badges and a named PCR profile cannot come from the server: the cases
- * assert what the page really renders for a real bundle.
+ * (devices/vtpm/page.tsx), so the Sealed, Migrating and Suspended badges
+ * and a named PCR profile cannot come from the server, and the state filter
+ * offers only Active: the cases assert what the page really renders for a
+ * real bundle.
  */
 
 interface Answer {
@@ -197,23 +198,20 @@ test.describe('Device vTPM, real server', () => {
     });
 
     test('should filter vTPM instances by state', async ({ adminPage, sdk }) => {
-      // The list route takes no state, so the page filters the rows itself:
-      // every real bundle is `active`, so Sealed hides the seeded bundle and
-      // Active shows it again.
+      // The list route takes no state, so the page filters the rows itself.
+      // Every real bundle is `active`, so the filter offers only Active:
+      // Sealed, Migrating and Suspended have no source.
       const seeds = await seedAndOpen(adminPage, sdk, 1);
       const row = rowOf(adminPage, seeds[0].name);
-      const reread = adminPage.waitForResponse(isList);
       await adminPage.getByRole('combobox').click();
-      await adminPage.getByRole('option', { name: 'Sealed' }).click();
-      expect((await answerOf(await reread)).ok).toBe(true);
-      await expect(row).toHaveCount(0);
-      await expect(adminPage.getByRole('button', { name: 'Clear filters' })).toBeVisible();
-
+      for (const state of ['Sealed', 'Migrating', 'Suspended']) {
+        await expect(adminPage.getByRole('option', { name: state })).toHaveCount(0);
+      }
       const back = adminPage.waitForResponse(isList);
-      await adminPage.getByRole('combobox').click();
       await adminPage.getByRole('option', { name: 'Active', exact: true }).click();
       expect((await answerOf(await back)).ok).toBe(true);
       await expect(row.getByRole('cell').nth(2)).toHaveText('Active');
+      await expect(adminPage.getByRole('button', { name: 'Clear filters' })).toBeVisible();
     });
 
     test('should clear filters', async ({ adminPage, sdk }) => {
@@ -309,10 +307,13 @@ test.describe('Device vTPM, real server', () => {
     test('should open actions menu for vTPM', async ({ adminPage, sdk }) => {
       const seeds = await seedAndOpen(adminPage, sdk, 1);
       await openMenu(adminPage, seeds[0].name);
-      for (const item of ['View Details', 'Seal Data', 'Suspend', 'Migrate', 'Delete']) {
+      for (const item of ['View Details', 'Seal Data', 'Delete']) {
         await expect(adminPage.getByRole('menuitem', { name: item })).toBeVisible();
       }
-      await expect(adminPage.getByRole('menuitem', { name: 'Resume' })).toHaveCount(0);
+      // Suspend, Resume and Migrate have no server route: none is offered.
+      for (const item of ['Suspend', 'Resume', 'Migrate']) {
+        await expect(adminPage.getByRole('menuitem', { name: item })).toHaveCount(0);
+      }
     });
 
     test('should navigate to vTPM details from actions menu', async ({ adminPage, sdk }) => {
@@ -327,22 +328,6 @@ test.describe('Device vTPM, real server', () => {
       await openMenu(adminPage, seeds[0].name);
       await adminPage.getByRole('menuitem', { name: 'Seal Data' }).click();
       await expect(adminPage).toHaveURL(new RegExp(`/devices/vtpm/${escapeRe(seeds[0].id)}/?\\?action=seal$`));
-    });
-
-    test('should show suspend info toast for active vTPM', async ({ adminPage, sdk }) => {
-      // Suspend sends nothing to the server: the page answers it itself.
-      const seeds = await seedAndOpen(adminPage, sdk, 1);
-      await openMenu(adminPage, seeds[0].name);
-      await adminPage.getByRole('menuitem', { name: 'Suspend' }).click();
-      await expect(adminPage.getByText('Suspend operation not yet implemented in SDK')).toBeVisible();
-      await expect(rowOf(adminPage, seeds[0].name).getByRole('cell').nth(2)).toHaveText('Active');
-    });
-
-    test('should navigate to migrate action', async ({ adminPage, sdk }) => {
-      const seeds = await seedAndOpen(adminPage, sdk, 1);
-      await openMenu(adminPage, seeds[0].name);
-      await adminPage.getByRole('menuitem', { name: 'Migrate' }).click();
-      await expect(adminPage).toHaveURL(new RegExp(`/devices/vtpm/${escapeRe(seeds[0].id)}/?\\?action=migrate$`));
     });
 
     test('should delete vTPM with confirmation', async ({ adminPage, sdk }) => {

@@ -3647,7 +3647,8 @@ test.describe('Device vTPM', () => {
       await expect(page).toHaveURL(/\/devices\/vtpm\/vtpm-seal\/?\?action=seal/);
     });
 
-    test('should show suspend info toast for active vTPM', async ({ page }) => {
+    test('should offer no suspend, resume or migrate action', async ({ page }) => {
+      // Suspend, Resume and Migrate have no server route: none is offered.
       const bundles = [
         createMockVTPMBundle({ id: 'vtpm-suspend', manifest: { hostname: 'suspend-vtpm' } }),
       ];
@@ -3660,37 +3661,11 @@ test.describe('Device vTPM', () => {
       // Wait for vTPM to load (use first() since hostname appears in both name and vmName columns)
       await expect(page.getByText('suspend-vtpm').first()).toBeVisible();
 
-      // Click on actions menu
       await page.getByRole('button', { name: /open menu/i }).click();
-
-      // Click suspend
-      await page.getByRole('menuitem', { name: /suspend/i }).click();
-
-      // Should show info toast about SDK limitation
-      await expect(page.getByText(/suspend operation not yet implemented/i)).toBeVisible();
-    });
-
-    test('should navigate to migrate action', async ({ page }) => {
-      const bundles = [
-        createMockVTPMBundle({ id: 'vtpm-migrate', manifest: { hostname: 'migrate-vtpm' } }),
-      ];
-
-      await mockVTPMApi(page, { initialBundles: bundles });
-      await mockTenantApi(page);
-
-      await page.goto('/devices/vtpm');
-
-      // Wait for vTPM to load (use first() since hostname appears in both name and vmName columns)
-      await expect(page.getByText('migrate-vtpm').first()).toBeVisible();
-
-      // Click on actions menu
-      await page.getByRole('button', { name: /open menu/i }).click();
-
-      // Click migrate
-      await page.getByRole('menuitem', { name: /migrate/i }).click();
-
-      // Should navigate to detail page with migrate action (allow optional trailing slash before query)
-      await expect(page).toHaveURL(/\/devices\/vtpm\/vtpm-migrate\/?\?action=migrate/);
+      await expect(page.getByRole('menuitem', { name: /delete/i })).toBeVisible();
+      for (const name of [/suspend/i, /resume/i, /migrate/i]) {
+        await expect(page.getByRole('menuitem', { name })).toHaveCount(0);
+      }
     });
 
     test('should delete vTPM with confirmation', async ({ page }) => {
