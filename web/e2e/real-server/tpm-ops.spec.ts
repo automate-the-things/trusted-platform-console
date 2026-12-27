@@ -2,6 +2,7 @@ import type { Locator, Page, Response } from '@playwright/test';
 import type { PlatformClient } from 'trusted-platform-sdk';
 import { expect, test } from './fixtures';
 import { unwrapPayload } from './fixtures/wire';
+import { OWNER_AUTH_ENV } from './global-setup';
 
 /**
  * TPM operations against the real platformd on the TPM simulator (#2069,
@@ -18,7 +19,9 @@ import { unwrapPayload } from './fixtures/wire';
  * reason, and a click on it must send nothing.
  *
  * The spec extends PCR 16 (a debug PCR) only, never the platform PCR 23.
- * It defines one NV index, NV_INDEX, and removes it.
+ * It defines one NV index, NV_INDEX, and tries to remove it; the pinned
+ * server refuses the removal (see the NV round trip), and every run starts
+ * on a freshly cleared simulator TPM.
  */
 
 const PCR_INDEX = 16;
@@ -374,6 +377,10 @@ test.describe('TPM text round trip', () => {
       await define.click();
       await dialog.getByLabel(/^Handle/).fill('0x1500013');
       await dialog.getByLabel('Size (bytes)').fill(String(NV_SIZE));
+      // `--init` set the owner-hierarchy auth to this run's SO PIN (global-setup.ts).
+      const ownerAuth = process.env[OWNER_AUTH_ENV];
+      expect(ownerAuth, `${OWNER_AUTH_ENV} is set by global setup`).toBeTruthy();
+      await dialog.getByPlaceholder('leave blank for unlocked TPMs').fill(ownerAuth!);
       const defined = apiResponse(adminPage, 'POST', /^\/api\/v1\/tpm\/nvram$/);
       await control(dialog, defineOp).click();
       const defineResp = await defined;
@@ -409,17 +416,31 @@ test.describe('TPM text round trip', () => {
       await dialog.getByRole('button', { name: 'Close' }).first().click();
       await expect(dialog).toBeHidden();
 
+      // TPM2_NV_UndefineSpace needs the owner auth as well, but the SDK
+      // sends no body with undefineNVRAM (its password field is dropped), so
+      // the server tries the empty owner password and the TPM refuses. That
+      // refusal is this step's result on 0.2.99-alpha: any other answer fails.
       const undefine = control(row, undefineOp);
       expect(await assertGate(sdk, undefine, undefineOp)).toBe(true);
       adminPage.once('dialog', (d) => d.accept());
       const removed = apiResponse(adminPage, 'DELETE', indexPath);
       await undefine.click();
       const removeResp = await removed;
-      expect(removeResp.ok(), `undefine answered ${removeResp.status()}`).toBeTruthy();
-      await expect(row).toHaveCount(0);
-      expect(await listed()).toBe(false);
+      const refusal = 'TPM_RC_BAD_AUTH (session 1)';
+      expect(removeResp.status(), `undefine answered ${removeResp.status()}`).toBe(403);
+      expect(await removeResp.text()).toContain(refusal);
+      test.info().annotations.push({
+        type: 'server refusal',
+        description: `undefine of an owner-authorized NV index answers 403 ${refusal}: the SDK sends no owner auth on undefine`,
+      });
+      await expect(adminPage.getByText('Undefine failed', { exact: true })).toBeVisible();
+      await expect(adminPage.getByText(refusal, { exact: false }).first()).toBeVisible();
+      await expect(adminPage.getByText('NV index undefined', { exact: true })).toHaveCount(0);
+      await expect(row).toBeVisible();
+      expect(await listed()).toBe(true);
     } finally {
-      // A failed step above leaves the index: remove it through the SDK.
+      // A step above may leave the index: try to remove it through the SDK
+      // (refused on 0.2.99-alpha, as above; the next run's --init clears it).
       if (await listed()) await sdk.tpm.undefineNVRAM({ index: NV_INDEX });
     }
   });

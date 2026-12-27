@@ -1,4 +1,5 @@
 import { execFileSync, spawn } from 'child_process';
+import { randomInt } from 'crypto';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
@@ -24,6 +25,22 @@ import { notReady, probeWithCAFile, SERVER_CA_FILE, type Probe } from './fixture
  */
 
 export const DEFAULT_PORT = 18443;
+
+/**
+ * The variable that carries this run's TPM owner-hierarchy password to the
+ * specs. `serve --init` clears the TPM and sets the owner-hierarchy auth to
+ * the Security Officer PIN (its log: "Setting new Lockout, Endorsement and
+ * Owner Hierarchy Authorizations"), which platformd.test.yaml would otherwise
+ * generate and keep to itself. Setup passes a fresh PIN with
+ * the documented --raw-so-pin flag, so a spec can give it where the TPM asks
+ * for owner auth (NV define). Never a fixed value.
+ */
+export const OWNER_AUTH_ENV = 'E2E_TPM_OWNER_AUTH';
+
+/** A fresh eight-digit PIN, the form platformd.test.yaml gives platform.so-pin. */
+function runSoPin(): string {
+  return String(randomInt(0, 100_000_000)).padStart(8, '0');
+}
 
 /** The TLS port the test daemon listens on; E2E_PORT overrides it. */
 export function e2ePort(): number {
@@ -212,7 +229,10 @@ async function globalSetup(): Promise<void> {
   // over the embedded quicbaas refuse to start without platform tokens or
   // mTLS (the IAM policy enforcement point is not implemented there).
   const socket = path.join(dir, 'platformd.sock');
-  const args = ['serve', '--config', 'config.yaml', '--init', '--socket-path', socket, '--enable-grpc=false', '--enable-quic=false'];
+  const soPin = runSoPin();
+  const args = ['serve', '--config', 'config.yaml', '--init', '--raw-so-pin', soPin, '--socket-path', socket, '--enable-grpc=false', '--enable-quic=false'];
+  // Workers start after global setup and inherit its environment.
+  process.env[OWNER_AUTH_ENV] = soPin;
   const child = spawn(binary, args, {
     cwd: dir,
     env: { ...process.env, [SEED_DIR_ENV]: manifestSeedDir(dir) },
