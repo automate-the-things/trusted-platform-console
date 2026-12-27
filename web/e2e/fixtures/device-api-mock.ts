@@ -365,6 +365,38 @@ export async function mockDeviceApi(
     await route.continue();
   });
 
+  // Operator disable and enable (POST /api/v1/devices/{id}/disable|enable)
+  // answer the DeviceLifecycleResponse: disable records `suspended`, enable
+  // `quarantined`.
+  await page.route('**/api/v1/devices/*/{disable,enable}', async (route: Route, request: Request) => {
+    if (request.method() !== 'POST') {
+      await route.fallback();
+      return;
+    }
+    const match = request.url().match(/\/devices\/(\d+)\/(disable|enable)/);
+    const device = match ? state.devices.find((d) => d.id === parseInt(match[1], 10)) : undefined;
+    if (!match || !device) {
+      await route.fulfill({
+        status: 404,
+        contentType: 'application/json',
+        body: JSON.stringify({ message: 'Device not found', code: 'HTTP_404' }),
+      });
+      return;
+    }
+    const previous = device.state ?? 'active';
+    device.state = match[2] === 'disable' ? 'suspended' : 'quarantined';
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        device_id: String(device.id),
+        state: device.state,
+        previous_state: previous,
+        reattestation_requested: false,
+      }),
+    });
+  });
+
   // Route handler for individual device operations
   await page.route('**/api/v1/devices/*', async (route: Route, request: Request) => {
     const method = request.method();

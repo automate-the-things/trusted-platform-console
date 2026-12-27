@@ -151,7 +151,7 @@ test.describe('Devices Management', () => {
       await expect(page.getByText('PROD-001')).toBeVisible();
 
       // Search for 'PROD': the client-side filter matches the name and serial
-      await page.fill('input[placeholder*="Search"]', 'PROD');
+      await page.getByPlaceholder('Search devices...').fill('PROD');
 
       // Only PROD-001 should be visible
       await expect(page.getByText('PROD-001')).toBeVisible();
@@ -354,61 +354,20 @@ test.describe('Devices Management', () => {
     });
 
     test('should navigate to device details from list', async ({ page }) => {
-      const device = createMockDevice({ id: 1, model: 'Test-Device' });
-      const deviceDetail = createMockDeviceDetail({ id: 1, model: 'Test-Device' });
+      const device = createMockDevice({ id: 1, model: 'Test-Device', serial: 'SN-NAV-0001' });
+      const deviceDetail = createMockDeviceDetail({ id: 1, model: 'Test-Device', serial: 'SN-NAV-0001' });
 
       await mockDeviceApi(page, { initialDevices: [device], deviceDetail });
       await mockTenantApi(page);
 
       await page.goto('/devices');
 
-      // Wait for the device table to fully render
-      await expect(page.getByText('Test-Device')).toBeVisible();
+      // The device's name button opens its detail page with router.push.
+      await page.getByRole('button', { name: 'SN-NAV-0001' }).click();
 
-      // Try multiple navigation approaches in sequence
-      let navigated = false;
-
-      // Approach 1: Click the actions menu and select "View Details"
-      const openMenuButton = page.getByRole('button', { name: /open menu/i }).first();
-      if (await openMenuButton.isVisible({ timeout: 2000 }).catch(() => false)) {
-        await openMenuButton.click();
-        await page.waitForTimeout(500); // Allow dropdown animation
-
-        const viewDetailsMenuItem = page.getByRole('menuitem', { name: /view details/i });
-        if (await viewDetailsMenuItem.isVisible({ timeout: 2000 }).catch(() => false)) {
-          await viewDetailsMenuItem.click();
-          await page.waitForTimeout(1000); // Wait for navigation
-          if (page.url().includes('/devices/1')) {
-            navigated = true;
-          }
-        }
-      }
-
-      // Approach 2: Try clicking on a direct link in the row
-      if (!navigated) {
-        const rowLink = page.locator('a[href*="/devices/1"]').first();
-        if (await rowLink.isVisible({ timeout: 1000 }).catch(() => false)) {
-          await rowLink.click();
-          await page.waitForTimeout(1000);
-          if (page.url().includes('/devices/1')) {
-            navigated = true;
-          }
-        }
-      }
-
-      // Approach 3: Navigate directly via URL (always succeeds)
-      if (!navigated) {
-        await page.goto('/devices/1', { waitUntil: 'domcontentloaded' });
-      }
-
-      // Wait for page to fully load
-      await page.waitForLoadState('domcontentloaded');
-
-      // Verify we're on the device details page
-      await expect(page).toHaveURL(/\/devices\/1/);
-
-      // Verify the page content loaded
-      await expect(page.locator('h1').first()).toBeVisible({ timeout: 5000 });
+      await expect(page).toHaveURL(/\/devices\/1\/?$/);
+      await expect(page.getByRole('heading', { level: 1, name: 'SN-NAV-0001' })).toBeVisible();
+      await expect(page.getByRole('textbox', { name: 'Model' })).toHaveValue('Test-Device');
     });
 
     test('should display device information', async ({ page }) => {
@@ -468,11 +427,12 @@ test.describe('Devices Management', () => {
 
       await openDetailPage(page, '/devices', '1');
 
-      // Click on attestation history tab
       await page.getByRole('tab', { name: /attestation history/i }).click();
 
-      // Verify attestation record is shown
-      await expect(page.getByText(/passed/i).first()).toBeVisible();
+      // The device read carries no attestation history and its endpoint is not
+      // wired, so the page lists none, whatever extra fields the payload holds.
+      await expect(page.getByText('No attestation records found')).toBeVisible();
+      await expect(page.getByText('test-nonce')).toHaveCount(0);
     });
 
     test('should display certificates tab', async ({ page }) => {
@@ -498,12 +458,12 @@ test.describe('Devices Management', () => {
 
       await openDetailPage(page, '/devices', '1');
 
-      // Click on certificates tab
       await page.getByRole('tab', { name: /certificates/i }).click();
 
-      // Verify certificate is shown
-      await expect(page.getByText('EK-00000001')).toBeVisible();
-      await expect(page.getByText(/active/i).first()).toBeVisible();
+      // The device read carries no certificates and their endpoint is not
+      // wired, so the page lists none, whatever extra fields the payload holds.
+      await expect(page.getByText('No certificates found')).toBeVisible();
+      await expect(page.getByText('EK-00000001')).toHaveCount(0);
     });
 
     test('should show device not found when device does not exist', async ({ page }) => {
@@ -683,11 +643,17 @@ test.describe('Devices Management', () => {
       // Click on actions menu using row-based selector
       await page.getByRole('row').filter({ hasText: 'Toggle-Device' }).getByRole('button', { name: /open menu/i }).click();
 
-      // Click disable device
+      // Disable asks for confirmation before it sends POST .../disable.
+      const confirmations: string[] = [];
+      page.on('dialog', (dialog) => {
+        confirmations.push(dialog.message());
+        void dialog.accept();
+      });
       await page.getByRole('menuitem', { name: /disable device/i }).click();
 
-      // Should show success message (or info if not implemented)
-      await expect(page.getByText(/device.*disabled|not yet implemented/i)).toBeVisible();
+      await expect(page.getByText('Device disabled: its switch port is blocked.')).toBeVisible();
+      expect(confirmations).toHaveLength(1);
+      expect(confirmations[0]).toMatch(/^Disable .*\? Its switch port is blocked/);
     });
 
     test('refresh attestation enqueues a collection instead of claiming a verdict (#428)', async ({ page }) => {
@@ -924,11 +890,11 @@ test.describe('Devices Management', () => {
 
       await openDetailPage(page, '/devices', '1');
 
-      // Click disable button
+      // Disable asks for confirmation before it sends POST .../disable.
+      page.on('dialog', (dialog) => void dialog.accept());
       await page.getByRole('button', { name: /disable/i }).click();
 
-      // Should show feedback message
-      await expect(page.getByText(/disabled|updated|success/i)).toBeVisible();
+      await expect(page.getByText('Device disabled: its switch port is blocked.')).toBeVisible();
     });
 
     test('should show empty attestation history message', async ({ page }) => {
@@ -3633,17 +3599,11 @@ test.describe('Device vTPM', () => {
       // Click view details
       await page.getByRole('menuitem', { name: /view details/i }).click();
 
-      // Wait for action to process
-      await page.waitForTimeout(500);
-
-      // Test passes if either:
-      // 1. Navigated to detail page
-      // 2. Menu closed (action was processed)
-      const currentUrl = page.url();
-      const navigatedToDetails = currentUrl.includes('/devices/vtpm/');
-      const menuClosed = await page.getByRole('menuitem', { name: /view details/i }).isVisible().catch(() => false) === false;
-
-      expect(navigatedToDetails || menuClosed).toBe(true);
+      // View Details opens the bundle's detail page with router.push.
+      await expect(page).toHaveURL(/\/devices\/vtpm\/vtpm-123\/?$/);
+      await expect(page.getByText('vTPM Information')).toBeVisible();
+      // The server's bundle read carries no hostname; the page names it by id.
+      await expect(page.getByRole('heading', { level: 1, name: 'vtpm-123' })).toBeVisible();
     });
 
     test('should navigate to seal data action', async ({ page }) => {
