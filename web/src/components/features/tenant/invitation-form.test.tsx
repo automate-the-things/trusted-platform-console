@@ -87,6 +87,18 @@ describe('InvitationForm', () => {
     expect(offered).toEqual(ROLES);
   });
 
+  it('picks the default role when the role list arrives, and keeps a picked role the new list still has', () => {
+    const { rerender } = render(<InvitationForm onSubmit={vi.fn()} roles={[]} rolesLoading />);
+    rerender(<InvitationForm onSubmit={vi.fn()} roles={ROLES} />);
+    const dialog = openDialog();
+    expect(roleSelect(dialog).value).toBe('user');
+    pickRole(dialog, 'auditor');
+    rerender(<InvitationForm onSubmit={vi.fn()} roles={[...ROLES]} />);
+    expect(roleSelect(screen.getByRole('dialog')).value).toBe('auditor');
+    rerender(<InvitationForm onSubmit={vi.fn()} roles={['custom-a', 'custom-b']} />);
+    expect(roleSelect(screen.getByRole('dialog')).value).toBe('custom-a');
+  });
+
   it('defaults to the first role when "user" is not listed', () => {
     render(<InvitationForm onSubmit={vi.fn()} roles={['custom-a']} />);
     const dialog = openDialog();
