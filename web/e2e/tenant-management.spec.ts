@@ -1050,9 +1050,12 @@ test.describe('Tenant Invitations', () => {
 
       await page.goto('/tenant/invitations');
 
-      // Check for count cards
-      await expect(page.getByText(/total invitations/i)).toBeVisible();
-      await expect(page.getByText(/pending/i).first()).toBeVisible();
+      // Each summary card shows its count; the accepted one counts in the total only
+      const cardCount = (title: string) =>
+        page.getByRole('heading', { name: title, exact: true }).locator('xpath=../..').locator('p');
+      await expect(cardCount('Total Invitations')).toHaveText('4');
+      await expect(cardCount('Pending')).toHaveText('2');
+      await expect(cardCount('Expired')).toHaveText('1');
     });
 
     test('should cancel an invitation', async ({ page }) => {
