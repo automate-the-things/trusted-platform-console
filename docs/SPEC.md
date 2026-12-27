@@ -1,6 +1,6 @@
 # trusted-platform-console: project specification
 
-> **Status: NORMATIVE** · Scope: trusted-platform-console · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: trusted-platform-console · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
 ## Purpose
