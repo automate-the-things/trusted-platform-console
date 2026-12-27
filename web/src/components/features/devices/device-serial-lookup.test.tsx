@@ -80,6 +80,29 @@ describe('DeviceSerialLookup', () => {
     expect(router.push).not.toHaveBeenCalled();
   });
 
+  it('shows a refused count as a visible failure, not a hidden one', async () => {
+    stubControlPlane(routes({ 'GET /api/v1/devices/count': refused(403, 'role viewer may not count devices') }));
+    render(withControlPlane(<DeviceSerialLookup />));
+
+    const failure = await screen.findByTestId('device-count-error');
+    expect(failure.textContent).toContain('role viewer may not count devices');
+    expect(screen.queryByTestId('device-count')).toBeNull();
+  });
+
+  it('shows a thrown count (lost connection) as a visible failure', async () => {
+    stubControlPlane(routes());
+    const answer = globalThis.fetch;
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(input instanceof Request ? input.url : String(input));
+      if (url.pathname === '/api/v1/devices/count') throw new TypeError('connection lost');
+      return answer(input, init);
+    });
+    render(withControlPlane(<DeviceSerialLookup />));
+
+    expect(await screen.findByTestId('device-count-error')).toBeDefined();
+    expect(screen.queryByTestId('device-count')).toBeNull();
+  });
+
   it('withholds Find and the count when the server does not offer them', async () => {
     const sent = stubControlPlane(routes({ 'GET /api/v1/capabilities': caps([COUNT_OP, FIND_OP]) }));
     render(withControlPlane(<DeviceSerialLookup />));

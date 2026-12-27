@@ -30,6 +30,7 @@ import { Gated } from "@/components/features/capabilities/gated";
 import { DeviceConfigLookup } from "@/components/features/devices/device-config-lookup";
 import { useCapabilities } from "@/hooks/use-capabilities";
 import { useApi, useDevice } from "@/hooks";
+import { isNotFound } from "@/lib/not-found";
 
 const OP_COUNT_DEVICES = "GET /api/v1/devices/count";
 const OP_COUNT_PROFILES = "GET /api/v1/device/profiles/count";
@@ -73,18 +74,6 @@ async function settle<T>(call: Promise<ApiResponse<unknown>>, key: "device" | "p
     if (isNotFound(err)) return { state: "not-found" };
     return { state: "failed", message: errorMessage(err) };
   }
-}
-
-/**
- * isNotFound reports whether an SDK error is a miss: the HTTP 404 status, or
- * the NOT_FOUND code when no status came with it. The message text never
- * decides, so a 500 or 503 whose message says "not found" stays a failure.
- */
-function isNotFound(err: unknown): boolean {
-  if (err === null || typeof err !== "object") return false;
-  const { status, code } = err as { status?: unknown; code?: unknown };
-  if (typeof status === "number") return status === 404;
-  return code === "NOT_FOUND";
 }
 
 function LookupResult<T>({
@@ -192,9 +181,11 @@ export default function DeviceLookupPage() {
 
   const { capability } = useCapabilities();
 
+  const serialSearchOn = capability(OP_DEVICE_SERIAL).enabled || capability(OP_PROFILE_SERIAL).enabled;
+
   const onFindSerial = async () => {
     const value = serial.trim();
-    if (!value) return;
+    if (!value || !serialSearchOn) return;
     setSerialBusy(true);
     const [d, p] = await Promise.all([
       capability(OP_DEVICE_SERIAL).enabled
@@ -258,12 +249,18 @@ export default function DeviceLookupPage() {
             <Label htmlFor="lookup-serial">Serial number</Label>
             <Input id="lookup-serial" value={serial} onChange={(e) => setSerial(e.target.value)} />
           </div>
-          <Gated op={OP_DEVICE_SERIAL}>
-            <Button onClick={onFindSerial} disabled={!serial.trim() || serialBusy}>
-              {serialBusy && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-              Find by serial
-            </Button>
-          </Gated>
+          {/* The serial search reads the device, the profile, or both; it is
+              usable while either read is offered and sends only those. */}
+          <Button
+            onClick={onFindSerial}
+            disabled={!serialSearchOn || !serial.trim() || serialBusy}
+            title={serialSearchOn ? undefined : capability(OP_DEVICE_SERIAL).reason}
+            data-capability-op={`${OP_DEVICE_SERIAL} | ${OP_PROFILE_SERIAL}`}
+            data-capability-enabled={serialSearchOn ? "true" : "false"}
+          >
+            {serialBusy && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+            Find by serial
+          </Button>
           <LookupResult
             testId="serial-device-result"
             lookup={serialDevice}

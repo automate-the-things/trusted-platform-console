@@ -67,24 +67,27 @@ export function SDNPortStateCard({ bridgeId, portId }: SDNPortStateCardProps) {
   // Null until a read answers, so Apply cannot send a guessed admin state.
   const [adminState, setAdminState] = useState<PortAdminState | null>(null);
 
-  const reload = useCallback(async () => {
-    try {
-      const res = await ops.getPort();
-      if (res.success && res.data) {
-        setPort(res.data.port);
-        // Only a reported up or down seeds the selector; an unspecified or
-        // other status stays unknown until the operator picks one.
-        const status = String(res.data.port?.status);
-        setAdminState(
-          status === 'PORT_STATUS_DOWN' ? 'down' : status === 'PORT_STATUS_UP' || status === 'PORT_STATUS_FORWARDING' ? 'up' : null,
-        );
-        setLoadError(null);
-      } else {
-        setLoadError(res.error?.message ?? 'Get port failed');
-      }
-    } catch (err) {
-      setLoadError(messageOf(err));
-    }
+  // Reads the port; the state is set only once it answers.
+  const reload = useCallback(() => {
+    const ask = async () => ops.getPort();
+    return ask()
+      .then((res) => {
+        if (res.success && res.data) {
+          setPort(res.data.port);
+          // Only a reported up or down seeds the selector; an unspecified or
+          // other status stays unknown until the operator picks one.
+          const status = String(res.data.port?.status);
+          setAdminState(
+            status === 'PORT_STATUS_DOWN' ? 'down' : status === 'PORT_STATUS_UP' || status === 'PORT_STATUS_FORWARDING' ? 'up' : null,
+          );
+          setLoadError(null);
+        } else {
+          setLoadError(res.error?.message ?? 'Get port failed');
+        }
+      })
+      .catch((err: unknown) => {
+        setLoadError(messageOf(err));
+      });
   }, [ops]);
 
   useEffect(() => {

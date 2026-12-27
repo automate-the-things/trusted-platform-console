@@ -18,6 +18,7 @@ import { Input } from '@/components/ui/input';
 import { Gated } from '@/components/features/capabilities/gated';
 import { useCapabilities } from '@/hooks/use-capabilities';
 import { useToast } from '@/hooks/use-toast';
+import { errorMessage } from '@/lib/backend-unavailable';
 
 export const DEVICE_COUNT_OP = 'GET /api/v1/devices/count';
 export const DEVICE_FIND_BY_SERIAL_OP = 'GET /api/v1/devices/serial/{serial}';
@@ -30,6 +31,9 @@ export function DeviceSerialLookup() {
   const countEnabled = capability(DEVICE_COUNT_OP).enabled;
 
   const [count, setCount] = useState<number | undefined>(undefined);
+  // A failed count is shown, never hidden: an operator must not read a
+  // missing count as "the server has none to report".
+  const [countError, setCountError] = useState<string | undefined>(undefined);
   const [serial, setSerial] = useState('');
   const [busy, setBusy] = useState(false);
 
@@ -39,10 +43,16 @@ export function DeviceSerialLookup() {
     deviceService
       .countDevices()
       .then((res) => {
-        if (live && res.success && res.data) setCount(res.data.count);
+        if (!live) return;
+        if (res.success && res.data) {
+          setCount(res.data.count);
+          setCountError(undefined);
+        } else {
+          setCountError(errorMessage(res.error, 'Failed to count devices'));
+        }
       })
-      .catch(() => {
-        // The count is informational; a failed read leaves it hidden.
+      .catch((error: unknown) => {
+        if (live) setCountError(errorMessage(error, 'Failed to count devices'));
       });
     return () => {
       live = false;
@@ -52,6 +62,8 @@ export function DeviceSerialLookup() {
   const trimmed = serial.trim();
 
   const lookUp = async () => {
+    // A disabled control can still run its handler; check the op here too.
+    if (!capability(DEVICE_FIND_BY_SERIAL_OP).enabled) return;
     setBusy(true);
     try {
       const res = await deviceService.findDeviceBySerial(trimmed);
@@ -67,7 +79,7 @@ export function DeviceSerialLookup() {
     } catch (error) {
       toast({
         title: 'Device lookup failed',
-        description: error instanceof Error ? error.message : String(error),
+        description: errorMessage(error, 'Device lookup failed'),
         variant: 'destructive',
       });
     } finally {
@@ -77,7 +89,14 @@ export function DeviceSerialLookup() {
 
   return (
     <div className="flex items-center gap-2" data-testid="device-serial-lookup">
-      {countEnabled && count !== undefined && <span data-testid="device-count">{count} devices</span>}
+      {countEnabled && count !== undefined && countError === undefined && (
+        <span data-testid="device-count">{count} devices</span>
+      )}
+      {countEnabled && countError !== undefined && (
+        <span data-testid="device-count-error" role="alert" className="text-sm text-destructive">
+          Device count unavailable: {countError}
+        </span>
+      )}
       <Input
         aria-label="Find by serial"
         placeholder="Serial number"

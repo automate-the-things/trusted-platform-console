@@ -718,36 +718,19 @@ test.describe('Devices Management', () => {
 
     test('should handle fetch devices error', async ({ page }) => {
       await mockDeviceApi(page, {
-        fetchError: { error: 'Failed to fetch devices', status: 500 },
+        fetchError: { error: 'device store unavailable', status: 500 },
       });
       await mockTenantApi(page);
 
       await page.goto('/devices');
 
-      // Wait for loading state to complete (either error or empty state)
-      await page.waitForTimeout(2000);
-
-      // Check for various error indicators:
-      // 1. Toast notification with error message
-      // 2. Alert role with error
-      // 3. Empty state with error indication
-      // 4. Generic error text in the page
-      const errorIndicator = page.getByRole('alert')
-        .or(page.getByText(/failed to fetch|error|could not load/i))
-        .or(page.locator('[data-sonner-toast]'))
-        .or(page.getByText(/no devices/i)); // Fallback to empty state
-
-      // If no error is shown, the page might show empty state instead
-      // This is acceptable behavior when the API returns an error
-      const visibleIndicator = await errorIndicator.first().isVisible().catch(() => false);
-
-      if (!visibleIndicator) {
-        // Check if page has moved past loading state
-        const loadingGone = await page.getByText(/loading devices/i).isVisible().catch(() => false);
-        // If loading is still shown after 2s with a 500 error, something is wrong with the mock
-        // Otherwise, page may just show empty state
-        expect(loadingGone).toBe(false);
-      }
+      // A failed read is said as a failure, with the server's message and
+      // Retry, never as an empty list.
+      const failure = page.getByTestId('devices-error');
+      await expect(failure).toBeVisible();
+      await expect(failure).toContainText('device store unavailable');
+      await expect(failure.getByRole('button', { name: /retry/i })).toBeVisible();
+      await expect(page.getByText(/no devices found/i)).toHaveCount(0);
     });
 
     test('should handle fetch device details error', async ({ page }) => {
@@ -3664,7 +3647,8 @@ test.describe('Device vTPM', () => {
       await expect(page).toHaveURL(/\/devices\/vtpm\/vtpm-seal\/?\?action=seal/);
     });
 
-    test('should show suspend info toast for active vTPM', async ({ page }) => {
+    test('should offer no suspend, resume or migrate action', async ({ page }) => {
+      // Suspend, Resume and Migrate have no server route: none is offered.
       const bundles = [
         createMockVTPMBundle({ id: 'vtpm-suspend', manifest: { hostname: 'suspend-vtpm' } }),
       ];
@@ -3677,37 +3661,11 @@ test.describe('Device vTPM', () => {
       // Wait for vTPM to load (use first() since hostname appears in both name and vmName columns)
       await expect(page.getByText('suspend-vtpm').first()).toBeVisible();
 
-      // Click on actions menu
       await page.getByRole('button', { name: /open menu/i }).click();
-
-      // Click suspend
-      await page.getByRole('menuitem', { name: /suspend/i }).click();
-
-      // Should show info toast about SDK limitation
-      await expect(page.getByText(/suspend operation not yet implemented/i)).toBeVisible();
-    });
-
-    test('should navigate to migrate action', async ({ page }) => {
-      const bundles = [
-        createMockVTPMBundle({ id: 'vtpm-migrate', manifest: { hostname: 'migrate-vtpm' } }),
-      ];
-
-      await mockVTPMApi(page, { initialBundles: bundles });
-      await mockTenantApi(page);
-
-      await page.goto('/devices/vtpm');
-
-      // Wait for vTPM to load (use first() since hostname appears in both name and vmName columns)
-      await expect(page.getByText('migrate-vtpm').first()).toBeVisible();
-
-      // Click on actions menu
-      await page.getByRole('button', { name: /open menu/i }).click();
-
-      // Click migrate
-      await page.getByRole('menuitem', { name: /migrate/i }).click();
-
-      // Should navigate to detail page with migrate action (allow optional trailing slash before query)
-      await expect(page).toHaveURL(/\/devices\/vtpm\/vtpm-migrate\/?\?action=migrate/);
+      await expect(page.getByRole('menuitem', { name: /delete/i })).toBeVisible();
+      for (const name of [/suspend/i, /resume/i, /migrate/i]) {
+        await expect(page.getByRole('menuitem', { name })).toHaveCount(0);
+      }
     });
 
     test('should delete vTPM with confirmation', async ({ page }) => {

@@ -33,6 +33,8 @@ import { DeviceForm } from '@/components/features/devices/device-form';
 import { DeviceSerialLookup } from '@/components/features/devices/device-serial-lookup';
 import { Gated } from '@/components/features/capabilities/gated';
 import { NotEnabled } from '@/components/features/capabilities/not-enabled';
+import { ReadErrorAlert } from '@/components/features/read-error-alert';
+import { errorMessage } from '@/lib/backend-unavailable';
 import { useToast } from '@/hooks/use-toast';
 import { useAttestation, useDevice, useApi } from '@/hooks';
 import { useCapabilities } from '@/hooks/use-capabilities';
@@ -45,6 +47,8 @@ import type { Device, DeviceFilters } from '@/types/device';
 // for a field the server sends as a string (#329, #378).
 import type { Device as SDKDevice } from 'trusted-platform-sdk';
 
+const PAGE_SIZE = 100;
+
 export default function DevicesPage() {
   const { toast } = useToast();
   const deviceService = useDevice();
@@ -54,32 +58,45 @@ export default function DevicesPage() {
   // #2033 slice 2: the list and every control follow the server's capabilities.
   const { loading: capsLoading, capability } = useCapabilities();
   const listCap = capability('GET /api/v1/devices');
+  // The server pages the list; the page and filters below apply to one page
+  // of PAGE_SIZE devices at a time.
+  const [page, setPage] = useState(1);
 
   // Use the SDK's useApi hook for data fetching
-  // The hook automatically refetches when filters change (via deps array)
+  // The hook automatically refetches when filters change (via deps array).
+  // A failed read keeps the last good answer in `data` and sets `error`; the
+  // SDK reports a refusal as `success:false` and a lost connection as a throw,
+  // and useApi turns both into `error`.
   const {
     data: devicesResponse,
+    error: devicesError,
     isLoading,
     refetch,
   } = useApi(
     () => deviceService.listDevices({
-      page: 1,
-      pageSize: 100,
+      page,
+      pageSize: PAGE_SIZE,
       // Note: The SDK may need filter parameters added to ListDevicesRequest
       // For now, we fetch all and filter client-side
     }),
-    [filters], // Refetch when filters change
+    [filters, page], // Refetch when filters or the page change
     {
       enabled: !capsLoading && listCap.enabled,
       onError: (err) => {
         toast({
           title: 'Error',
-          description: err.message || 'Failed to fetch devices',
+          description: errorMessage(err, 'Failed to fetch devices'),
           variant: 'destructive',
         });
       },
     }
   );
+  const pagination = devicesResponse?.pagination;
+  const shownPage = pagination?.page ?? page;
+  // Without paging fields in the answer, a full page means there may be more.
+  const hasNext = pagination?.totalPages !== undefined
+    ? shownPage < pagination.totalPages
+    : (devicesResponse?.devices?.length ?? 0) >= PAGE_SIZE;
 
   // Transform SDK Device to local Device type and apply client-side filters
   const devices: Device[] = useMemo(() => {
@@ -108,7 +125,9 @@ export default function DevicesPage() {
       return {
         id: String(device.id),
         name: device.serial || device.model || 'Unknown',
-        type: 'physical' as const, // SDK doesn't have device type yet
+        // The SDK device carries no type; every device this list reads is a
+        // physical one, so the type filter offers only that type.
+        type: 'physical' as const,
         // Status derives from lifecycle state + heartbeat freshness so
         // the status FILTER agrees with what the table renders.
         status: deriveDeviceStatus(anyDev.state ?? '', anyDev.last_heartbeat_at),
@@ -183,6 +202,7 @@ export default function DevicesPage() {
       ...prev,
       [key]: value || undefined,
     }));
+    setPage(1);
   };
 
   return (
@@ -238,7 +258,6 @@ export default function DevicesPage() {
             <SelectContent>
               <SelectItem value="all">All types</SelectItem>
               <SelectItem value="physical">Physical</SelectItem>
-              <SelectItem value="virtual">Virtual</SelectItem>
             </SelectContent>
           </Select>
           <Select
@@ -259,7 +278,10 @@ export default function DevicesPage() {
           {(filters.type || filters.status || filters.search) && (
             <Button
               variant="ghost"
-              onClick={() => setFilters({})}
+              onClick={() => {
+                setFilters({});
+                setPage(1);
+              }}
             >
               Clear filters
             </Button>
@@ -277,15 +299,56 @@ export default function DevicesPage() {
       ) : !listCap.enabled ? (
         <NotEnabled testId="devices-not-enabled" title="Devices" reason={listCap.reason} />
       ) : (
-        <DeviceTable
-          devices={devices}
-          onDeviceChange={() => {
-            refetch();
-            refetchReports();
-          }}
-          reports={reports}
-          reportsState={reportsState}
-        />
+        <>
+          {devicesError && (
+            <ReadErrorAlert
+              testId="devices-error"
+              title="Error loading devices"
+              error={devicesError}
+              fallback="Failed to fetch devices"
+              onRetry={() => refetch()}
+            />
+          )}
+          {/* A failed first read has no rows to show: the error stands alone
+              rather than an empty table saying "No devices found". */}
+          {(devicesResponse || !devicesError) && (
+            <>
+              <DeviceTable
+                devices={devices}
+                onDeviceChange={() => {
+                  refetch();
+                  refetchReports();
+                }}
+                reports={reports}
+                reportsState={reportsState}
+              />
+              {(shownPage > 1 || hasNext) && (
+                <div className="flex items-center justify-end gap-2" data-testid="devices-pager">
+                  <span className="text-sm text-muted-foreground">
+                    Page {shownPage}
+                    {pagination?.totalPages ? ` of ${pagination.totalPages}` : ''}
+                  </span>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={shownPage <= 1}
+                    onClick={() => setPage(shownPage - 1)}
+                  >
+                    Previous page
+                  </Button>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={!hasNext}
+                    onClick={() => setPage(shownPage + 1)}
+                  >
+                    Next page
+                  </Button>
+                </div>
+              )}
+            </>
+          )}
+        </>
       )}
     </div>
   );

@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 // #2033: every op served; the gate itself is device-detail-client.capability-gate.test.tsx.
@@ -117,6 +117,77 @@ describe('DeviceDetailPage Enable / Disable', () => {
     await renderPage();
 
     expect((screen.getByLabelText('Model') as HTMLInputElement).value).toBe('X10');
+  });
+});
+
+// #14: a failed read is said as a failure; "not found" only for a miss.
+describe('DeviceDetailPage read failures', () => {
+  afterEach(() => {
+    cleanup();
+    vi.unstubAllGlobals();
+  });
+
+  it('says "Device not found" for a 404 answer', async () => {
+    stubControlPlane({ [DEVICE_PATH]: refused(404, 'device 7 not found') });
+    render(withControlPlane(<DeviceDetailPage />));
+    expect(await screen.findByText('Device not found')).toBeDefined();
+    expect(screen.queryByTestId('device-error')).toBeNull();
+  });
+
+  it('shows a refused read as the server message with Retry, not "not found"', async () => {
+    const routes: Record<string, Answer> = { [DEVICE_PATH]: refused(403, 'role viewer may not read device 7') };
+    stubControlPlane(routes);
+    render(withControlPlane(<DeviceDetailPage />));
+    const failure = await screen.findByTestId('device-error');
+    expect(screen.getByTestId('device-error-message').textContent).toBe('role viewer may not read device 7');
+    expect(screen.queryByText('Device not found')).toBeNull();
+
+    routes[DEVICE_PATH] = storedDevice('active');
+    await act(async () => {
+      fireEvent.click(within(failure).getByRole('button', { name: /Retry/ }));
+    });
+    expect(await screen.findByRole('heading', { level: 1, name: 'node-07' })).toBeDefined();
+  });
+
+  it('shows a thrown read (lost connection) as an error with Retry, not "not found"', async () => {
+    stubControlPlane({ [DEVICE_PATH]: storedDevice('active') });
+    const answer = globalThis.fetch;
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(input instanceof Request ? input.url : String(input));
+      if (url.pathname === '/api/v1/devices/7') throw new TypeError('connection lost');
+      return answer(input, init);
+    });
+    render(withControlPlane(<DeviceDetailPage />));
+    const failure = await screen.findByTestId('device-error');
+    expect(within(failure).getByRole('button', { name: /Retry/ })).toBeDefined();
+    expect(screen.getByTestId('device-error-message').textContent).not.toBe('');
+    expect(screen.queryByText('Device not found')).toBeNull();
+  });
+
+  it('never shows "Invalid Date" on the Endorsement Key card', async () => {
+    stubControlPlane({
+      [DEVICE_PATH]: ok({ id: 7, serial: 'node-07', state: 'active', ek_cert: 'EKCERT', created_at: '2026-10-01T00:00:00Z' }),
+    });
+    await renderPage();
+    expect(screen.getByText('Endorsement Key')).toBeDefined();
+    expect(document.body.textContent).not.toContain('Invalid Date');
+    cleanup();
+
+    stubControlPlane({ [DEVICE_PATH]: ok({ id: 7, serial: 'node-07', state: 'active', ek_cert: 'EKCERT' }) });
+    await renderPage();
+    expect(screen.getByText('Endorsement Key')).toBeDefined();
+    expect(document.body.textContent).not.toContain('Invalid Date');
+  });
+
+  it('does not claim there are no attestation records or certificates it never read', async () => {
+    stubControlPlane({ [DEVICE_PATH]: storedDevice('active') });
+    await renderPage();
+    expect(screen.queryByText('No attestation records found')).toBeNull();
+    await act(async () => {
+      fireEvent.mouseDown(screen.getByRole('tab', { name: /Certificates/ }));
+    });
+    await waitFor(() => expect(screen.getByRole('tab', { name: /Certificates/ }).getAttribute('data-state')).toBe('active'));
+    expect(screen.queryByText('No certificates found')).toBeNull();
   });
 });
 

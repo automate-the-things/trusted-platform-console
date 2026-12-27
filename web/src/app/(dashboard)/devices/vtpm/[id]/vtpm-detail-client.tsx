@@ -12,7 +12,6 @@ import {
   ArrowLeft,
   Lock,
   Unlock,
-  RotateCcw,
   Trash2,
   FileText,
   Plus,
@@ -45,6 +44,8 @@ import { VTPMPCRDisplay } from '@/components/features/devices/vtpm-pcr';
 import { useToast } from '@/hooks/use-toast';
 import { useVTPM, useMutation } from '@/hooks';
 import type { VTPMDetail } from '@/types/device';
+import { errorMessage } from '@/lib/backend-unavailable';
+import { isNotFound } from '@/lib/not-found';
 
 // Capability ops (#2071): each read and control waits for the server to list it on.
 const GET_BUNDLE_OP = 'GET /api/v1/vtpm/bundles/{id}';
@@ -52,6 +53,7 @@ const VALIDATE_BUNDLE_OP = 'POST /api/v1/vtpm/bundles/{id}/validate';
 const BUNDLE_PATH_OP = 'GET /api/v1/vtpm/bundles/{id}/path';
 const TPM_SOCKET_PATH_OP = 'GET /api/v1/vtpm/bundles/{id}/tpm-socket';
 const NVRAM_PATH_OP = 'GET /api/v1/vtpm/bundles/{id}/nvram';
+const DELETE_BUNDLE_OP = 'DELETE /api/v1/vtpm/bundles/{id}';
 
 type PathKey = 'bundle' | 'tpm-socket' | 'nvram';
 
@@ -78,6 +80,9 @@ export default function VTPMDetailPage() {
 
   const [vtpm, setVTPM] = useState<VTPMDetail | null>(null);
   const [isLoading, setIsLoading] = useState(true);
+  const [readError, setReadError] = useState<string | undefined>(undefined);
+  const [missing, setMissing] = useState(false);
+  const [reloadKey, setReloadKey] = useState(0);
   const [isSealDialogOpen, setIsSealDialogOpen] = useState(action === 'seal');
   const [isUnsealDialogOpen, setIsUnsealDialogOpen] = useState(false);
   const [unsealedData] = useState<string | null>(null);
@@ -102,6 +107,8 @@ export default function VTPMDetailPage() {
 
   // The read waits for the server to list GetBundle on (#2071); with the op
   // off the page shows its reason, not the loading state.
+  // A not-found answer is "vTPM not found"; any other refusal or a thrown
+  // read is a failure with the server's message and Retry.
   useEffect(() => {
     if (!vtpmId || capsLoading || !getCap.enabled) return;
     let cancelled = false;
@@ -109,8 +116,13 @@ export default function VTPMDetailPage() {
       .getBundle(vtpmId)
       .then((response) => {
         if (cancelled) return;
-        if (!response.data) {
-          throw new Error('Failed to fetch vTPM');
+        if (response.error !== undefined || !response.data) {
+          if (isNotFound(response.error)) {
+            setMissing(true);
+            return;
+          }
+          setReadError(errorMessage(response.error, 'The server returned no vTPM'));
+          return;
         }
         // The REST payload carries the VTPMDetail fields, which differ from
         // the SDK/proto declaration of the bundle (#445).
@@ -125,11 +137,11 @@ export default function VTPMDetailPage() {
       })
       .catch((error: unknown) => {
         if (cancelled) return;
-        toast({
-          title: 'Error',
-          description: error instanceof Error ? error.message : 'Failed to fetch vTPM',
-          variant: 'destructive',
-        });
+        if (isNotFound(error)) {
+          setMissing(true);
+          return;
+        }
+        setReadError(errorMessage(error, 'Failed to fetch vTPM'));
       })
       .finally(() => {
         if (!cancelled) setIsLoading(false);
@@ -138,7 +150,7 @@ export default function VTPMDetailPage() {
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [vtpmId, capsLoading, getCap.enabled]);
+  }, [vtpmId, capsLoading, getCap.enabled, reloadKey]);
 
   // Each path read runs only when its own op is on.
   useEffect(() => {
@@ -184,18 +196,30 @@ export default function VTPMDetailPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [vtpmId, capsLoading, vtpm !== null, pathEnabledKey]);
 
+  const retryRead = () => {
+    setIsLoading(true);
+    setReadError(undefined);
+    setMissing(false);
+    setReloadKey((k) => k + 1);
+  };
+
   const handleValidate = async () => {
     setIsValidating(true);
     try {
       const response = await vtpmService.validateBundle(vtpmId);
-      if (!response.data) {
-        throw new Error('Failed to validate vTPM bundle');
+      if (response.error !== undefined || !response.data) {
+        toast({
+          title: 'Error',
+          description: errorMessage(response.error, 'Failed to validate vTPM bundle'),
+          variant: 'destructive',
+        });
+        return;
       }
       setValidation({ valid: Boolean(response.data.valid), errors: response.data.errors ?? [] });
     } catch (error) {
       toast({
         title: 'Error',
-        description: error instanceof Error ? error.message : 'Failed to validate vTPM bundle',
+        description: errorMessage(error, 'Failed to validate vTPM bundle'),
         variant: 'destructive',
       });
     } finally {
@@ -219,26 +243,12 @@ export default function VTPMDetailPage() {
       onError: (error) => {
         toast({
           title: 'Error',
-          description: error.message || 'Failed to delete vTPM',
+          description: errorMessage(error, 'Failed to delete vTPM'),
           variant: 'destructive',
         });
       },
     }
   );
-
-  const handleReset = async () => {
-    if (!vtpm) return;
-
-    if (!confirm(`Are you sure you want to reset vTPM ${vtpm.name}? This will clear all state.`)) {
-      return;
-    }
-
-    toast({
-      title: 'Info',
-      description: 'Reset operation not yet implemented in SDK',
-      variant: 'default',
-    });
-  };
 
   const handleDelete = async () => {
     if (!vtpm) return;
@@ -333,7 +343,25 @@ export default function VTPMDetailPage() {
     );
   }
 
-  if (!vtpm) {
+  if (readError !== undefined) {
+    return (
+      <div role="alert" className="flex flex-col items-center justify-center py-12">
+        <p className="text-lg font-medium">Could not load the vTPM</p>
+        <p className="mt-2 text-sm text-muted-foreground">{readError}</p>
+        <div className="mt-4 flex gap-2">
+          <Button variant="outline" onClick={retryRead}>
+            Retry
+          </Button>
+          <Button onClick={() => router.push('/devices/vtpm')}>
+            <ArrowLeft className="mr-2 h-4 w-4" />
+            Back to vTPM List
+          </Button>
+        </div>
+      </div>
+    );
+  }
+
+  if (missing || !vtpm) {
     return (
       <div className="flex flex-col items-center justify-center py-12">
         <p className="text-lg font-medium">vTPM not found</p>
@@ -370,14 +398,15 @@ export default function VTPMDetailPage() {
               Validate
             </Button>
           </Gated>
-          <Button variant="outline" onClick={handleReset}>
-            <RotateCcw className="mr-2 h-4 w-4" />
-            Reset
-          </Button>
-          <Button variant="destructive" onClick={handleDelete}>
-            <Trash2 className="mr-2 h-4 w-4" />
-            Delete
-          </Button>
+          {/* Reset makes no server call, and Migrate, Suspend and Resume have
+              no server route: none is offered. Delete waits for the server
+              to offer it and shows its reason otherwise. */}
+          <Gated op={DELETE_BUNDLE_OP}>
+            <Button variant="destructive" onClick={handleDelete}>
+              <Trash2 className="mr-2 h-4 w-4" />
+              Delete
+            </Button>
+          </Gated>
         </div>
       </div>
 

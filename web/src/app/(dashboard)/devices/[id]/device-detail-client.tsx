@@ -33,6 +33,9 @@ import { DeviceActivateCard } from '@/components/features/devices/device-activat
 import { Gated } from '@/components/features/capabilities/gated';
 import { NotEnabled } from '@/components/features/capabilities/not-enabled';
 import { useToast } from '@/hooks/use-toast';
+import { ReadErrorAlert } from '@/components/features/read-error-alert';
+import { errorMessage } from '@/lib/backend-unavailable';
+import { isNotFound } from '@/lib/not-found';
 import { useDevice, useMutation } from '@/hooks';
 import { useCapabilities } from '@/hooks/use-capabilities';
 import { useDeviceToggle } from '@/hooks/use-device-toggle';
@@ -71,6 +74,10 @@ export default function DeviceDetailPage() {
 
   const [device, setDevice] = useState<DeviceDetail | null>(null);
   const [isLoading, setIsLoading] = useState(true);
+  // The last read's failure. The SDK reports a refusal as `success:false`
+  // with a plain-object `error` and a lost connection as a throw; both land
+  // here, and only a not-found answer reads as "Device not found".
+  const [loadError, setLoadError] = useState<unknown>(null);
 
   const fetchDevice = async () => {
     setIsLoading(true);
@@ -80,13 +87,15 @@ export default function DeviceDetailPage() {
 
       if (response.data) {
         setDevice(normalizeDevice(response.data as unknown as DeviceWire));
+        setLoadError(null);
       } else {
-        throw new Error('Failed to fetch device');
+        throw response.error ?? { message: 'Failed to fetch device' };
       }
     } catch (error) {
+      setLoadError(error ?? { message: 'Failed to fetch device' });
       toast({
         title: 'Error',
-        description: error instanceof Error ? error.message : 'Failed to fetch device',
+        description: errorMessage(error, 'Failed to fetch device'),
         variant: 'destructive',
       });
     } finally {
@@ -152,13 +161,13 @@ export default function DeviceDetailPage() {
         id: `${raw.id}-ek`,
         keyType: 'RSA',
         publicKey: ekCert,
-        created_at: createdAt || new Date().toISOString(),
+        // The device's registration time stands in for the key's: the EK
+        // was read at enrollment. No time on record shows as "Not recorded".
+        createdAt: createdAt || '',
       } : undefined,
       // Attestation history + per-device certificate list are populated
-      // by separate endpoints (not yet wired into the WebUI), so leave
-      // empty rather than dropping invented rows in.
-      attestationHistory: [],
-      certificates: [],
+      // by separate endpoints this page does not read, so they stay unset
+      // and the tabs say so rather than claiming there are none.
       // Carry through the raw enrollment blobs in case downstream
       // components need them. The cast widens DeviceDetail without DeviceDetail without
       // touching its declared shape; the local type is permissive enough
@@ -280,6 +289,24 @@ export default function DeviceDetailPage() {
     );
   }
 
+  if (!device && loadError && !isNotFound(loadError)) {
+    return (
+      <div className="space-y-4 py-12">
+        <ReadErrorAlert
+          testId="device-error"
+          title="Error loading device"
+          error={loadError}
+          fallback="Failed to fetch device"
+          onRetry={() => fetchDevice()}
+        />
+        <Button onClick={() => router.push('/devices')}>
+          <ArrowLeft className="mr-2 h-4 w-4" />
+          Back to Devices
+        </Button>
+      </div>
+    );
+  }
+
   if (!device) {
     return (
       <div className="flex flex-col items-center justify-center py-12">
@@ -375,7 +402,9 @@ export default function DeviceDetailPage() {
               </div>
               <div>
                 <dt className="text-sm font-medium text-muted-foreground">Created</dt>
-                <dd className="mt-1 text-sm">{formatDate(device.endorsementKey.createdAt)}</dd>
+                <dd className="mt-1 text-sm">
+                  {device.endorsementKey.createdAt ? formatDate(device.endorsementKey.createdAt) : 'Not recorded'}
+                </dd>
               </div>
               <div className="sm:col-span-2">
                 <dt className="text-sm font-medium text-muted-foreground">Public Key</dt>
@@ -428,7 +457,13 @@ export default function DeviceDetailPage() {
                     </TableRow>
                   </TableHeader>
                   <TableBody>
-                    {(device.attestationHistory || []).length === 0 ? (
+                    {device.attestationHistory === undefined ? (
+                      <TableRow>
+                        <TableCell colSpan={4} className="text-center text-muted-foreground" data-testid="attestation-history-not-read">
+                          This page does not read attestation records. The attestation report above shows the latest verdict.
+                        </TableCell>
+                      </TableRow>
+                    ) : device.attestationHistory.length === 0 ? (
                       <TableRow>
                         <TableCell colSpan={4} className="text-center text-muted-foreground">
                           No attestation records found
@@ -482,7 +517,13 @@ export default function DeviceDetailPage() {
                     </TableRow>
                   </TableHeader>
                   <TableBody>
-                    {(device.certificates || []).length === 0 ? (
+                    {device.certificates === undefined ? (
+                      <TableRow>
+                        <TableCell colSpan={5} className="text-center text-muted-foreground" data-testid="certificates-not-read">
+                          This page does not read the device&apos;s certificates.
+                        </TableCell>
+                      </TableRow>
+                    ) : device.certificates.length === 0 ? (
                       <TableRow>
                         <TableCell colSpan={5} className="text-center text-muted-foreground">
                           No certificates found

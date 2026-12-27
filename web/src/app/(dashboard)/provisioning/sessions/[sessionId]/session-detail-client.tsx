@@ -9,7 +9,7 @@
  * create a profile or create a fully custom profile directly.
  */
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useRouter, useParams, usePathname } from 'next/navigation';
 import { resolveDynamicId } from '@/utils/dynamic-route';
 import {
@@ -49,6 +49,14 @@ import type {
 } from 'trusted-platform-sdk';
 import { profileOverrides } from '@/lib/device-profile-networks';
 import { ASSIGNABLE_DEVICE_ROLES, deviceRoleLabel, toDeviceRole } from '@/lib/device-role';
+import { ReadErrorAlert } from '@/components/features/read-error-alert';
+import { errorMessage } from '@/lib/backend-unavailable';
+import { isNotFound } from '@/lib/not-found';
+
+const TEMPLATES_OP = 'GET /api/v1/device/templates';
+const FULFIL_OP = 'POST /api/v1/provisioning/sessions/{sessionID}/fulfill';
+// #14: the page re-reads the session so a change appears without a reload.
+const POLL_INTERVAL_MS = 10_000;
 
 // ============================================================================
 // Helper Functions
@@ -150,11 +158,29 @@ export default function SessionDetailClient() {
   const [profileEkSerial, setProfileEkSerial] = useState('');
   const [profileMacAddress, setProfileMacAddress] = useState('');
 
-  const { templates, isLoading: templatesLoading } = useDeviceTemplates();
-
   // #2046: the page reads the session only when the server offers GetSession.
   const { loading: capsLoading, capability } = useCapabilities();
   const readCap = capability('GET /api/v1/provisioning/sessions/{sessionID}');
+  const readOn = !capsLoading && readCap.enabled;
+
+  // #14: templates are read only when the server offers the list, and a failed
+  // read is shown as one, not as "no templates".
+  const templatesCap = capability(TEMPLATES_OP);
+  const templatesOn = !capsLoading && templatesCap.enabled;
+  const {
+    templates,
+    isLoading: templatesLoading,
+    error: templatesError,
+    refetch: refetchTemplates,
+  } = useDeviceTemplates(undefined, undefined, { enabled: templatesOn });
+
+  // #14: the form takes the device's identifiers from the first read only, so
+  // a later refresh does not overwrite what the operator typed.
+  const formSeeded = useRef(false);
+  // #14: a profile created for this session whose fulfilment was refused; a
+  // retry fulfils with it instead of creating a second profile.
+  const templateCreated = useRef<Awaited<ReturnType<typeof deviceService.createProfileFromTemplate>> | null>(null);
+  const customCreated = useRef<Awaited<ReturnType<typeof deviceService.createProfile>> | null>(null);
 
   const {
     data: session,
@@ -165,13 +191,16 @@ export default function SessionDetailClient() {
     () => deviceService.getProvisioningSession(sessionId),
     [sessionId],
     {
-      enabled: !capsLoading && readCap.enabled,
+      enabled: readOn,
       onSuccess: (data) => {
         if (data) {
-          setTemplateEkSerial(data.ek_serial ?? '');
-          setTemplateMacAddress(data.mac_address ?? '');
-          setProfileEkSerial(data.ek_serial ?? '');
-          setProfileMacAddress(data.mac_address ?? '');
+          if (!formSeeded.current) {
+            formSeeded.current = true;
+            setTemplateEkSerial(data.ek_serial ?? '');
+            setTemplateMacAddress(data.mac_address ?? '');
+            setProfileEkSerial(data.ek_serial ?? '');
+            setProfileMacAddress(data.mac_address ?? '');
+          }
           if (data.fulfilled) {
             setIsFulfilled(true);
           }
@@ -180,7 +209,7 @@ export default function SessionDetailClient() {
       onError: (err) => {
         toast({
           title: 'Error loading session',
-          description: err.message,
+          description: errorMessage(err, 'The session could not be read.'),
           variant: 'destructive',
         });
       },
@@ -191,9 +220,12 @@ export default function SessionDetailClient() {
   // with it; a refused fulfilment fails the mutation.
   const createFromTemplateMutation = useMutation(
     async (request: CreateProfileFromTemplateRequest) => {
-      const profileResponse = await deviceService.createProfileFromTemplate(request);
+      const profileResponse =
+        templateCreated.current ?? (await deviceService.createProfileFromTemplate(request));
       if (profileResponse.error !== undefined) return profileResponse;
+      if (profileResponse.data?.id) templateCreated.current = profileResponse;
       await fulfilSession(deviceService, sessionId, profileResponse.data?.id);
+      templateCreated.current = null;
       return profileResponse;
     },
     {
@@ -210,7 +242,7 @@ export default function SessionDetailClient() {
       onError: (err) => {
         toast({
           title: 'Error provisioning device',
-          description: err.message,
+          description: errorMessage(err, 'The device was not provisioned.'),
           variant: 'destructive',
         });
       },
@@ -221,9 +253,11 @@ export default function SessionDetailClient() {
   // refused fulfilment fails the mutation.
   const createCustomProfileMutation = useMutation(
     async (request: CreateProfileRequest) => {
-      const profileResponse = await deviceService.createProfile(request);
+      const profileResponse = customCreated.current ?? (await deviceService.createProfile(request));
       if (profileResponse.error !== undefined) return profileResponse;
+      if (profileResponse.data?.profile?.id) customCreated.current = profileResponse;
       await fulfilSession(deviceService, sessionId, profileResponse.data?.profile?.id);
+      customCreated.current = null;
       return profileResponse;
     },
     {
@@ -240,7 +274,7 @@ export default function SessionDetailClient() {
       onError: (err) => {
         toast({
           title: 'Error creating profile',
-          description: err.message,
+          description: errorMessage(err, 'The profile was not created.'),
           variant: 'destructive',
         });
       },
@@ -257,8 +291,22 @@ export default function SessionDetailClient() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isFulfilled, sessionFulfilled]);
 
+  // #14: re-read the session every 10 seconds while it is offered and not yet
+  // provisioned; the interval stops when the page closes.
+  useEffect(() => {
+    if (!readOn || isFulfilled) return;
+    const interval = setInterval(() => {
+      refetch();
+    }, POLL_INTERVAL_MS);
+    return () => clearInterval(interval);
+  }, [readOn, isFulfilled, refetch]);
+
+  const fulfilOn = capability(FULFIL_OP).enabled;
+
   const handleCreateFromTemplate = (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    // A disabled button can still submit the form, so check the capability too.
+    if (!fulfilOn) return;
     if (!selectedTemplateId) {
       toast({
         title: 'No template selected',
@@ -280,6 +328,7 @@ export default function SessionDetailClient() {
 
   const handleCreateCustomProfile = (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (!fulfilOn) return;
     createCustomProfileMutation.mutate({
       profile: {
         name: profileName,
@@ -310,41 +359,7 @@ export default function SessionDetailClient() {
     );
   }
 
-  if (capsLoading || sessionLoading) {
-    return (
-      <div className="flex items-center justify-center py-24">
-        <div className="text-center">
-          <Loader2 className="h-8 w-8 animate-spin mx-auto" />
-          <p className="mt-2 text-sm text-muted-foreground">Loading session...</p>
-        </div>
-      </div>
-    );
-  }
-
-  if (sessionError || !session) {
-    return (
-      <div className="flex flex-col gap-6">
-        <Button
-          variant="ghost"
-          className="w-fit"
-          onClick={() => router.push('/provisioning/sessions')}
-        >
-          <ArrowLeft className="mr-2 h-4 w-4" />
-          Back to Sessions
-        </Button>
-        <Alert variant="destructive">
-          <AlertCircle className="h-4 w-4" />
-          <AlertTitle>Session Not Found</AlertTitle>
-          <AlertDescription>
-            {sessionError?.message ?? 'This provisioning session could not be found or has expired.'}
-          </AlertDescription>
-        </Alert>
-      </div>
-    );
-  }
-
-  const status = getSessionStatus(session.fulfilled, session.expires_at);
-
+  // #14: a provisioned device stays provisioned even if a later read fails.
   if (isFulfilled) {
     return (
       <div className="flex flex-col gap-6 max-w-lg mx-auto">
@@ -380,6 +395,67 @@ export default function SessionDetailClient() {
     );
   }
 
+  // A refresh keeps the page (and what was typed) on screen; only the first
+  // read shows the loader.
+  if (capsLoading || (sessionLoading && !session)) {
+    return (
+      <div className="flex items-center justify-center py-24">
+        <div className="text-center">
+          <Loader2 className="h-8 w-8 animate-spin mx-auto" />
+          <p className="mt-2 text-sm text-muted-foreground">Loading session...</p>
+        </div>
+      </div>
+    );
+  }
+
+  // #14: "Session Not Found" only for a not-found answer; any other failure
+  // shows the server's message with Retry.
+  if (!session && sessionError && !isNotFound(sessionError)) {
+    return (
+      <div className="flex flex-col gap-6">
+        <Button
+          variant="ghost"
+          className="w-fit"
+          onClick={() => router.push('/provisioning/sessions')}
+        >
+          <ArrowLeft className="mr-2 h-4 w-4" />
+          Back to Sessions
+        </Button>
+        <ReadErrorAlert
+          testId="session-error"
+          title="Error Loading Session"
+          error={sessionError}
+          fallback="The provisioning session could not be read."
+          onRetry={() => refetch()}
+        />
+      </div>
+    );
+  }
+
+  if (!session) {
+    return (
+      <div className="flex flex-col gap-6">
+        <Button
+          variant="ghost"
+          className="w-fit"
+          onClick={() => router.push('/provisioning/sessions')}
+        >
+          <ArrowLeft className="mr-2 h-4 w-4" />
+          Back to Sessions
+        </Button>
+        <Alert variant="destructive">
+          <AlertCircle className="h-4 w-4" />
+          <AlertTitle>Session Not Found</AlertTitle>
+          <AlertDescription>
+            This provisioning session could not be found or has expired.
+          </AlertDescription>
+        </Alert>
+      </div>
+    );
+  }
+
+  const status = getSessionStatus(session.fulfilled, session.expires_at);
+
   return (
     <div className="flex flex-col gap-6 max-w-2xl">
       {/* Back navigation */}
@@ -400,6 +476,17 @@ export default function SessionDetailClient() {
         </div>
         {getStatusBadge(status)}
       </div>
+
+      {/* #14: a failed refresh keeps the session already read, with the error above it. */}
+      {sessionError && (
+        <ReadErrorAlert
+          testId="session-error"
+          title="Error Refreshing Session"
+          error={sessionError}
+          fallback="The provisioning session could not be read."
+          onRetry={() => refetch()}
+        />
+      )}
 
       {/* Session Info */}
       <Card>
@@ -488,7 +575,22 @@ export default function SessionDetailClient() {
                   <form onSubmit={handleCreateFromTemplate} className="grid gap-4">
                     <div className="grid gap-2">
                       <Label>Template</Label>
-                      {templatesLoading ? (
+                      {!capsLoading && !templatesCap.enabled ? (
+                        <p
+                          className="text-sm text-muted-foreground"
+                          data-testid="session-templates-not-enabled"
+                        >
+                          Templates are not offered on this server: {templatesCap.reason ?? 'not offered'}
+                        </p>
+                      ) : templatesError ? (
+                        <ReadErrorAlert
+                          testId="session-templates-error"
+                          title="Error Loading Templates"
+                          error={templatesError}
+                          fallback="The templates could not be read."
+                          onRetry={() => refetchTemplates()}
+                        />
+                      ) : capsLoading || templatesLoading ? (
                         <div className="flex items-center gap-2 text-sm text-muted-foreground">
                           <Loader2 className="h-4 w-4 animate-spin" />
                           Loading templates...

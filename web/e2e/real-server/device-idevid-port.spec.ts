@@ -253,9 +253,11 @@ test.describe('Device IDevID, real server', () => {
       await expect(dialog.getByText('Curve', { exact: true })).toBeVisible();
       await expect(dialog.getByText('Key Size (bits)', { exact: true })).toHaveCount(0);
       await dialog.getByRole('combobox').nth(2).click();
-      for (const o of ['P-256 (NIST)', 'P-384 (NIST)', 'P-521 (NIST)']) {
+      // The SDK's DeviceKeyAlgorithm takes P-256 and P-384 only.
+      for (const o of ['P-256 (NIST)', 'P-384 (NIST)']) {
         await expect(page.getByRole('option', { name: o })).toBeVisible();
       }
+      await expect(page.getByRole('option', { name: 'P-521 (NIST)' })).toHaveCount(0);
     });
 
     test('should close dialog on escape key', async ({ adminPage: page }) => {

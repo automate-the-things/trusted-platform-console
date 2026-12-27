@@ -36,6 +36,7 @@ import {
 import { Gated } from '@/components/features/capabilities/gated';
 import { useCapabilities } from '@/hooks/use-capabilities';
 import { useToast } from '@/hooks/use-toast';
+import { errorMessage } from '@/lib/backend-unavailable';
 import { useAttestation, useDevice, useMutation } from '@/hooks';
 import type { DeviceReport } from 'trusted-platform-sdk';
 import { clockBadge, freshnessBadge, verdictBadge, type FleetReportsState } from '@/lib/attestation-report';
@@ -49,6 +50,7 @@ import {
 import type { Device } from '@/types/device';
 
 const DELETE_DEVICE_OP = 'DELETE /api/v1/devices/{id:[0-9]+}';
+const REFRESH_REPORT_OP = 'POST /api/v1/attestation/reports/{device_id}/refresh';
 const ENABLE_DEVICE_OP = 'POST /api/v1/devices/{id:[0-9]+}/enable';
 const DISABLE_DEVICE_OP = 'POST /api/v1/devices/{id:[0-9]+}/disable';
 
@@ -96,7 +98,7 @@ export function DeviceTable({ devices, onDeviceChange, reports, reportsState = '
         onDeviceChange?.();
       },
       onError: (error) => {
-        toast({ title: 'Refresh failed', description: error.message, variant: 'destructive' });
+        toast({ title: 'Refresh failed', description: errorMessage(error, 'Failed to refresh attestation'), variant: 'destructive' });
       },
     }
   );
@@ -136,7 +138,8 @@ export function DeviceTable({ devices, onDeviceChange, reports, reportsState = '
       onError: (error) => {
         toast({
           title: 'Error',
-          description: error instanceof Error ? error.message : 'Failed to delete device',
+          // An SDK error is a plain object, so its message is read off it.
+          description: errorMessage(error, 'Failed to delete device'),
           variant: 'destructive',
         });
       },
@@ -151,6 +154,8 @@ export function DeviceTable({ devices, onDeviceChange, reports, reportsState = '
     setLoadingId(device.id);
     try {
       await deleteMutation.mutateAsync(device.id);
+    } catch {
+      // onError has already shown the refusal; the row stays as it was.
     } finally {
       setLoadingId(null);
     }
@@ -290,14 +295,18 @@ export function DeviceTable({ devices, onDeviceChange, reports, reportsState = '
                         View Details
                       </DropdownMenuItem>
                       {device.tpm && (
-                        <DropdownMenuItem
-                          disabled={reportsState === 'not-configured' || refreshMutation.isLoading}
-                          title="Enqueue an out-of-cycle collection; the verdict arrives when the collector has attested the device"
-                          onClick={() => refreshMutation.mutate(device.id)}
-                        >
-                          <Shield className="mr-2 h-4 w-4" />
-                          Refresh attestation
-                        </DropdownMenuItem>
+                        <Gated op={REFRESH_REPORT_OP}>
+                          <DropdownMenuItem
+                            disabled={reportsState === 'not-configured' || refreshMutation.isLoading}
+                            title="Enqueue an out-of-cycle collection; the verdict arrives when the collector has attested the device"
+                            onClick={() => {
+                              if (capability(REFRESH_REPORT_OP).enabled) refreshMutation.mutate(device.id);
+                            }}
+                          >
+                            <Shield className="mr-2 h-4 w-4" />
+                            Refresh attestation
+                          </DropdownMenuItem>
+                        </Gated>
                       )}
                       <DeviceToggleItem
                         toggle={deviceToggle(device.state)}

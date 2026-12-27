@@ -32,9 +32,66 @@ import { useVTPM, useApi, useToast } from '@/hooks';
 import { Gated } from '@/components/features/capabilities/gated';
 import { useCapabilities } from '@/hooks/use-capabilities';
 import type { VTPM, VTPMFilters } from '@/types/device';
+import { errorMessage } from '@/lib/backend-unavailable';
 import { VTPMImportDialog } from './vtpm-import-dialog';
 
 const IMPORT_OP = 'POST /api/v1/vtpm/bundles/import';
+
+const PAGE_SIZE = 100;
+
+type VTPMService = ReturnType<typeof useVTPM>;
+type ListAnswer = Awaited<ReturnType<VTPMService['listBundles']>>;
+type Bundle = NonNullable<ListAnswer['data']>['bundles'][number];
+
+/**
+ * listAllBundles reads the list a page at a time, with the request's limit
+ * and offset, until a short page, the answer's total, or a page that brings
+ * no new bundle (a server that ignores the offset). A refused page is the
+ * answer; a thrown page throws.
+ */
+async function listAllBundles(service: VTPMService): Promise<ListAnswer> {
+  const bundles: Bundle[] = [];
+  const seen = new Set<string>();
+  let offset = 0;
+  for (;;) {
+    const answer = await service.listBundles({ options: { limit: PAGE_SIZE, offset } });
+    if (answer.error !== undefined || answer.data === undefined) return answer;
+    const page = answer.data.bundles ?? [];
+    const fresh = page.filter((b) => !seen.has(b.id));
+    for (const b of fresh) {
+      seen.add(b.id);
+      bundles.push(b);
+    }
+    offset += page.length;
+    const total = answer.data.total;
+    const done =
+      page.length < PAGE_SIZE ||
+      fresh.length === 0 ||
+      (typeof total === 'number' && total > 0 && offset >= total);
+    if (done) {
+      return { ...answer, data: { ...answer.data, bundles, total: bundles.length } };
+    }
+  }
+}
+
+function ListError({ error, onRetry }: { error: unknown; onRetry: () => void }) {
+  return (
+    <div
+      role="alert"
+      className="flex items-center justify-between gap-4 rounded-lg border border-destructive/50 bg-destructive/10 p-4"
+    >
+      <div>
+        <div className="font-medium">Could not load vTPM instances</div>
+        <p className="text-sm text-muted-foreground mt-1">
+          {errorMessage(error, 'The server did not answer')}
+        </p>
+      </div>
+      <Button variant="outline" onClick={onRetry}>
+        Retry
+      </Button>
+    </div>
+  );
+}
 
 export default function VTPMPage() {
   const { toast } = useToast();
@@ -47,24 +104,23 @@ export default function VTPMPage() {
   // #2071: the import control is rendered only when the server enables it.
   const importCap = capability(IMPORT_OP);
 
-  // Fetch vTPM bundles using SDK
+  // Every page of the list, read with the SDK's limit and offset. A refusal
+  // comes back as the answer's error and a lost connection throws: both
+  // reach useApi's error.
   const {
     data: bundlesData,
+    error: listError,
     isLoading,
     refetch: fetchVTPMs,
   } = useApi(
-    () => vtpm.listBundles({
-      options: {
-        limit: 100,
-      },
-    }),
+    () => listAllBundles(vtpm),
     [filters.state, filters.vmId, filters.search],
     {
       enabled: !capsLoading && listCap.enabled,
       onError: (err) => {
         toast({
           title: 'Error',
-          description: err.message,
+          description: errorMessage(err, 'Failed to load vTPM instances'),
           variant: 'destructive',
         });
       },
@@ -85,7 +141,9 @@ export default function VTPMPage() {
         vmId: bundle.id,
         vmName: hostname,
         tpmVersion: '2.0',
-        createdAt: bundle.createdAt || new Date().toISOString(),
+        // A bundle without a creation date shows it as unknown (the table
+        // renders an empty date so), never as the time of the read.
+        createdAt: bundle.createdAt || '',
         updatedAt: bundle.createdAt,
         ekCertificate: bundle.manifest?.ekCertificate ? JSON.stringify(bundle.manifest.ekCertificate) : undefined,
         aikCertificate: undefined,
@@ -195,10 +253,9 @@ export default function VTPMPage() {
             </SelectTrigger>
             <SelectContent>
               <SelectItem value="all">All states</SelectItem>
+              {/* Every row is active: no source says a bundle is sealed,
+                  migrating or suspended, so only Active is offered. */}
               <SelectItem value="active">Active</SelectItem>
-              <SelectItem value="sealed">Sealed</SelectItem>
-              <SelectItem value="migrating">Migrating</SelectItem>
-              <SelectItem value="suspended">Suspended</SelectItem>
             </SelectContent>
           </Select>
           <Input
@@ -230,8 +287,13 @@ export default function VTPMPage() {
           <div className="font-medium">vTPM bundles are not enabled on this server</div>
           <p className="text-sm text-muted-foreground mt-1">{listCap.reason}</p>
         </div>
+      ) : listError && !bundlesData ? (
+        <ListError error={listError} onRetry={() => void fetchVTPMs()} />
       ) : (
-        <VTPMTable vtpms={vtpms} onVTPMChange={() => fetchVTPMs()} />
+        <>
+          {listError && <ListError error={listError} onRetry={() => void fetchVTPMs()} />}
+          <VTPMTable vtpms={vtpms} onVTPMChange={() => fetchVTPMs()} />
+        </>
       )}
     </div>
   );

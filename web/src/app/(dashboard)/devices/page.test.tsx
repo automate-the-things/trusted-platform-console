@@ -7,11 +7,16 @@ vi.mock('@/hooks/use-capabilities', () => ({
   useCapabilities: () => ({ loading: false, error: undefined, capability: () => ({ enabled: true }) }),
 }));
 
-const { toast, deviceService, attestationService } = vi.hoisted(() => ({
+const { toast, deviceService, attestationService, realTable } = vi.hoisted(() => ({
   toast: vi.fn(),
-  deviceService: { listDevices: vi.fn() },
-  attestationService: { listDeviceReports: vi.fn() },
+  deviceService: { listDevices: vi.fn(), deleteDevice: vi.fn() },
+  attestationService: { listDeviceReports: vi.fn(), refreshDeviceReport: vi.fn() },
+  // When set, the page renders the real DeviceTable instead of the stand-in.
+  realTable: { on: false },
 }));
+
+vi.mock('next/navigation', () => ({ useRouter: () => ({ push: vi.fn() }) }));
+vi.mock('@/hooks/use-device-toggle', () => ({ useDeviceToggle: () => ({ mutate: vi.fn(), isLoading: false }) }));
 
 vi.mock('@/hooks/use-toast', () => ({ useToast: () => ({ toast }) }));
 
@@ -21,6 +26,7 @@ vi.mock('@/hooks', async () => {
   const sdk = await import('trusted-platform-sdk');
   return {
     useApi: sdk.useApi,
+    useMutation: sdk.useMutation,
     useDevice: () => deviceService,
     useAttestation: () => attestationService,
   };
@@ -33,8 +39,22 @@ type TableProps = {
   reportsState: string;
 };
 
-vi.mock('@/components/features/devices/device-table', () => ({
-  DeviceTable: ({ devices, onDeviceChange, reports, reportsState }: TableProps) => (
+vi.mock('@/components/features/devices/device-table', async () => {
+  const actual = await vi.importActual<typeof import('@/components/features/devices/device-table')>(
+    '@/components/features/devices/device-table',
+  );
+  return {
+  DeviceTable: (props: TableProps) =>
+    realTable.on ? (
+      <actual.DeviceTable {...(props as unknown as Parameters<typeof actual.DeviceTable>[0])} />
+    ) : (
+      <StandInTable {...props} />
+    ),
+  };
+});
+
+function StandInTable({ devices, onDeviceChange, reports, reportsState }: TableProps) {
+  return (
     <div data-testid="device-table">
       <span data-testid="reports-state">{reportsState}</span>
       <span data-testid="report-ids">{[...reports.keys()].join(',')}</span>
@@ -47,8 +67,8 @@ vi.mock('@/components/features/devices/device-table', () => ({
       </ul>
       <button onClick={onDeviceChange}>table-change</button>
     </div>
-  ),
-}));
+  );
+}
 
 vi.mock('@/components/features/devices/device-serial-lookup', () => ({ DeviceSerialLookup: () => null }));
 
@@ -126,6 +146,7 @@ async function renderLoaded() {
 }
 
 beforeEach(() => {
+  realTable.on = false;
   toast.mockReset();
   deviceService.listDevices.mockReset();
   attestationService.listDeviceReports.mockReset();
@@ -192,17 +213,78 @@ describe('DevicesPage', () => {
     expect(toast).not.toHaveBeenCalled();
   });
 
-  it('toasts the API error message', async () => {
-    deviceService.listDevices.mockImplementation(() => Promise.resolve({ error: { message: 'denied', status: 403 } }));
-    await renderLoaded();
+  it('shows a refused read as the server message with Retry, not an empty list', async () => {
+    deviceService.listDevices.mockImplementation(() => Promise.resolve({ success: false, error: { message: 'denied', status: 403 } }));
+    render(<DevicesPage />);
+    await waitFor(() => expect(screen.getByTestId('devices-error')).toBeTruthy());
+    expect(screen.getByTestId('devices-error-message').textContent).toBe('denied');
     expect(toast).toHaveBeenCalledWith({ title: 'Error', description: 'denied', variant: 'destructive' });
-    expect(rows()).toHaveLength(0);
+    expect(screen.queryByTestId('device-table')).toBeNull();
+    expect(screen.queryByText('No devices found')).toBeNull();
+  });
+
+  it('shows a thrown read as an error with Retry, and Retry reads again', async () => {
+    deviceService.listDevices.mockImplementationOnce(() => Promise.reject({ message: 'connection lost' }));
+    render(<DevicesPage />);
+    await waitFor(() => expect(screen.getByTestId('devices-error-message').textContent).toBe('connection lost'));
+    expect(screen.queryByTestId('device-table')).toBeNull();
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /Retry/ }));
+    });
+    await waitFor(() => expect(rows()).toHaveLength(4));
+    expect(screen.queryByTestId('devices-error')).toBeNull();
   });
 
   it('toasts the default message for an error without a message', async () => {
     deviceService.listDevices.mockImplementation(() => Promise.reject({ message: '' }));
-    await renderLoaded();
+    render(<DevicesPage />);
+    await waitFor(() => expect(screen.getByTestId('devices-error-message').textContent).toBe('Failed to fetch devices'));
     expect(toast).toHaveBeenCalledWith(expect.objectContaining({ description: 'Failed to fetch devices' }));
+  });
+
+  it('keeps the rows it read when a later read fails, with the error above them', async () => {
+    await renderLoaded();
+    deviceService.listDevices.mockImplementation(() => Promise.resolve({ success: false, error: { message: 'gone away' } }));
+    await act(async () => {
+      fireEvent.click(screen.getByText('table-change'));
+    });
+    await waitFor(() => expect(screen.getByTestId('devices-error-message').textContent).toBe('gone away'));
+    expect(rows()).toHaveLength(4);
+  });
+
+  it('reaches the devices after the first 100 through the next page', async () => {
+    const all = Array.from({ length: 101 }, (_, i) => ({ id: i + 1, serial: `node-${i + 1}` }));
+    deviceService.listDevices.mockImplementation((req: { page: number; pageSize: number }) => {
+      const start = (req.page - 1) * req.pageSize;
+      return Promise.resolve({
+        data: {
+          devices: all.slice(start, start + req.pageSize),
+          pagination: { page: req.page, pageSize: req.pageSize, totalPages: 2, totalItems: 101 },
+        },
+      });
+    });
+    await renderLoaded();
+    expect(rows()).toHaveLength(100);
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /Next page/ }));
+    });
+    await waitFor(() => expect(names()).toEqual(['node-101']));
+    expect(deviceService.listDevices).toHaveBeenLastCalledWith({ page: 2, pageSize: 100 });
+    expect((screen.getByRole('button', { name: /Next page/ }) as HTMLButtonElement).disabled).toBe(true);
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /Previous page/ }));
+    });
+    await waitFor(() => expect(rows()).toHaveLength(100));
+  });
+
+  it('says "No devices found" and no error for a successful empty answer (real table)', async () => {
+    realTable.on = true;
+    deviceService.listDevices.mockImplementation(() => Promise.resolve({ success: true, data: { devices: [] } }));
+    render(<DevicesPage />);
+    await waitFor(() => expect(screen.getByText('No devices found')).toBeTruthy());
+    expect(screen.queryByTestId('devices-error')).toBeNull();
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(toast).not.toHaveBeenCalled();
   });
 
   it('joins fleet reports by stringified device id', async () => {
@@ -243,11 +325,10 @@ describe('DevicesPage', () => {
     expect(screen.queryByText('Clear filters')).toBeNull();
   });
 
-  it('filters by type: every SDK device is physical', async () => {
+  it('filters by type: every SDK device is physical, so only that type is offered', async () => {
     await renderLoaded();
     const [type] = screen.getAllByTestId('select') as HTMLSelectElement[];
-    fireEvent.change(type, { target: { value: 'virtual' } });
-    await waitFor(() => expect(rows()).toHaveLength(0));
+    expect([...type.options].map((o) => o.value)).toEqual(['all', 'physical']);
     fireEvent.change(type, { target: { value: 'physical' } });
     await waitFor(() => expect(rows()).toHaveLength(4));
     fireEvent.change(type, { target: { value: 'all' } });

@@ -9,7 +9,7 @@
  * refused.
  */
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState, type JSX } from 'react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Gated } from '@/components/features/capabilities/gated';
@@ -60,20 +60,23 @@ export function PlatformServiceControlCard(): JSX.Element {
   const [busy, setBusy] = useState(false);
   const [confirm, setConfirm] = useState<{ name: string; action: 'stop' | 'restart' } | null>(null);
 
-  const reload = useCallback(async () => {
-    try {
-      const res = await services.listServices();
-      if (res.success && res.data) {
-        setList(res.data.services ?? []);
-        setRefusal(null);
-      } else {
+  // Lists the services; the state is set only once the list answers.
+  const reload = useCallback(() => {
+    const ask = async () => services.listServices();
+    return ask()
+      .then((res) => {
+        if (res.success && res.data) {
+          setList(res.data.services ?? []);
+          setRefusal(null);
+        } else {
+          setList(null);
+          setRefusal(res.error?.message || 'The daemon did not list its services');
+        }
+      })
+      .catch((err: unknown) => {
         setList(null);
-        setRefusal(res.error?.message || 'The daemon did not list its services');
-      }
-    } catch (err) {
-      setList(null);
-      setRefusal(errorMessage(err));
-    }
+        setRefusal(errorMessage(err));
+      });
   }, [services]);
 
   useEffect(() => {
