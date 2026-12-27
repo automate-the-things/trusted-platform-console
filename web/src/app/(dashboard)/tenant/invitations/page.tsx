@@ -25,7 +25,6 @@ import { PageHeader } from "@/components/layout/page-header";
 import {
   Card,
   CardContent,
-  CardDescription,
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
@@ -330,8 +329,8 @@ export default function InvitationsPage() {
                 variant="ghost"
                 className="h-8 w-8 p-0"
                 disabled={isProcessing}
+                aria-label={`Actions for ${invitation.email}`}
               >
-                <span className="sr-only">Open menu</span>
                 <MoreHorizontal className="h-4 w-4" />
               </Button>
             </DropdownMenuTrigger>
@@ -455,13 +454,13 @@ export default function InvitationsPage() {
             <CardTitle className="text-sm font-medium">Total Invitations</CardTitle>
           </CardHeader>
           <CardContent>
-            <p className="text-2xl font-bold">
+            <div className="text-2xl font-bold">
               {isLoading || authLoading || capsLoading ? (
                 <Skeleton className="h-8 w-12" />
               ) : (
                 invitations.length
               )}
-            </p>
+            </div>
           </CardContent>
         </Card>
         <Card>
@@ -469,13 +468,13 @@ export default function InvitationsPage() {
             <CardTitle className="text-sm font-medium">Pending</CardTitle>
           </CardHeader>
           <CardContent>
-            <p className="text-2xl font-bold">
+            <div className="text-2xl font-bold">
               {isLoading || authLoading || capsLoading ? (
                 <Skeleton className="h-8 w-12" />
               ) : (
                 pendingCount
               )}
-            </p>
+            </div>
           </CardContent>
         </Card>
         <Card>
@@ -483,13 +482,13 @@ export default function InvitationsPage() {
             <CardTitle className="text-sm font-medium">Expired</CardTitle>
           </CardHeader>
           <CardContent>
-            <p className="text-2xl font-bold text-destructive">
+            <div className="text-2xl font-bold text-destructive">
               {isLoading || authLoading || capsLoading ? (
                 <Skeleton className="h-8 w-12" />
               ) : (
                 expiredCount
               )}
-            </p>
+            </div>
           </CardContent>
         </Card>
       </div>
@@ -500,13 +499,14 @@ export default function InvitationsPage() {
             <Mail className="h-5 w-5" />
             All Invitations
           </CardTitle>
-          <CardDescription>
+          {/* A div, not CardDescription's paragraph: it may hold a Skeleton. */}
+          <div className="text-sm text-muted-foreground">
             {isLoading || authLoading || capsLoading ? (
               <Skeleton className="h-4 w-48" />
             ) : (
               `${invitations.length} invitation${invitations.length !== 1 ? "s" : ""} sent`
             )}
-          </CardDescription>
+          </div>
         </CardHeader>
         <CardContent>
           {isLoading || authLoading || capsLoading ? (

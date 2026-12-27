@@ -119,7 +119,7 @@ function roleButton(name: string) {
 }
 
 function menuButton(name: string) {
-  return within(row(name)).getByRole("button", { name: "Open menu" }) as HTMLButtonElement;
+  return within(row(name)).getByRole("button", { name: /^Actions for / }) as HTMLButtonElement;
 }
 
 function pickRole(name: string, label: string) {

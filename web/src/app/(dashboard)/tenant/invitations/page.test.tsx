@@ -154,11 +154,29 @@ describe("InvitationsPage status mapping", () => {
     },
   );
 
-  it("keeps resend and cancel on a pending invitation", () => {
+  it("keeps resend and cancel on a pending invitation, in a menu named for it", () => {
     render(<InvitationsPage />);
     const row = rowFor("pending-invitee");
     expect(within(row).getByText("Pending")).toBeTruthy();
+    expect(within(row).getByRole("button", { name: "Actions for pending-invitee" })).toBeTruthy();
     expect(menuItems(row)).toEqual(["View Details", "Resend Invitation", "Cancel Invitation"]);
+  });
+});
+
+// A loading count is a Skeleton (a div), which a paragraph may not hold.
+describe("InvitationsPage while loading", () => {
+  it("shows the counts and the list total as Skeletons outside any paragraph", () => {
+    listResult.isLoading = true;
+    try {
+      const { container } = render(<InvitationsPage />);
+      expect(container.querySelectorAll(".animate-pulse.h-8.w-12")).toHaveLength(3);
+      expect(container.querySelectorAll(".animate-pulse.h-4.w-48")).toHaveLength(1);
+      container
+        .querySelectorAll(".animate-pulse")
+        .forEach((skeleton) => expect(skeleton.closest("p")).toBeNull());
+    } finally {
+      listResult.isLoading = false;
+    }
   });
 });
 

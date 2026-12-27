@@ -108,7 +108,7 @@ function roleButton(name: string) {
 }
 
 function menuButton(name: string) {
-  return within(row(name)).getByRole('button', { name: 'Open menu' }) as HTMLButtonElement;
+  return within(row(name)).getByRole('button', { name: /^Actions for / }) as HTMLButtonElement;
 }
 
 function pickRole(name: string, label: string) {
@@ -131,19 +131,21 @@ describe('MemberTable', () => {
     }
   });
 
-  it('renders each member with name, email, initials, role and join date', () => {
+  it('renders each member with name, email, initials, role, join date and a named menu', () => {
     renderTable();
     const ada = within(row('Ada Lovelace'));
     expect(ada.getByText('m1@example.com')).toBeTruthy();
     expect(ada.getByText('AL')).toBeTruthy();
     expect(ada.getByRole('combobox', { name: 'Select role' }).textContent).toBe('Owner');
     expect(ada.getByText('Mar 5, 2025')).toBeTruthy();
+    expect(ada.getByRole('button', { name: 'Actions for m1@example.com' })).toBeTruthy();
 
     const grace = within(row('Grace Hopper'));
     expect(grace.getByText('m2@example.com')).toBeTruthy();
     expect(grace.getByText('GH')).toBeTruthy();
     expect(grace.getByRole('combobox', { name: 'Select role' }).textContent).toBe('Member');
     expect(grace.getByText('Nov 20, 2024')).toBeTruthy();
+    expect(grace.getByRole('button', { name: 'Actions for m2@example.com' })).toBeTruthy();
   });
 
   it.each([
