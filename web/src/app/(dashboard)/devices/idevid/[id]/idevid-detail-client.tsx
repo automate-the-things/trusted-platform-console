@@ -72,33 +72,48 @@ export default function IDevIDDetailPage() {
     errors?: string[];
   } | null>(null);
 
-  const fetchIDevID = async () => {
-    setIsLoading(true);
-    try {
-      const response = await idevidService.getIDevIDInfo();
+  // A new IDevID, or the read turning on, starts a read: loading from the
+  // render that changes them.
+  const [readFor, setReadFor] = useState({ idevIdId, infoEnabled });
+  if (readFor.idevIdId !== idevIdId || readFor.infoEnabled !== infoEnabled) {
+    setReadFor({ idevIdId, infoEnabled });
+    if (idevIdId && infoEnabled) setIsLoading(true);
+  }
 
-      if (response.data) {
-        // Map SDK response to detail format
-        // The REST payload carries the IDevIDDetail fields, which differ
-        // from the SDK/proto declaration (#445).
-        setIDevID(response.data as unknown as IDevIDDetail);
-      } else {
-        throw new Error('Failed to fetch certificate');
-      }
-    } catch (error) {
-      toast({
-        title: 'Error',
-        description: error instanceof Error ? error.message : 'Failed to fetch certificate',
-        variant: 'destructive',
+  // The read sets state only in its promise callbacks, once it answers.
+  const readIDevID = () => {
+    const ask = async () => idevidService.getIDevIDInfo();
+    return ask()
+      .then((response) => {
+        if (response.data) {
+          // Map SDK response to detail format
+          // The REST payload carries the IDevIDDetail fields, which differ
+          // from the SDK/proto declaration (#445).
+          setIDevID(response.data as unknown as IDevIDDetail);
+        } else {
+          throw new Error('Failed to fetch certificate');
+        }
+      })
+      .catch((error: unknown) => {
+        toast({
+          title: 'Error',
+          description: error instanceof Error ? error.message : 'Failed to fetch certificate',
+          variant: 'destructive',
+        });
+      })
+      .finally(() => {
+        setIsLoading(false);
       });
-    } finally {
-      setIsLoading(false);
-    }
+  };
+
+  const fetchIDevID = () => {
+    setIsLoading(true);
+    return readIDevID();
   };
 
   useEffect(() => {
     if (idevIdId && infoEnabled) {
-      fetchIDevID();
+      readIDevID();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [idevIdId, infoEnabled]);
