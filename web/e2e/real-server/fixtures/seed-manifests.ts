@@ -46,6 +46,24 @@ function storedManifest(entry: { id: string; hostId: string }) {
  */
 export const SEED_DIR_ENV = 'PLATFORMD_ATTESTATION_SEED_DIR';
 
+/**
+ * The env var a caller sets to 1 to state that the platformd it runs reads
+ * SEED_DIR_ENV (built with the e2e_seed tag). The pinned release does not, so
+ * without it the tests that act on a seeded manifest skip with
+ * SEED_SKIP_REASON; with it, a missing seeded manifest fails them.
+ */
+export const SEED_READ_ENV = 'E2E_SERVER_READS_SEED';
+
+/** The one reason a test that needs a seeded manifest skips with. */
+export const SEED_SKIP_REASON =
+  `the seeded attestation manifests are missing: this platformd does not read ${SEED_DIR_ENV} ` +
+  `(set ${SEED_READ_ENV}=1 for one built with the e2e_seed tag)`;
+
+/** Whether the caller stated that the server reads the seeded manifests; the one place SEED_READ_ENV is read. */
+export function serverReadsSeed(): boolean {
+  return process.env[SEED_READ_ENV] === '1';
+}
+
 /** The directory under runDir the seeded manifests are written to. */
 export function manifestSeedDir(runDir: string): string {
   return path.join(runDir, 'e2e-seed', 'attestation-manifests');

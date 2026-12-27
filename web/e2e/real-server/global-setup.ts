@@ -193,9 +193,10 @@ async function globalSetup(): Promise<void> {
   // (pkg/attestation/service/service.go:73-74), so the harness stores the
   // manifests the verify and delete specs act on as JSON files the daemon
   // seeds from SEED_DIR_ENV. Only a platformd built with the e2e_seed tag
-  // reads that variable; the released binary (0.2.99-alpha) is not, so the
-  // attestation-manifests, attestation-manifest-reads and attestation-verify
-  // specs fail on it until the core project ships a way to seed them.
+  // reads that variable; the released binary (0.2.99-alpha) is not. The tests
+  // that need a seeded manifest skip with SEED_SKIP_REASON unless the caller
+  // sets SEED_READ_ENV=1 to state that this platformd reads the seed
+  // (fixtures/seed-manifests.ts).
   seedManifests(dir);
   // The static binary the compute specs' container image runs (#2045).
   buildInitHelper(dir);

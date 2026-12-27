@@ -9,6 +9,7 @@ import {
   type PlatformClient,
 } from 'trusted-platform-sdk';
 import { createWorkload, pushWorkloadImage, removeWorkload, workloadHelper } from './fixtures/compute-workload';
+import { missingContainerEngine, skipWithout } from './fixtures/host-programs';
 import { unwrapPayload } from './fixtures/wire';
 
 /**
@@ -29,9 +30,10 @@ import { unwrapPayload } from './fixtures/wire';
  * setup builds (fixtures/e2e-init) is pushed as an image to the daemon's
  * registry, each test creates a container of it through the SDK and removes it
  * in finally, and drives the list link, metrics, exec and attest controls,
- * comparing what the page shows with what the server answered. When the
- * server refuses the create (a runner without a container runtime: "neither
- * docker nor podman found in PATH"), the live tests skip with that reason.
+ * comparing what the page shows with what the server answered. On a host
+ * with neither docker nor podman on PATH (fixtures/host-programs.ts
+ * missingContainerEngine) the live tests skip with that reason; otherwise a
+ * missing helper or a refused create fails them.
  * No page.route anywhere.
  */
 
@@ -131,22 +133,13 @@ test.describe('Container detail page', () => {
   });
 });
 
-// The precondition, probed once per file: the first refusal (no helper, or
-// the server refusing createContainer) is the reason every later live test
-// skips with, without asking again.
-let liveRefusal: string | undefined;
+// The workload image, pushed once per file by the first live test.
 let workloadImage: string | undefined;
-
-function skipLive(reason: string): never {
-  liveRefusal = reason;
-  test.skip(true, reason);
-  throw new Error(reason); // test.skip throws first; this narrows the type.
-}
 
 /**
  * Runs body on a running container this test created, and removes the
- * container in finally. Skips with the server's reason when it refuses the
- * create.
+ * container in finally. Skips when the host has no container engine; any
+ * other refusal fails.
  */
 async function withWorkload(
   adminPage: Page,
@@ -154,11 +147,11 @@ async function withWorkload(
   baseURL: string | undefined,
   body: (id: string) => Promise<void>,
 ): Promise<void> {
-  if (liveRefusal !== undefined) skipLive(liveRefusal);
+  skipWithout(missingContainerEngine());
   const suffix = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
   if (workloadImage === undefined) {
     const helper = workloadHelper();
-    if ('reason' in helper) skipLive(helper.reason);
+    if ('reason' in helper) throw new Error(`the e2e-init workload helper is missing: ${helper.reason}`);
     workloadImage = await pushWorkloadImage(
       requestFetch(adminPage.context().request),
       baseURL!,
@@ -168,7 +161,7 @@ async function withWorkload(
     );
   }
   const created = await createWorkload(sdk, workloadImage, `e2e-2045-${suffix}`);
-  if ('reason' in created) skipLive(`createContainer refused: ${created.reason}`);
+  if ('reason' in created) throw new Error(`createContainer refused: ${created.reason}`);
   try {
     await body(created.id);
   } finally {

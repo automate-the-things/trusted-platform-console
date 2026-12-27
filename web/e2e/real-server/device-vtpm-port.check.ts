@@ -28,6 +28,10 @@ for (const banned of [
 ]) {
   assert.ok(!port.includes(banned), `device-vtpm-port.spec.ts does not use ${banned}`);
 }
+// The one skip it may take: swtpm is not on the PATH (fixtures/host-programs.ts).
+for (const call of port.match(/skipWithout\([^)]*\)\)?/g) ?? []) {
+  assert.equal(call, 'skipWithout(missingSwtpm())', `device-vtpm-port.spec.ts skips only without swtpm, not ${call}`);
+}
 
 const MOCKED: string[] = [
   // vTPM List
