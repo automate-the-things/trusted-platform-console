@@ -134,6 +134,15 @@ describe("VectorDatabasePage", () => {
     expect(within(rowFor("odd")).getByText("WEIRD")).toBeTruthy();
   });
 
+  it("names each row menu after the collection it belongs to", async () => {
+    render(<VectorDatabasePage />);
+    await screen.findByText("docs");
+    for (const { name } of namespaces) {
+      const trigger = screen.getByRole("button", { name: `Actions for ${name}` });
+      expect(rowFor(name).contains(trigger)).toBe(true);
+    }
+  });
+
   it("counts collections, vectors, average dimensions and collections with data", async () => {
     render(<VectorDatabasePage />);
     await screen.findByText("docs");

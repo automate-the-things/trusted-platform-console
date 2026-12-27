@@ -148,6 +148,15 @@ describe("TimeSeriesPage", () => {
     expect(stat("Histograms")).toBe("-");
   });
 
+  it("names each row menu after the metric it belongs to", async () => {
+    render(<TimeSeriesPage />);
+    await queryMetrics("cpu.usage", "memory.used");
+    for (const name of ["cpu.usage", "memory.used"]) {
+      const trigger = screen.getByRole("button", { name: `Actions for ${name}` });
+      expect(rowFor(name).contains(trigger)).toBe(true);
+    }
+  });
+
   it("keeps a queried metric's data-point count when the metric is then aggregated", async () => {
     ts.query.mockResolvedValue(ok({
       dataPoints: Array.from({ length: 12 }, (_, i) => ({ timestamp: 1_700_000_000_000 + i, value: i })),
