@@ -81,10 +81,9 @@ From the same page you can create or delete the endorsement and storage keys, im
 
 ### Use a VM's virtual TPM
 
-1. Find the bundle ID under **Devices > vTPM Bundles**.
-2. Open **vTPM Runtime** and enter the ID.
-3. Choose **Check state**, then **Start vTPM** if it is stopped. The state is "Unknown" until you check, start or stop it.
-4. Use **Quote**, **Seal**, **Unseal**, **Read PCR** or **Extend PCR**. Extension data is hexadecimal, and an extension cannot be undone until the vTPM restarts.
+1. Under **Devices > vTPM Bundles**, open the bundle's row menu and choose **View Runtime State**. Or open **vTPM Runtime** and enter the bundle ID.
+2. Choose **Check state**, then **Start vTPM** if it is stopped. The state is "Unknown" until you check, start or stop it.
+3. Use **Quote**, **Seal**, **Unseal**, **Read PCR** or **Extend PCR**. Extension data is hexadecimal, and an extension cannot be undone until the vTPM restarts.
 
 **Stop vTPM** takes the TPM away from the guest until the vTPM starts again.
 
@@ -98,4 +97,4 @@ From the same page you can create or delete the endorsement and storage keys, im
 | **Status** shows a key as "unknown" | The server does not offer that key read, or reading it failed. It does not mean that the TPM has no such key |
 | **Status** cannot tell whether the TPM is provisioned | A read of the endorsement or storage key failed or is not offered. Refresh the page before you provision |
 | A key is missing from **Keys** | The server does not offer that key, or reading it failed |
-| vTPM Runtime opens empty | Enter the bundle ID. The sidebar link does not choose one |
+| vTPM Runtime opens empty | Enter the bundle ID, or open the page from the bundle's row menu. The sidebar link does not choose one |

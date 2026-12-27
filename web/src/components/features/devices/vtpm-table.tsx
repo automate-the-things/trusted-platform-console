@@ -15,6 +15,7 @@ import {
   Trash2,
   Pause,
   Play,
+  Cpu,
 } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -197,6 +198,12 @@ export function VTPMTable({ vtpms, onVTPMChange }: VTPMTableProps) {
                       >
                         <Eye className="mr-2 h-4 w-4" />
                         View Details
+                      </DropdownMenuItem>
+                      <DropdownMenuItem
+                        onClick={() => router.push(`/tpm/vtpm/${encodeURIComponent(vtpm.id)}`)}
+                      >
+                        <Cpu className="mr-2 h-4 w-4" />
+                        View Runtime State
                       </DropdownMenuItem>
                       {vtpm.state === 'active' && (
                         <>
