@@ -161,4 +161,55 @@ describe('IDevIDTable refused actions', () => {
     expect(rejections).toEqual([]);
     await waitFor(() => expect((screen.getByText('Open menu').closest('button') as HTMLButtonElement).disabled).toBe(false));
   });
+
+  const refused = (message: string) => ({ success: true, data: { status: { success: false, message } } });
+  const done = { success: true, data: { status: { success: true, message: 'ok' } } };
+
+  // Waits for the action to end and returns the toasts it showed.
+  const toastsAfter = async () => {
+    await waitFor(() => expect(toast).toHaveBeenCalled());
+    await settle();
+    await waitFor(() => expect((screen.getByText('Open menu').closest('button') as HTMLButtonElement).disabled).toBe(false));
+    return toast.mock.calls.map(([t]) => t as { title: string; description: string });
+  };
+
+  it('stops renew at a delete whose status says it failed, and sends no generate', async () => {
+    const onChange = vi.fn();
+    service.deleteIDevID.mockResolvedValue(refused('no key to delete'));
+    service.generateIDevID.mockResolvedValue(done);
+    render(<IDevIDTable idevids={[row()]} onIDevIDChange={onChange} />);
+    fireEvent.click(screen.getByText('Renew Certificate'));
+    const shown = await toastsAfter();
+    expect(shown).toEqual([expect.objectContaining({ title: 'Error', description: 'no key to delete' })]);
+    expect(service.generateIDevID).not.toHaveBeenCalled();
+    expect(onChange).not.toHaveBeenCalled();
+    expect(rejections).toEqual([]);
+  });
+
+  it('shows the reason, not Success, when the renew generate status says it failed', async () => {
+    const onChange = vi.fn();
+    service.deleteIDevID.mockResolvedValue(done);
+    service.generateIDevID.mockResolvedValue(refused('generate refused by the TPM'));
+    render(<IDevIDTable idevids={[row()]} onIDevIDChange={onChange} />);
+    fireEvent.click(screen.getByText('Renew Certificate'));
+    const shown = await toastsAfter();
+    expect(shown).toEqual([expect.objectContaining({ title: 'Error', description: 'generate refused by the TPM' })]);
+    expect(service.generateIDevID).toHaveBeenCalledTimes(1);
+    expect(onChange).not.toHaveBeenCalled();
+    expect(rejections).toEqual([]);
+  });
+
+  it('shows Success for a renew and a revoke whose status says they succeeded', async () => {
+    const onChange = vi.fn();
+    service.deleteIDevID.mockResolvedValue(done);
+    service.generateIDevID.mockResolvedValue(done);
+    service.deleteIDevIDCertificate.mockResolvedValue(done);
+    render(<IDevIDTable idevids={[row()]} onIDevIDChange={onChange} />);
+    fireEvent.click(screen.getByText('Renew Certificate'));
+    expect(await toastsAfter()).toEqual([expect.objectContaining({ title: 'Success' })]);
+    toast.mockReset();
+    fireEvent.click(screen.getByText('Revoke Certificate'));
+    expect(await toastsAfter()).toEqual([expect.objectContaining({ title: 'Success' })]);
+    expect(onChange).toHaveBeenCalledTimes(2);
+  });
 });

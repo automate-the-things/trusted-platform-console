@@ -1844,6 +1844,8 @@ export async function mockIDevIDApi(
         contentType: 'application/json',
         body: JSON.stringify({
           status: {
+            success: true,
+            message: 'IDevID deleted',
             generated: false,
             installed: false,
             certificateInstalled: false,
@@ -2061,6 +2063,8 @@ export async function mockIDevIDApi(
         contentType: 'application/json',
         body: JSON.stringify({
           status: {
+            success: true,
+            message: 'IDevID generated',
             generated: true,
             installed: true,
             certificateInstalled: true,

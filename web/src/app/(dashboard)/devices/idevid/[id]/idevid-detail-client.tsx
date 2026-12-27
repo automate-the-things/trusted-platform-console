@@ -27,7 +27,7 @@ import { useIDevID, useMutation } from '@/hooks';
 import { useCapabilities } from '@/hooks/use-capabilities';
 import { Gated } from '@/components/features/capabilities/gated';
 import { NotEnabled } from '@/components/features/capabilities/not-enabled';
-import { isExpiringSoon } from '@/components/features/devices/idevid-table';
+import { isExpiringSoon, refusalOf } from '@/components/features/devices/idevid-table';
 
 // #2033 slice 3: the ops this page's reads and controls request.
 const infoOp = 'GET /api/v1/idevid/info';
@@ -43,25 +43,6 @@ function certificateStatus(expiresAt?: string): 'active' | 'expired' | undefined
   const t = expiresAt ? Date.parse(expiresAt) : NaN;
   if (Number.isNaN(t)) return undefined;
   return t < Date.now() ? 'expired' : 'active';
-}
-
-// An answer the server refused: the SDK's error, or the operation status the
-// server reports as failed. Nothing for an answer that succeeded.
-interface IDevIDAnswer {
-  success?: boolean;
-  error?: { message?: string };
-  data?: { status?: { success?: boolean; message?: string; error?: { message?: string } } };
-}
-
-function refusalOf(response: IDevIDAnswer, fallback: string): Error | undefined {
-  if (response.error || response.success === false) {
-    return new Error(response.error?.message || fallback);
-  }
-  const status = response.data?.status;
-  if (!status?.success) {
-    return new Error(status?.error?.message || status?.message || fallback);
-  }
-  return undefined;
 }
 
 export default function IDevIDDetailPage() {
