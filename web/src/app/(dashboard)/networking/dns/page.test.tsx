@@ -192,6 +192,32 @@ describe("DNSZonesPage", () => {
     expect((screen.getByRole("button", { name: "Create" }) as HTMLButtonElement).disabled).toBe(false);
   });
 
+  it("shows the server's refusal, keeps the dialog open and keeps the typed values", async () => {
+    dns.listZones.mockResolvedValue({ data: { zones: [] } });
+    dns.createZone.mockResolvedValue({ error: { message: "zone already exists", status: 409 } });
+    render(<DNSZonesPage />);
+    await waitFor(() => expect(dns.listZones).toHaveBeenCalledTimes(1));
+
+    fireEvent.click(screen.getByText("Add Zone"));
+    fireEvent.change(await screen.findByLabelText("Zone Name *"), { target: { value: "dup.example" } });
+    fireEvent.change(screen.getByLabelText("Default TTL (seconds)"), { target: { value: "600" } });
+    fireEvent.click(screen.getByRole("button", { name: "Create" }));
+
+    await waitFor(() =>
+      expect(toast).toHaveBeenCalledWith({
+        title: "Failed to create zone",
+        description: "zone already exists",
+        variant: "destructive",
+      }),
+    );
+    expect(toast).not.toHaveBeenCalledWith(expect.objectContaining({ title: "Zone created" }));
+    expect(screen.getByText("Add DNS Zone")).toBeTruthy();
+    expect((screen.getByLabelText("Zone Name *") as HTMLInputElement).value).toBe("dup.example");
+    expect((screen.getByLabelText("Default TTL (seconds)") as HTMLInputElement).value).toBe("600");
+    expect((screen.getByRole("button", { name: "Create" }) as HTMLButtonElement).disabled).toBe(false);
+    expect(dns.listZones).toHaveBeenCalledTimes(1);
+  });
+
   it("reports a non-Error rejection as Unknown error", async () => {
     dns.listZones.mockResolvedValue({ data: { zones: [] } });
     dns.createZone.mockRejectedValue("nope");

@@ -199,11 +199,15 @@ export default function DNSZonesPage() {
                 onClick={async () => {
                   setCreateSubmitting(true);
                   try {
-                    await dns.createZone({
+                    const res = await dns.createZone({
                       name: createName.endsWith('.') ? createName : `${createName}.`,
                       ttl: Number.parseInt(createTTL, 10) || 3600,
                       internal: createInternal,
                     });
+                    // The SDK returns a refusal as res.error; it does not throw.
+                    if (res.error) {
+                      throw new Error(res.error.message);
+                    }
                     toast({ title: 'Zone created', variant: 'success' });
                     setCreateOpen(false);
                     setCreateName('');
