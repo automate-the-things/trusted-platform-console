@@ -75,7 +75,7 @@ describe("useReportedGateways", () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
-  it("polls at the refresh interval", async () => {
+  it("polls at the refresh interval, and stops when the page is left", async () => {
     vi.useFakeTimers();
     try {
       fetchMock.mockResolvedValue(answer(200, { gateways: [] }));
@@ -86,6 +86,8 @@ describe("useReportedGateways", () => {
       });
       expect(fetchMock).toHaveBeenCalledTimes(2);
       unmount();
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(fetchMock).toHaveBeenCalledTimes(2);
     } finally {
       vi.useRealTimers();
     }
