@@ -50,27 +50,42 @@ function BMCSensorsCardBody({ profileID }: BMCSensorsCardProps) {
   const ops = useBMCStatus(profileID);
   const [readings, setReadings] = useState<BMCSensorReading[] | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(false);
+  // Loading from the render that starts a read for a profile.
+  const [loading, setLoading] = useState(true);
+  const [loadingOps, setLoadingOps] = useState(ops);
+  if (loadingOps !== ops) {
+    setLoadingOps(ops);
+    setLoading(true);
+  }
+
+  // Reads the sensors; the state is set once the answer is in.
+  const read = useCallback(
+    () =>
+      ops
+        .getSensors()
+        .then((res) => {
+          if (res.success) {
+            setReadings(res.data ?? []);
+            setError(null);
+          } else {
+            setReadings(null);
+            setError(res.error?.message ?? 'request failed');
+          }
+        })
+        .finally(() => {
+          setLoading(false);
+        }),
+    [ops]
+  );
 
   const reload = useCallback(async () => {
     setLoading(true);
-    try {
-      const res = await ops.getSensors();
-      if (res.success) {
-        setReadings(res.data ?? []);
-        setError(null);
-      } else {
-        setReadings(null);
-        setError(res.error?.message ?? 'request failed');
-      }
-    } finally {
-      setLoading(false);
-    }
-  }, [ops]);
+    await read();
+  }, [read]);
 
   useEffect(() => {
-    void reload();
-  }, [reload]);
+    void read();
+  }, [read]);
 
   const attention = readings ? sensorsNeedingAttention(readings) : [];
 

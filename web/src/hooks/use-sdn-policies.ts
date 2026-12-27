@@ -61,28 +61,34 @@ export function useSDNPolicies(filter: SDNPolicyFilter = {}): UseSDNPoliciesResu
   // the newest one, so a read for an old filter never replaces a newer one.
   const seq = React.useRef(0);
 
-  const read = React.useCallback(async () => {
+  // The state is set only in the promise callbacks, after the answer.
+  const read = React.useCallback((): Promise<void> => {
     const id = ++seq.current;
-    try {
-      const res = await sdn.listPolicies({ type, targetId });
-      if (id !== seq.current) return;
-      if (res.error) {
-        setError(apiFailure(res.error).message);
-        setNotConfigured(res.error.status === 503);
-        setPolicies([]);
-      } else {
-        setError(null);
-        setNotConfigured(false);
-        setPolicies(res.data?.policies ?? []);
-      }
-    } catch (err) {
-      if (id !== seq.current) return;
-      setError(err instanceof Error ? err.message : String(err));
-      setNotConfigured(false);
-      setPolicies([]);
-    } finally {
-      if (id === seq.current) setIsLoading(false);
-    }
+    const list = async () => sdn.listPolicies({ type, targetId });
+    return list()
+      .then(
+        (res) => {
+          if (id !== seq.current) return;
+          if (res.error) {
+            setError(apiFailure(res.error).message);
+            setNotConfigured(res.error.status === 503);
+            setPolicies([]);
+          } else {
+            setError(null);
+            setNotConfigured(false);
+            setPolicies(res.data?.policies ?? []);
+          }
+        },
+        (err: unknown) => {
+          if (id !== seq.current) return;
+          setError(err instanceof Error ? err.message : String(err));
+          setNotConfigured(false);
+          setPolicies([]);
+        }
+      )
+      .finally(() => {
+        if (id === seq.current) setIsLoading(false);
+      });
   }, [sdn, type, targetId]);
 
   const latestRead = React.useRef(read);
