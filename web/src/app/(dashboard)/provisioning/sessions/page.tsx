@@ -14,7 +14,6 @@ import {
   CheckCircle2,
   Clock,
   XCircle,
-  AlertCircle,
   Loader2,
   Activity,
   Cpu,
@@ -56,12 +55,13 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
-import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { useToast, useProvisioningSessions, useDeviceTemplates } from '@/hooks';
 import type { ProvisioningSession } from 'trusted-platform-sdk';
 import { Gated } from '@/components/features/capabilities/gated';
 import { useCapabilities } from '@/hooks/use-capabilities';
 import { assignTemplateHref } from '@/lib/provisioning-assign';
+import { ReadErrorAlert } from '@/components/features/read-error-alert';
+import { errorMessage } from '@/lib/backend-unavailable';
 
 // ============================================================================
 // Types
@@ -135,8 +135,20 @@ interface AssignTemplateDialogProps {
   isLoading: boolean;
 }
 
+const TEMPLATES_OP = 'GET /api/v1/device/templates';
+
 function AssignTemplateDialog({ session, onClose, onAssign, isLoading }: AssignTemplateDialogProps) {
-  const { templates, isLoading: templatesLoading } = useDeviceTemplates();
+  // #14: read templates only when the server offers the list, and tell a
+  // failed read from an empty one.
+  const { loading: capsLoading, capability } = useCapabilities();
+  const templatesCap = capability(TEMPLATES_OP);
+  const templatesOn = !capsLoading && templatesCap.enabled;
+  const {
+    templates,
+    isLoading: templatesLoading,
+    error: templatesError,
+    refetch: refetchTemplates,
+  } = useDeviceTemplates(undefined, undefined, { enabled: templatesOn });
   const [selectedTemplateId, setSelectedTemplateId] = useState<string>('');
   const { toast } = useToast();
   const router = useRouter();
@@ -182,7 +194,19 @@ function AssignTemplateDialog({ session, onClose, onAssign, isLoading }: AssignT
           </div>
           <div className="grid gap-2">
             <Label>Select Template</Label>
-            {templatesLoading ? (
+            {!capsLoading && !templatesCap.enabled ? (
+              <p className="text-sm text-muted-foreground" data-testid="assign-templates-not-enabled">
+                Templates are not offered on this server: {templatesCap.reason ?? 'not offered'}
+              </p>
+            ) : templatesError ? (
+              <ReadErrorAlert
+                testId="assign-templates-error"
+                title="Error Loading Templates"
+                error={templatesError}
+                fallback="The templates could not be read."
+                onRetry={() => refetchTemplates()}
+              />
+            ) : capsLoading || templatesLoading ? (
               <div className="flex items-center gap-2 text-sm text-muted-foreground">
                 <Loader2 className="h-4 w-4 animate-spin" />
                 Loading templates...
@@ -298,7 +322,7 @@ export default function ProvisioningSessionsPage() {
     } catch (err) {
       toast({
         title: 'Error fulfilling session',
-        description: err instanceof Error ? err.message : 'Unknown error',
+        description: errorMessage(err, 'Unknown error'),
         variant: 'destructive',
       });
     }
@@ -334,26 +358,33 @@ export default function ProvisioningSessionsPage() {
     );
   }
 
-  if (error) {
+  // #14: a failed refresh keeps the rows already read (and an open Assign
+  // dialog); the error sits above them. With nothing read, only the error shows.
+  const errorAlert = error ? (
+    <ReadErrorAlert
+      testId="sessions-error"
+      title="Error Loading Sessions"
+      error={error}
+      fallback="The provisioning sessions could not be read."
+      onRetry={() => refetch()}
+    />
+  ) : null;
+
+  const assignDialog = (
+    <AssignTemplateDialog
+      session={assignSession}
+      onClose={() => setAssignSession(null)}
+      onAssign={handleAssign}
+      isLoading={fulfill.isLoading}
+    />
+  );
+
+  if (error && sessions.length === 0) {
     return (
-      <div className="container mx-auto py-6">
-        <Alert variant="destructive">
-          <AlertCircle className="h-4 w-4" />
-          <AlertTitle>Error Loading Sessions</AlertTitle>
-          <AlertDescription>
-            {error.message}
-            <Gated op="GET /api/v1/provisioning/sessions">
-              <Button
-                variant="outline"
-                size="sm"
-                className="ml-4"
-                onClick={() => refetch()}
-              >
-                Retry
-              </Button>
-            </Gated>
-          </AlertDescription>
-        </Alert>
+      <div className="flex flex-col gap-6">
+        {header}
+        {errorAlert}
+        {assignDialog}
       </div>
     );
   }
@@ -362,6 +393,8 @@ export default function ProvisioningSessionsPage() {
     <div className="flex flex-col gap-6">
       {/* Header */}
       {header}
+
+      {errorAlert}
 
       {/* Statistics Cards */}
       <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
@@ -567,12 +600,7 @@ export default function ProvisioningSessionsPage() {
       )}
 
       {/* Assign Template Dialog */}
-      <AssignTemplateDialog
-        session={assignSession}
-        onClose={() => setAssignSession(null)}
-        onAssign={handleAssign}
-        isLoading={fulfill.isLoading}
-      />
+      {assignDialog}
     </div>
   );
 }
