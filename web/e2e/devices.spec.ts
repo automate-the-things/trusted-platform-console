@@ -24,6 +24,7 @@ import {
   mockDeviceApi,
   mockProfileApi,
 } from './fixtures/device-api-mock';
+import { openDetailPage } from './fixtures/static-export';
 
 // ============================================================================
 // Test Suites
@@ -307,12 +308,12 @@ test.describe('Devices Management', () => {
         createMockDevice({
           id: 1,
           model: 'TPM-Device',
-          attestPub: 'mock-attest-pub-key',
+          attest_pub: 'mock-attest-pub-key',
         }),
         createMockDevice({
           id: 2,
           model: 'No-TPM-Device',
-          attestPub: undefined,
+          attest_pub: undefined,
         }),
       ];
 
@@ -402,7 +403,7 @@ test.describe('Devices Management', () => {
       await mockDeviceApi(page, { initialDevices: [deviceDetail as Device], deviceDetail });
       await mockTenantApi(page);
 
-      await page.goto('/devices/1');
+      await openDetailPage(page, '/devices', '1');
 
       // Verify device name in header (model is used as display name)
       // Use locator('h1') to target only the main heading, avoiding strict mode violation
@@ -417,13 +418,13 @@ test.describe('Devices Management', () => {
       const deviceDetail = createMockDeviceDetail({
         id: 1,
         model: 'TPM-Device',
-        attestPub: 'mock-attest-pub-key',
+        attest_pub: 'mock-attest-pub-key',
       });
 
       await mockDeviceApi(page, { initialDevices: [deviceDetail as Device], deviceDetail });
       await mockTenantApi(page);
 
-      await page.goto('/devices/1');
+      await openDetailPage(page, '/devices', '1');
 
       // TPM info should be displayed (will show 'Unknown' due to SDK limitation)
       // Use first() to avoid strict mode violation when 'Unknown' appears multiple times
@@ -450,7 +451,7 @@ test.describe('Devices Management', () => {
       await mockDeviceApi(page, { initialDevices: [deviceDetail as Device], deviceDetail });
       await mockTenantApi(page);
 
-      await page.goto('/devices/1');
+      await openDetailPage(page, '/devices', '1');
 
       // Click on attestation history tab
       await page.getByRole('tab', { name: /attestation history/i }).click();
@@ -480,7 +481,7 @@ test.describe('Devices Management', () => {
       await mockDeviceApi(page, { initialDevices: [deviceDetail as Device], deviceDetail });
       await mockTenantApi(page);
 
-      await page.goto('/devices/1');
+      await openDetailPage(page, '/devices', '1');
 
       // Click on certificates tab
       await page.getByRole('tab', { name: /certificates/i }).click();
@@ -497,7 +498,7 @@ test.describe('Devices Management', () => {
       });
       await mockTenantApi(page);
 
-      await page.goto('/devices/999');
+      await openDetailPage(page, '/devices', '999');
 
       await expect(page.getByText(/device not found/i)).toBeVisible();
       await expect(page.getByRole('button', { name: /back to devices/i })).toBeVisible();
@@ -509,7 +510,7 @@ test.describe('Devices Management', () => {
       await mockDeviceApi(page, { initialDevices: [deviceDetail as Device], deviceDetail });
       await mockTenantApi(page);
 
-      await page.goto('/devices/1');
+      await openDetailPage(page, '/devices', '1');
 
       // Click back button
       await page.locator('button').filter({ has: page.locator('svg') }).first().click();
@@ -642,7 +643,7 @@ test.describe('Devices Management', () => {
       await mockDeviceApi(page, { initialDevices: [deviceDetail as Device], deviceDetail });
       await mockTenantApi(page);
 
-      await page.goto('/devices/1');
+      await openDetailPage(page, '/devices', '1');
 
       // Set up dialog handler for confirmation
       page.on('dialog', (dialog) => dialog.accept());
@@ -757,7 +758,7 @@ test.describe('Devices Management', () => {
       });
       await mockTenantApi(page);
 
-      await page.goto('/devices/1');
+      await openDetailPage(page, '/devices', '1');
 
       // Should display error notification
       // Target the notification region specifically to ensure proper element selection
@@ -848,8 +849,8 @@ test.describe('Devices Management', () => {
       const deviceDetail = createMockDeviceDetail({
         id: 1,
         model: 'Attest-Detail-Device',
-        attestPub: 'mock-attest-pub-key',
-        ekCert: 'mock-ek-cert',
+        attest_pub: 'mock-attest-pub-key',
+        ek_cert: 'mock-ek-cert',
       });
 
       // Never collected until the refresh; afterwards the cache serves a fresh pass.
@@ -907,7 +908,7 @@ test.describe('Devices Management', () => {
       await mockDeviceApi(page, { initialDevices: [deviceDetail as Device], deviceDetail });
       await mockTenantApi(page);
 
-      await page.goto('/devices/1');
+      await openDetailPage(page, '/devices', '1');
 
       // Click disable button
       await page.getByRole('button', { name: /disable/i }).click();
@@ -926,7 +927,7 @@ test.describe('Devices Management', () => {
       await mockDeviceApi(page, { initialDevices: [deviceDetail as Device], deviceDetail });
       await mockTenantApi(page);
 
-      await page.goto('/devices/1');
+      await openDetailPage(page, '/devices', '1');
 
       // Click on attestation history tab
       await page.getByRole('tab', { name: /attestation history/i }).click();
@@ -945,7 +946,7 @@ test.describe('Devices Management', () => {
       await mockDeviceApi(page, { initialDevices: [deviceDetail as Device], deviceDetail });
       await mockTenantApi(page);
 
-      await page.goto('/devices/1');
+      await openDetailPage(page, '/devices', '1');
 
       // Click on certificates tab
       await page.getByRole('tab', { name: /certificates/i }).click();
