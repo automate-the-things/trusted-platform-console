@@ -75,6 +75,8 @@ export default function InvitationsPage() {
   const [fetchingInvitations, setFetchingInvitations] = useState(true);
   const [notification, setNotification] = useState<Notification | null>(null);
   const [isTenantOwner, setIsTenantOwner] = useState(false);
+  // No verdict until the token is read: neither Access Denied nor the form.
+  const [userRead, setUserRead] = useState(false);
 
   const showNotification = (message: string, type: NotificationType) => {
     setNotification({ message, type });
@@ -88,6 +90,7 @@ export default function InvitationsPage() {
         return;
       }
 
+      setUserRead(true);
       if (!user.isTenantOwner) {
         setIsTenantOwner(false);
         setNotification({
@@ -196,6 +199,14 @@ export default function InvitationsPage() {
     const date = new Date(dateString);
     return date.toLocaleDateString() + " " + date.toLocaleTimeString();
   };
+
+  if (!userRead) {
+    return (
+      <div className={styles.container}>
+        <div className={styles.loading}>Loading...</div>
+      </div>
+    );
+  }
 
   if (!isTenantOwner) {
     return (
