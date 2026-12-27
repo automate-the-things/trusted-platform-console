@@ -64,8 +64,15 @@ export function usePlatformProbes(): {
   const [errors, setErrors] = useState<ProbeErrors>({});
   const [isLoading, setIsLoading] = useState(true);
 
-  const read = useCallback(async () => {
+  // A new client starts a new read, so the hook is loading again.
+  const [readApi, setReadApi] = useState(api);
+  if (readApi !== api) {
+    setReadApi(api);
     setIsLoading(true);
+  }
+
+  // Reads and publishes; it sets state only after the answers arrive.
+  const load = useCallback(async () => {
     const keys = Object.keys(PLATFORM_PROBE_PATHS) as ProbeKey[];
     const results = await Promise.all(
       keys.map(async (key): Promise<{ key: ProbeKey; data: unknown; error?: string }> => {
@@ -96,14 +103,26 @@ export function usePlatformProbes(): {
         (next as Record<ProbeKey, unknown>)[r.key] = r.data;
       }
     }
-    setProbes(next);
-    setErrors(nextErrors);
-    setIsLoading(false);
+    return { next, nextErrors };
   }, [api]);
 
+  const publish = useCallback(
+    ({ next, nextErrors }: { next: PlatformProbes; nextErrors: ProbeErrors }) => {
+      setProbes(next);
+      setErrors(nextErrors);
+      setIsLoading(false);
+    },
+    []
+  );
+
+  const read = useCallback(async () => {
+    setIsLoading(true);
+    publish(await load());
+  }, [load, publish]);
+
   useEffect(() => {
-    void read();
-  }, [read]);
+    void load().then(publish);
+  }, [load, publish]);
 
   return { probes, errors, isLoading, refetch: read };
 }
