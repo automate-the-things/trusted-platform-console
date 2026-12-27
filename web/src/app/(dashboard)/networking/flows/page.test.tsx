@@ -110,6 +110,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  vi.restoreAllMocks();
 });
 
 describe("OpenFlowsPage", () => {
@@ -249,7 +250,23 @@ describe("OpenFlowsPage", () => {
     expect(toast).not.toHaveBeenCalledWith(expect.objectContaining({ title: "Flow Deleted" }));
   });
 
-  it("bulk-deletes the selected flows", async () => {
+  it("asks before a bulk delete and sends nothing when cancelled", async () => {
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+    withFlows([flowWeb, flowBare]);
+    render(<OpenFlowsPage />);
+    await screen.findByTestId("row-f1");
+    const reads = sdn.listFlows.mock.calls.length;
+
+    fireEvent.click(screen.getByText("bulk-Delete"));
+
+    expect(confirm).toHaveBeenCalledWith("Are you sure you want to delete 2 flow rule(s)?");
+    expect(sdn.deleteFlow).not.toHaveBeenCalled();
+    expect(toast).not.toHaveBeenCalled();
+    expect(sdn.listFlows.mock.calls.length).toBe(reads);
+  });
+
+  it("bulk-deletes the selected flows once confirmed", async () => {
+    vi.spyOn(window, "confirm").mockReturnValue(true);
     withFlows([flowWeb, flowBare]);
     sdn.deleteFlow.mockResolvedValue({});
     render(<OpenFlowsPage />);
@@ -266,6 +283,7 @@ describe("OpenFlowsPage", () => {
   });
 
   it("toasts a failed bulk delete with Unknown error for a non-Error", async () => {
+    vi.spyOn(window, "confirm").mockReturnValue(true);
     withFlows([flowWeb]);
     sdn.deleteFlow.mockRejectedValue("nope");
     render(<OpenFlowsPage />);
@@ -273,8 +291,34 @@ describe("OpenFlowsPage", () => {
 
     fireEvent.click(screen.getByText("bulk-Delete"));
     await waitFor(() =>
-      expect(toast).toHaveBeenCalledWith({ title: "Error deleting flows", description: "Unknown error", variant: "destructive" }),
+      expect(toast).toHaveBeenCalledWith({
+        title: "Error deleting flows",
+        description: "1 of 1 flow rules were not deleted: Unknown error",
+        variant: "destructive",
+      }),
     );
+  });
+
+  it("reads the list again after a bulk delete the server refuses in part", async () => {
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    withFlows([flowWeb, flowBare]);
+    sdn.deleteFlow.mockImplementation(async (_bridge: string, id: string) =>
+      id === "f1" ? {} : { success: false, error: { message: "flow not found" } },
+    );
+    render(<OpenFlowsPage />);
+    await screen.findByTestId("row-f1");
+    const reads = sdn.listFlows.mock.calls.length;
+
+    fireEvent.click(screen.getByText("bulk-Delete"));
+    await waitFor(() =>
+      expect(toast).toHaveBeenCalledWith({
+        title: "Error deleting flows",
+        description: "1 of 2 flow rules were not deleted: flow not found",
+        variant: "destructive",
+      }),
+    );
+    await waitFor(() => expect(sdn.listFlows.mock.calls.length).toBeGreaterThan(reads));
+    expect(sdn.deleteFlow).toHaveBeenCalledTimes(2);
   });
 
   it("toasts the bulk deactivate placeholder", async () => {

@@ -398,23 +398,32 @@ export default function OpenFlowsPage() {
 
   const handleBulkDelete = async (selectedFlows: OpenFlowRule[]) => {
     if (!selectedBridgeId) return;
-    try {
-      const results = await Promise.all(
-        selectedFlows.map((f) => sdn.deleteFlow(selectedBridgeId, f.id))
-      );
-      results.forEach(requireDeleted);
+    if (!window.confirm(`Are you sure you want to delete ${selectedFlows.length} flow rule(s)?`)) {
+      return;
+    }
+    // Every delete is settled before the list is read again: one refused
+    // delete must neither hide the others' outcome nor leave the table
+    // showing rows the server no longer has.
+    const results = await Promise.allSettled(
+      selectedFlows.map(async (f) => requireDeleted(await sdn.deleteFlow(selectedBridgeId, f.id)))
+    );
+    const failures = results.filter((r): r is PromiseRejectedResult => r.status === 'rejected');
+    if (failures.length === 0) {
       toast({
         title: 'Flows Deleted',
         description: `${selectedFlows.length} flow rules have been deleted`,
       });
-      refetchFlows();
-    } catch (err) {
+    } else {
+      const reason = failures[0].reason;
       toast({
         title: 'Error deleting flows',
-        description: err instanceof Error ? err.message : 'Unknown error',
+        description: `${failures.length} of ${selectedFlows.length} flow rules were not deleted: ${
+          reason instanceof Error ? reason.message : 'Unknown error'
+        }`,
         variant: 'destructive',
       });
     }
+    refetchFlows();
   };
 
   const handleBulkDeactivate = (selectedFlows: OpenFlowRule[]) => {
