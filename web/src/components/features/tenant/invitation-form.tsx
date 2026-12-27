@@ -50,10 +50,13 @@ export function InvitationForm({
   const [email, setEmail] = React.useState("");
   const [role, setRole] = React.useState<string>(() => defaultRole(roles));
 
-  // Keep the picked role one the tenant has once the role list arrives.
-  React.useEffect(() => {
-    setRole((current) => (roles.includes(current) ? current : defaultRole(roles)));
-  }, [roles]);
+  // Keep the picked role one the tenant has once the role list arrives:
+  // checked in the render that brings a new list.
+  const [shownRoles, setShownRoles] = React.useState(roles);
+  if (shownRoles !== roles) {
+    setShownRoles(roles);
+    if (!roles.includes(role)) setRole(defaultRole(roles));
+  }
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();

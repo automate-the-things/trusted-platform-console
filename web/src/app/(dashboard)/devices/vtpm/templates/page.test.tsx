@@ -310,8 +310,7 @@ describe('VTPMTemplatesPage', () => {
   }, 15_000);
 
   it('refuses a clone hostname that is not a DNS name without a POST', async () => {
-    // A traversal hostname, built without a parent-part literal for
-    // scripts/web-test-read-paths.sh: this test reads no file.
+    // A hostname that tries to leave the directory of the guests.
     const traversal = `${PARENT}/${PARENT}/outside/guest`;
     const prompt = vi.spyOn(window, 'prompt').mockReturnValue(traversal);
     const sent = stubControlPlane(routes());

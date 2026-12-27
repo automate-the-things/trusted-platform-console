@@ -1,6 +1,6 @@
 # Platform operations: engineering
 
-> **Status: NORMATIVE** · Scope: the dashboard and platform routes, their calls and limits in `web/src` · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: the dashboard and platform routes, their calls and limits in `web/src` · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
 Pages are `web/src/app/(dashboard)/dashboard/` and `web/src/app/(dashboard)/platform/`. Components are in `web/src/components/features/platform/`. Gating and sign-in are common to all features: see [web/README.md](../../web/README.md).
@@ -18,7 +18,7 @@ Gates are relative to `/api/v1`.
 | | shutdown | `POST /platform/shutdown` |
 | `/platform/services` | `getHealth` | `GET /platform/health` |
 | | `listServices`, `getServiceStatus` | none |
-| | `startService`, `stopService`, `restartService` | `POST /platform/services/{service}/start`, `/stop`, `/restart` |
+| | start, stop and restart, sent through the SDK's `ApiClient` | `POST /platform/services/{service}/start`, `/stop`, `/restart` |
 | `/platform/config` | `getConfig` | none |
 | | `reloadConfig`, `updateConfigSection` | `POST /platform/config/reload`, `PUT /platform/config/sections/{section}` |
 | | raw requests to `/api/v1/platform/config/snapshots`, its `/{id}` and `/{id}/rollback` | none |
@@ -38,6 +38,7 @@ The probes are `/platform/status`, `/platform/liveness` and `/platform/readiness
 
 ## Known limits
 
+- A v0.2.99-alpha server does not serve the start, stop and restart routes, so their controls are disabled as "not offered by this server". The SDK of that release has no method for them.
 - `/platform/events` has no event source. It turns each service of the health answer into one entry; "live" repeats that read every 5 seconds. Only the severities success and error and the category service occur.
 - The time range on `/platform/metrics` is not used by any call.
 - `/platform/health` has no disk size and shows the disk percentage on a scale of 100 GB.

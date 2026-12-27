@@ -5,6 +5,7 @@ import {
 } from './fixtures/auth-setup';
 import { mockTenantApi, ApiError } from './fixtures/api-mock';
 import { CA_OPS, mockCapabilities } from './fixtures/capabilities-mock';
+import { openDetailPage } from './fixtures/static-export';
 
 /**
  * Certificate Authority E2E Tests
@@ -844,7 +845,7 @@ test.describe('Certificate Authority - Certificates Page', () => {
       await mockCAApi(page, { certificateDetail: detail });
       await mockTenantApi(page);
 
-      await page.goto('/ca/certificates/detail-test-cert');
+      await openDetailPage(page, '/ca/certificates', 'detail-test-cert');
 
       // Verify detail page content
       await expect(page.getByRole('heading', { name: /certificate details/i })).toBeVisible();
@@ -861,7 +862,7 @@ test.describe('Certificate Authority - Certificates Page', () => {
       await mockCAApi(page, { certificateDetail: detail });
       await mockTenantApi(page);
 
-      await page.goto('/ca/certificates/download-cert');
+      await openDetailPage(page, '/ca/certificates', 'download-cert');
 
       // Verify download buttons are visible
       await expect(page.getByRole('button', { name: /pem/i })).toBeVisible();
@@ -878,7 +879,7 @@ test.describe('Certificate Authority - Certificates Page', () => {
       await mockCAApi(page, { certificateDetail: detail });
       await mockTenantApi(page);
 
-      await page.goto('/ca/certificates/active-detail');
+      await openDetailPage(page, '/ca/certificates', 'active-detail');
 
       await expect(page.getByRole('button', { name: /revoke/i })).toBeVisible();
     });
@@ -893,7 +894,7 @@ test.describe('Certificate Authority - Certificates Page', () => {
       await mockCAApi(page, { certificateDetail: detail });
       await mockTenantApi(page);
 
-      await page.goto('/ca/certificates/revoked-detail');
+      await openDetailPage(page, '/ca/certificates', 'revoked-detail');
 
       // Revoke button should not be visible for already revoked certs
       await expect(page.getByRole('button', { name: /revoke/i })).not.toBeVisible();
@@ -908,7 +909,7 @@ test.describe('Certificate Authority - Certificates Page', () => {
       await mockCAApi(page, { certificateDetail: detail, initialCertificates: [] });
       await mockTenantApi(page);
 
-      await page.goto('/ca/certificates/back-nav-cert');
+      await openDetailPage(page, '/ca/certificates', 'back-nav-cert');
 
       // Click back navigation link in breadcrumb
       await page.getByRole('link', { name: /certificates/i }).click();
@@ -922,7 +923,7 @@ test.describe('Certificate Authority - Certificates Page', () => {
       });
       await mockTenantApi(page);
 
-      await page.goto('/ca/certificates/nonexistent-cert');
+      await openDetailPage(page, '/ca/certificates', 'nonexistent-cert');
 
       // Should show error state (scope to main to avoid sidebar matches)
       await expect(page.getByRole('main').getByText(/error|not found/i).first()).toBeVisible();
@@ -1057,57 +1058,83 @@ test.describe('Certificate Authority - CRL Page', () => {
     ).toBeVisible();
   });
 
-  test('should show coming soon message', async ({ page }) => {
+  // The page reads GET /api/v1/ca/crl (#445): the CRL's validity, its
+  // revoked certificates, and the base64 DER that the downloads wrap.
+  async function mockCRL(page: Page, crl: Record<string, unknown>): Promise<void> {
+    await page.route('**/api/v1/ca/crl*', (route: Route) =>
+      route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ success: true, payload: { crl } }),
+      })
+    );
+  }
+
+  const REVOKED_SERIAL = '4f3a9c01d2';
+
+  test('should say when no certificates are revoked', async ({ page }) => {
     await mockCAApi(page);
     await mockTenantApi(page);
+    await mockCRL(page, { lastUpdate: '2026-01-01T00:00:00Z', nextUpdate: '2026-01-08T00:00:00Z', revokedCerts: [] });
 
     await page.goto('/ca/crl');
 
-    // The CRL page shows a coming soon message
-    await expect(page.getByText(/coming soon/i)).toBeVisible();
+    await expect(page.getByText('No certificates have been revoked.')).toBeVisible();
   });
 
   test('should display CRL status section', async ({ page }) => {
     await mockCAApi(page);
     await mockTenantApi(page);
+    await mockCRL(page, {
+      lastUpdate: '2026-01-01T00:00:00Z',
+      nextUpdate: '2026-01-08T00:00:00Z',
+      revokedCerts: [{ serial: REVOKED_SERIAL, reason: 'keyCompromise', revocationTime: '2025-12-31T12:00:00Z' }],
+    });
 
     await page.goto('/ca/crl');
 
-    // Verify status section elements (use .first() for elements that may match multiple)
-    await expect(page.getByText(/last updated/i).first()).toBeVisible();
-    await expect(page.getByText(/next update/i).first()).toBeVisible();
-    await expect(page.getByText('Revoked Certificates:', { exact: true })).toBeVisible();
+    await expect(page.getByText('Last update', { exact: true })).toBeVisible();
+    await expect(page.getByText('Next update', { exact: true })).toBeVisible();
+    await expect(page.getByText('Revoked count', { exact: true })).toBeVisible();
+    await expect(page.getByText('1 certificate currently revoked.')).toBeVisible();
+    await expect(page.getByRole('row').filter({ hasText: REVOKED_SERIAL })).toContainText('keyCompromise');
   });
 
-  test('should display distribution points section', async ({ page }) => {
+  test('should display distribution section', async ({ page }) => {
     await mockCAApi(page);
     await mockTenantApi(page);
+    await mockCRL(page, { lastUpdate: '2026-01-01T00:00:00Z', revokedCerts: [] });
 
     await page.goto('/ca/crl');
 
-    await expect(page.getByRole('heading', { name: /distribution points/i })).toBeVisible();
+    await expect(page.getByText('Distribution', { exact: true })).toBeVisible();
+    await expect(page.getByText('GET /api/v1/ca/crl', { exact: true })).toBeVisible();
   });
 
-  test('should show disabled generate CRL button', async ({ page }) => {
+  test('should disable the downloads until the CA has produced a CRL', async ({ page }) => {
     await mockCAApi(page);
     await mockTenantApi(page);
+    await mockCRL(page, { revokedCerts: [] });
 
     await page.goto('/ca/crl');
 
-    const generateButton = page.getByRole('button', { name: /generate crl/i });
-    await expect(generateButton).toBeVisible();
-    await expect(generateButton).toBeDisabled();
+    await expect(page.getByText('No certificates have been revoked.')).toBeVisible();
+    await expect(page.getByRole('button', { name: /download pem/i })).toBeDisabled();
+    await expect(page.getByRole('button', { name: /download der/i })).toBeDisabled();
   });
 
-  test('should show disabled download CRL button', async ({ page }) => {
+  test('should download the CRL as DER', async ({ page }) => {
     await mockCAApi(page);
     await mockTenantApi(page);
+    await mockCRL(page, { data: 'MIIBcrl=', lastUpdate: '2026-01-01T00:00:00Z', revokedCerts: [] });
 
     await page.goto('/ca/crl');
 
-    const downloadButton = page.getByRole('button', { name: /download crl/i });
-    await expect(downloadButton).toBeVisible();
-    await expect(downloadButton).toBeDisabled();
+    const downloadButton = page.getByRole('button', { name: /download der/i });
+    await expect(downloadButton).toBeEnabled();
+    const download = page.waitForEvent('download');
+    await downloadButton.click();
+    expect((await download).suggestedFilename()).toBe('platform.crl');
   });
 });
 
@@ -1135,7 +1162,7 @@ test.describe('Certificate Authority - Error States', () => {
     });
     await mockTenantApi(page);
 
-    await page.goto('/ca/certificates/nonexistent');
+    await openDetailPage(page, '/ca/certificates', 'nonexistent');
 
     // Should display error message
     await expect(page.getByText(/error/i)).toBeVisible();

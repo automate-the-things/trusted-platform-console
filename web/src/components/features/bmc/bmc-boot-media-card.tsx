@@ -63,8 +63,9 @@ export function BMCBootMediaCard({ profileID }: BMCBootMediaCardProps) {
   const [busy, setBusy] = useState(false);
   const [confirmUnmount, setConfirmUnmount] = useState(false);
 
-  const reload = useCallback(async () => {
-    const [boot, vm] = await Promise.all([ops.getBootDevice(), ops.getVirtualMedia()]);
+  const read = useCallback(() => Promise.all([ops.getBootDevice(), ops.getVirtualMedia()]), [ops]);
+
+  const show = useCallback(([boot, vm]: Awaited<ReturnType<typeof read>>) => {
     if (boot.success && boot.data) {
       setCurrent(boot.data.device);
       if (isBMCBootDevice(boot.data.device)) {
@@ -89,11 +90,16 @@ export function BMCBootMediaCard({ profileID }: BMCBootMediaCardProps) {
         variant: 'destructive',
       });
     }
-  }, [ops, toast]);
+  }, [toast]);
 
+  const reload = useCallback(async () => {
+    show(await read());
+  }, [read, show]);
+
+  // The state is set once the answers are in, not in the effect body.
   useEffect(() => {
-    void reload();
-  }, [reload]);
+    void read().then(show);
+  }, [read, show]);
 
   const setBootDevice = async () => {
     setBusy(true);

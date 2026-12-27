@@ -111,7 +111,9 @@ export default function EABCredentialsPage() {
     { keyId: string; hmacKey: string; resp: ValidateEABCredentialResponse } | undefined
   >(undefined);
   const validateInputs = React.useRef({ keyId: "", hmacKey: "" });
-  validateInputs.current = { keyId: validateKey.trim(), hmacKey: validateHmac };
+  React.useLayoutEffect(() => {
+    validateInputs.current = { keyId: validateKey.trim(), hmacKey: validateHmac };
+  });
   const verdict =
     validation && validation.keyId === validateKey.trim() && validation.hmacKey === validateHmac
       ? validation.resp
