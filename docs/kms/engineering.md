@@ -35,7 +35,7 @@ Pages are under `web/src/app/(dashboard)/kms/`, components under `web/src/compon
 - An algorithm that the list does not know is labelled AES-256. The key page shows the algorithm as the server sends it.
 - The list counts as symmetric only the AES, ChaCha20-Poly1305 and HMAC algorithms in its own table. The key page counts as symmetric any algorithm whose name contains `AES` or `HMAC`.
 - Export downloads `key_export.json` only when the response carries wrapped key material. It shows no success message.
-- Delete on `/kms/[id]` reports "Key disabled successfully" and reloads the key. It does not return to the list.
+- Delete on `/kms/[id]` reports "Key deleted successfully" and reloads the key. It does not return to the list.
 - The generate form always requests encrypt and decrypt usage, also for ECDSA keys. It does not send the metadata the user typed.
 
 ## Tests
