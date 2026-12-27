@@ -34,6 +34,37 @@ import { useToast } from '@/hooks/use-toast';
 import { useIDevID } from '@/hooks';
 import { useCapabilities } from '@/hooks/use-capabilities';
 import type { IDevID, IDevIDFilters } from '@/types/device';
+import type { GetIDevIDInfoResponse } from 'trusted-platform-sdk';
+
+type ListReply = Partial<GetIDevIDInfoResponse> & { idevids?: IDevID[] };
+
+// GET /api/v1/idevid answers the node's own IDevID (GetIDevIDInfo) inside the
+// response envelope, `payload.keyInfo`. The node has one IDevID, so the list
+// is its certificate when one is installed, and empty otherwise. A reply that
+// carries `idevids` is read as the list.
+function idevidsFromReply(body: unknown): IDevID[] {
+  const reply = (body ?? {}) as ListReply & { payload?: ListReply };
+  const data = reply.payload ?? reply;
+  if (Array.isArray(data.idevids)) return data.idevids;
+  const key = data.keyInfo;
+  const cert = key?.hasCertificate ? key.certificateInfo : undefined;
+  if (!cert) return [];
+  const expiry = cert.expiresAt ? Date.parse(cert.expiresAt) : NaN;
+  // No status is claimed for an expiry that is absent or not a date.
+  const status = Number.isNaN(expiry) ? undefined : expiry < Date.now() ? 'expired' : 'active';
+  return [
+    {
+      id: 'idevid',
+      deviceId: '',
+      deviceName: 'This node',
+      subject: cert.subjectCn ?? '',
+      serialNumber: cert.serialNumber ?? '',
+      ...(status ? { status } : {}),
+      issuedAt: cert.issuedAt ?? '',
+      expiresAt: cert.expiresAt ?? '',
+    } as IDevID,
+  ];
+}
 
 export default function IDevIDPage() {
   const { toast } = useToast();
@@ -67,7 +98,7 @@ export default function IDevIDPage() {
     };
     return ask()
       .then((data) => {
-        setIDevIDs(data.idevids || []);
+        setIDevIDs(idevidsFromReply(data));
       })
       .catch((error: unknown) => {
         toast({
