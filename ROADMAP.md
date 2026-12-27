@@ -5,7 +5,7 @@
 ## Mission
 
 Give administrators, tenant owners and device operators a graphical interface to the Trusted Platform.
-Build, test and release the web console and the desktop front end from this repository alone.
+Build, test and release the web console and its screens from this repository alone, and the desktop front end until it moves to go-trusted-platform.
 Use only the platform's published SDK packages and server releases.
 
 ## Milestones
@@ -46,6 +46,13 @@ No feature is shipped.
 ## Later
 
 - **sbom** — signed SBOM for each release artifact, and a licence check on every pull request — no issue yet — open
+- **console-kit** — tables, dialogs, form fields and theme from the shared kit — [#58](../../issues/58) — blocked: a first release of the kit
+- **sign-in** — sign-in through the shared packages, with no token in the browser's storage — [#61](../../issues/61) — blocked: go-qrdb [#3196](https://github.com/automate-the-things/go-qrdb/issues/3196), go-xkms [#4053](https://github.com/automate-the-things/go-xkms/issues/4053)
+- **svelte-console** — the web console in Svelte 5: shell, sign-in and mounted screens first, then the platform's own pages group by group — [#62](../../issues/62) — blocked: [#1](../../issues/1), `console-kit`, `sign-in`
+- **screen-composition** — the screens of the three lower consoles mounted — [#59](../../issues/59) — blocked: `svelte-console`, the lower consoles' screens packages, and go-trusted-platform [#4044](https://github.com/automate-the-things/go-trusted-platform/issues/4044)
+- **screen-packages** — the platform's own screens as a package — [#60](../../issues/60) — blocked: `svelte-console`, `console-package`
+- **screens-for-the-client-app** — the released screens in the desktop app of `platformctl` — [#57](../../issues/57) — blocked: `screen-packages`
+- **desktop**, **browser-only** — the desktop front end moves to go-trusted-platform, and the console serves a browser only — [#56](../../issues/56) — blocked: `console-package`, go-trusted-platform [#4062](https://github.com/automate-the-things/go-trusted-platform/issues/4062)
 
 ## Future
 
@@ -55,5 +62,6 @@ No feature is listed.
 
 - Upstream, go-trusted-platform JavaScript SDK `trusted-platform-sdk`: pinned none; released as a tarball on go-trusted-platform's releases. The web unit adopts it in [#1](../../issues/1).
 - Upstream, go-trusted-platform server release: pinned none; released as binaries on go-trusted-platform's releases. The end-to-end suites adopt it in [#1](../../issues/1).
-- Downstream, go-trusted-platform: its desktop shell and its server need released front ends to use in place of their own copies.
+- Upstream, the `console-kit` repository, the screens packages of qrdb-console, xkms-console and quicbaas-console, and the sign-in packages of go-qrdb and go-xkms: pinned none; each needs its first release.
+- Downstream, go-trusted-platform: its server embeds the released web console in a build under the tag `webui`. Its desktop shell takes the released desktop front end until that front end has moved there, and the released screens after that.
 - Standards watch: no draft standard is pinned here.
