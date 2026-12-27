@@ -1744,6 +1744,76 @@ test.describe('Networking Management', () => {
       // Check for total rules showing 0
       await expect(page.getByText('0').first()).toBeVisible();
     });
+
+    // The bulk Delete asks first. The DELETEs the page sends are recorded
+    // as they leave the browser, whatever the route answers.
+    async function flowsWithDeletes(page: Page): Promise<string[]> {
+      const flows = [
+        createMockFlow({ id: 'flow-bulk-1', bridgeId: 'bridge-1', priority: 100 }),
+        createMockFlow({ id: 'flow-bulk-2', bridgeId: 'bridge-1', priority: 50 }),
+      ];
+      await mockNetworkingApi(page, { flows });
+      await mockTenantApi(page);
+      // A flow delete is DELETE /sdn/flows with the bridge and flow in the body.
+      await page.route('**/api/v1/sdn/flows', async (route: Route, request: Request) => {
+        if (request.method() !== 'DELETE') {
+          await route.fallback();
+          return;
+        }
+        await route.fulfill({ status: 200, contentType: 'application/json', body: '{}' });
+      });
+      const deletes: string[] = [];
+      page.on('request', (request) => {
+        if (request.method() !== 'DELETE') return;
+        const body = request.postDataJSON() as { bridge_id?: string; flow_id?: string } | null;
+        deletes.push(`${new URL(request.url()).pathname} ${body?.bridge_id}/${body?.flow_id}`);
+      });
+
+      await page.goto('/networking/flows');
+      await expect(page.getByText('flow-bulk-1')).toBeVisible();
+      await expect(page.getByText('flow-bulk-2')).toBeVisible();
+      // The wide flows table scrolls its first column under the sidebar, so a
+      // pointer click lands on a sidebar link; tick each row from the keyboard.
+      for (const box of await page.getByRole('checkbox', { name: 'Select row' }).all()) {
+        await box.press('Space');
+        await expect(box).toBeChecked();
+      }
+      return deletes;
+    }
+
+    test('bulk delete sends no request when the operator cancels', async ({ page }) => {
+      const deletes = await flowsWithDeletes(page);
+      const asked: string[] = [];
+      page.once('dialog', async (dialog) => {
+        asked.push(dialog.message());
+        await dialog.dismiss();
+      });
+
+      await page.getByRole('button', { name: 'Delete (2)' }).click();
+      await expect.poll(() => asked).toEqual(['Are you sure you want to delete 2 flow rule(s)?']);
+      // The selection stays; nothing was deleted.
+      await expect(page.getByRole('button', { name: 'Delete (2)' })).toBeVisible();
+
+      // A confirmed delete afterwards sends exactly its own two requests: a
+      // request sent on the cancel would have arrived before them.
+      page.once('dialog', (dialog) => dialog.accept());
+      await page.getByRole('button', { name: 'Delete (2)' }).click();
+      await expect(page.getByText('Flows Deleted').first()).toBeVisible();
+      expect(deletes).toHaveLength(2);
+    });
+
+    test('bulk delete sends one request per selected flow once confirmed', async ({ page }) => {
+      const deletes = await flowsWithDeletes(page);
+      page.once('dialog', (dialog) => dialog.accept());
+
+      await page.getByRole('button', { name: 'Delete (2)' }).click();
+
+      await expect(page.getByText('Flows Deleted').first()).toBeVisible();
+      expect([...deletes].sort()).toEqual([
+        '/api/v1/sdn/flows bridge-1/flow-bulk-1',
+        '/api/v1/sdn/flows bridge-1/flow-bulk-2',
+      ]);
+    });
   });
 
   // ============================================================================
