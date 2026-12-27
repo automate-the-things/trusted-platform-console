@@ -12,7 +12,7 @@
  * behind the capability gate; onSaved re-reads the device.
  */
 
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { useDevice, useMutation } from 'trusted-platform-sdk';
 import type { Device } from 'trusted-platform-sdk';
 import { Button } from '@/components/ui/button';
@@ -34,9 +34,12 @@ export function DeviceSerialCard({ deviceId, serial, onSaved }: DeviceSerialCard
   const { toast } = useToast();
   const [value, setValue] = useState(serial ?? '');
 
-  useEffect(() => {
+  // A new serial from the device record replaces the field, during render.
+  const [shownSerial, setShownSerial] = useState(serial);
+  if (shownSerial !== serial) {
+    setShownSerial(serial);
     setValue(serial ?? '');
-  }, [serial]);
+  }
 
   const saveMutation = useMutation(
     // The SDK Device type requires every field; the server's Update keeps
