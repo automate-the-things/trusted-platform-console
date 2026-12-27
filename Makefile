@@ -10,10 +10,6 @@ WEB_NAME := trusted-platform-console
 WEB_UNITS := cmd/platformctl/frontend:trusted-platform-console-desktop \
              web:trusted-platform-console-web
 
-# web/ imports trusted-platform-sdk, which go-trusted-platform does not
-# publish yet (CLAUDE.md, "Pending upstream releases").
-WEB_SKIP.trusted-platform-console-web := core-sdk-unpublished
-
 include build/web.mk
 
 # The repository's own check, for what build/web.mk does not check: no unit
