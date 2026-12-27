@@ -59,8 +59,13 @@ export function toApiResponse<T>(result: ApiResult<T>): ApiResponse<T> {
   };
 }
 
+/**
+ * Send a factor request. `expectData` says whether the caller reads a body
+ * from a successful answer; when it does not, the result's data is undefined.
+ */
 async function factorsFetch<T>(
   path: string,
+  expectData: boolean,
   options: RequestInit = {}
 ): Promise<ApiResult<T>> {
   const jwt = getCookie("jwt");
@@ -90,8 +95,29 @@ async function factorsFetch<T>(
       return { ok: false, error: msg, status: resp.status };
     }
 
-    const data = (await resp.json()) as T;
-    return { ok: true, data };
+    // A call that expects no data succeeds on any 2xx answer, including an
+    // empty 204: its body is not read. A call that expects data fails on an
+    // empty answer or one that is not JSON, with the status the server sent.
+    if (!expectData) {
+      return { ok: true, data: undefined as T };
+    }
+    const text = await resp.text();
+    if (text.trim() === "") {
+      return {
+        ok: false,
+        error: "The server answered without the expected data.",
+        status: resp.status,
+      };
+    }
+    try {
+      return { ok: true, data: JSON.parse(text) as T };
+    } catch {
+      return {
+        ok: false,
+        error: "The server's answer could not be read.",
+        status: resp.status,
+      };
+    }
   } catch (err) {
     return {
       ok: false,
@@ -104,7 +130,8 @@ async function factorsFetch<T>(
 export const authFactorsApi = {
   list(userId: string): Promise<ApiResult<ListAuthFactorsResponse>> {
     return factorsFetch<ListAuthFactorsResponse>(
-      `/api/v1/users/${encodeURIComponent(userId)}/factors`
+      `/api/v1/users/${encodeURIComponent(userId)}/factors`,
+      true
     );
   },
 
@@ -114,6 +141,7 @@ export const authFactorsApi = {
   ): Promise<ApiResult<AddAuthFactorResponse>> {
     return factorsFetch<AddAuthFactorResponse>(
       `/api/v1/users/${encodeURIComponent(userId)}/factors`,
+      true,
       { method: "POST", body: JSON.stringify(req) }
     );
   },
@@ -121,6 +149,7 @@ export const authFactorsApi = {
   remove(userId: string, factorId: string): Promise<ApiResult<void>> {
     return factorsFetch<void>(
       `/api/v1/users/${encodeURIComponent(userId)}/factors/${encodeURIComponent(factorId)}`,
+      false,
       { method: "DELETE" }
     );
   },
@@ -131,6 +160,7 @@ export const authFactorsApi = {
   ): Promise<ApiResult<AddAuthFactorResponse>> {
     return factorsFetch<AddAuthFactorResponse>(
       `/api/v1/users/${encodeURIComponent(userId)}/factors/${encodeURIComponent(req.factor_id)}/rotate`,
+      true,
       { method: "PUT", body: JSON.stringify(req) }
     );
   },
@@ -141,6 +171,7 @@ export const authFactorsApi = {
   ): Promise<ApiResult<void>> {
     return factorsFetch<void>(
       `/api/v1/users/${encodeURIComponent(userId)}/factors/${encodeURIComponent(req.factor_id)}/label`,
+      false,
       { method: "PATCH", body: JSON.stringify({ label: req.label }) }
     );
   },
@@ -148,6 +179,7 @@ export const authFactorsApi = {
   setMFAPolicy(req: MFAPolicyRequest): Promise<ApiResult<void>> {
     return factorsFetch<void>(
       `/api/v1/tenants/${encodeURIComponent(req.tenant_id)}/security/mfa-policy`,
+      false,
       {
         method: "PUT",
         body: JSON.stringify({
