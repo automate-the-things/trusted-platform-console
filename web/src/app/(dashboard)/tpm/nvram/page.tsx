@@ -8,7 +8,8 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
-import { Badge } from "@/components/ui/badge";
+import { Badge, badgeVariants } from "@/components/ui/badge";
+import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -652,10 +653,14 @@ export default function TPMNVRAMPage() {
                 {["AUTHREAD", "AUTHWRITE", "OWNERREAD", "OWNERWRITE", "PPREAD", "PPWRITE", "WRITELOCK", "READLOCK", "NO_DA"].map((a) => {
                   const on = defineState.attrs.includes(a);
                   return (
-                    <Badge
+                    <button
                       key={a}
-                      variant={on ? "default" : "outline"}
-                      className="cursor-pointer"
+                      type="button"
+                      aria-pressed={on}
+                      className={cn(
+                        badgeVariants({ variant: on ? "default" : "outline" }),
+                        "cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+                      )}
                       onClick={() =>
                         setDefineState((s) => ({
                           ...s,
@@ -664,7 +669,7 @@ export default function TPMNVRAMPage() {
                       }
                     >
                       {a}
-                    </Badge>
+                    </button>
                   );
                 })}
               </div>
