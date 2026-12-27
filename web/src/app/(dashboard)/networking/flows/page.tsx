@@ -366,7 +366,9 @@ export default function OpenFlowsPage() {
       cell: ({ row }) => formatDuration(row.getValue('duration')),
     },
     {
-      id: 'actions',
+      // The row menu has its own ID: 'actions' is the flow rule's actions
+      // column above, and two columns with one ID collide in the table.
+      id: 'rowActions',
       cell: ({ row }) => (
         <DataTableRowActions
           row={row.original}

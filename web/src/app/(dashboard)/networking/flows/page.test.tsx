@@ -277,6 +277,16 @@ describe("OpenFlowsPage", () => {
     await waitFor(() => expect(sdn.listFlows.mock.calls.length).toBeGreaterThan(reads));
   });
 
+  it("gives every table column its own ID", async () => {
+    withFlows([flowWeb]);
+    render(<OpenFlowsPage />);
+    await screen.findByTestId("row-f1");
+
+    const ids = tableColumns.current.map((c) => c.id ?? c.accessorKey);
+    expect(ids).toContain("actions");
+    expect(new Set(ids).size).toBe(ids.length);
+  });
+
   it("asks before a bulk delete and sends nothing when cancelled", async () => {
     const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
     withFlows([flowWeb, flowBare]);
