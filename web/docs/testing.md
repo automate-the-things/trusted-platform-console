@@ -74,7 +74,7 @@ The global setup starts the pinned server release with a TPM simulator, in a run
 | `E2E_KEEP_DATA` | Keep the daemon's data after the run | unset |
 | `E2E_READY_TIMEOUT_MS` | How long to wait for the daemon | `240000` |
 
-The daemon's source is not in this repository. The suite cannot load yet: Node loads the 0.2.99-alpha SDK package's CommonJS build as an ES module ([pending upstream releases](../../docs/standalone-build/engineering.md#pending-upstream-releases)). On the released server, which is not built with the `e2e_seed` tag, `attestation-manifests`, `attestation-manifest-reads` and `attestation-verify` fail: their seeded manifests are not loaded. Without Go, `swtpm` or a container engine, as in the toolchain image, the live container specs skip and the vTPM specs skip or record a `gap`.
+The daemon's source is not in this repository. The suite is ES modules (`e2e/real-server/package.json` sets `"type": "module"`), so it imports the SDK's `dist/esm` build: the package's CommonJS build fails to load. The 0.2.99-alpha server refuses `platformd.test.yaml` (`section "certificate-authority" has unknown keys`), so global setup fails and no test runs yet ([pending upstream releases](../../docs/standalone-build/engineering.md#pending-upstream-releases)). On the released server, which is not built with the `e2e_seed` tag, `attestation-manifests`, `attestation-manifest-reads` and `attestation-verify` fail: their seeded manifests are not loaded. Without Go, `swtpm` or a container engine, as in the toolchain image, the live container specs skip and the vTPM specs skip or record a `gap`.
 
 ## Integration suite
 
