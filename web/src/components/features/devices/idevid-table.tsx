@@ -178,10 +178,12 @@ export function IDevIDTable({ idevids, onIDevIDChange, emptyMessage }: IDevIDTab
     try {
       const response = await idevid.getIDevIDCertificate();
 
-      if (response.error) {
+      // A refusal can come without an error field; success false is a refusal
+      // whatever else the answer carries, so no file is saved.
+      if (response.error || !response.success) {
         toast({
           title: 'Error',
-          description: response.error.message || 'Failed to download certificate',
+          description: response.error?.message || 'Failed to download certificate: the server refused the request',
           variant: 'destructive',
         });
         return;

@@ -187,6 +187,12 @@ export default function IDevIDDetailPage() {
     try {
       const response = await idevidService.getIDevIDCertificate();
 
+      // A refusal can come without an error field; success false is a refusal
+      // whatever else the answer carries, so no file is saved.
+      if (response.error || !response.success) {
+        throw new Error(response.error?.message || 'Failed to download certificate: the server refused the request');
+      }
+
       if (response.data?.certificate?.pem) {
         // DeviceIdentityCertificate has a pem property that contains the PEM string
         const blob = new Blob([response.data.certificate.pem], { type: 'application/x-pem-file' });
