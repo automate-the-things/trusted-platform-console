@@ -1046,8 +1046,9 @@ test.describe('TPM Management', () => {
 
       await page.goto('/tpm/pcrs');
 
-      // Verify PCR description is shown
-      await expect(page.getByText('BIOS/UEFI code')).toBeVisible();
+      // Verify PCR 0's description is shown in the table (the info card's
+      // "Measure BIOS/UEFI code and ..." paragraph also holds the words)
+      await expect(page.getByText('BIOS/UEFI code', { exact: true })).toBeVisible();
 
       // Verify status is shown for measured PCRs (text may vary: Active, active, Measured)
       await expect(page.getByText(/active|measured|used/i).first()).toBeVisible();
