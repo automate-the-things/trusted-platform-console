@@ -1,9 +1,9 @@
 # Web console: testing
 
-> **Status: NORMATIVE** · Scope: the unit and browser tests of `web/` · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: the unit and browser tests of `web/` · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
-The console cannot be installed from a clean checkout until `web/` pins a release of `trusted-platform-sdk` ([#1](https://github.com/automate-the-things/trusted-platform-console/issues/1)), so none of these tests runs from the root `make` targets yet. See [web/README.md](../README.md#build).
+`web/` pins a release of `trusted-platform-sdk`, so the console installs from a clean checkout. From the repository root, `make deps` installs it, and `make lint`, `make typecheck` and `make test` lint, type-check and run the unit tests of `web/` together with the other units. `make e2e` runs the mocked browser suite. See [web/README.md](../README.md#build).
 
 ## Suites
 
@@ -34,7 +34,7 @@ Do not add browsers or packages by hand in CI. The toolchain image has the syste
 
 Vitest runs in jsdom with the setup file `web/src/test/setup.ts`. A test sits beside the file that it tests.
 
-Some tests in `web/src/lib/` check the whole console: `capability-gate-coverage.test.ts` and the `coverage-matrix-*.test.ts` files check that controls are gated and that server operations are covered. When you add a control that calls the server, expect to update them.
+Some tests in `web/src/lib/` check the whole console: `capability-gate-coverage.test.ts`, the `feature-files-*.test.ts` files and `browser-spec-files.test.ts` check that controls are gated and that server operations are covered by unit tests and browser specs. When you add a control that calls the server, expect to update them.
 
 ## Mocked browser suite
 
