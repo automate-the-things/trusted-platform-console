@@ -1,6 +1,6 @@
 # Storage: user guide
 
-> **Status: NORMATIVE** · Scope: the object, key-value, time series, vector and backup pages of the web console · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: the object, key-value, time series, vector and backup pages of the web console · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
 These pages work with the data that the platform stores for you.
@@ -55,6 +55,7 @@ Give it a name and choose full, incremental or differential. A description, a st
 
 | What you see | What it means |
 |---|---|
-| "not offered by this server" on restoring or deleting a backup, on time series, or on searching or deleting a vector collection | The server has no such function. The console turns the control on when the server offers it |
+| "not offered by this server" on restoring or deleting a backup, or on searching or deleting a vector collection | The server has no such function. The console turns the control on when the server offers it |
+| "Time series queries is not enabled on this server" in place of the Time Series page | The server offers neither kind of time series query. The page appears when it offers one |
 | Only 100 rows | Key-value entries, objects and collections are read up to 100 at a time. Narrow the list with a prefix where the page has one |
 | Total objects and size look small | They count the objects that the page has loaded |
