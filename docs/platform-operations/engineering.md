@@ -15,7 +15,7 @@ Gates are relative to `/api/v1`.
 | | `getHealth`, `getMetrics`, `getTenant` | `GET /platform/health`, `/platform/metrics`, `/tenants/{id}` |
 | `/platform/health` | `getHealth`, `getMetrics`, `getSystemInfo` | `GET /platform/health`, `/platform/metrics`, `/platform/system` |
 | | `getVersion`, `listEntityTypes`, the three probe paths | none |
-| | shutdown | `POST /platform/shutdown` |
+| | shutdown, sent through the SDK's `ApiClient` | `POST /platform/shutdown` |
 | `/platform/services` | `getHealth` | `GET /platform/health` |
 | | `listServices`, `getServiceStatus` | none |
 | | start, stop and restart, sent through the SDK's `ApiClient` | `POST /platform/services/{service}/start`, `/stop`, `/restart` |
@@ -26,7 +26,7 @@ Gates are relative to `/api/v1`.
 | `/platform/metrics` | `getMetrics`, `getSystemInfo`, `getHealth` | as `/platform/health` |
 | `/platform/logs` | raw requests, and a server-sent event stream | `GET /platform/logs`, `/platform/logs/services`, `/platform/logs/stream` |
 
-The probes are `/platform/status`, `/platform/liveness` and `/platform/readiness`, read by `web/src/hooks/use-platform-probes.ts`.
+The probes are `/platform/status`, `/platform/liveness` and `/platform/readiness`, read through the SDK's `ApiClient` by `web/src/hooks/use-platform-probes.ts`.
 
 ## Invariants
 
@@ -34,7 +34,7 @@ The probes are `/platform/status`, `/platform/liveness` and `/platform/readiness
 - Each probe has its own row: a refused probe does not hide the others.
 - Stop, restart, shutdown, rollback and snapshot deletion ask for confirmation.
 - Service control shows the server's refusal word for word.
-- The configuration tree names the keys whose values the server reports as hidden.
+- When the server reports that it hid secrets, the configuration page shows how many keys it redacted. It does not name them.
 
 ## Known limits
 
