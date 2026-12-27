@@ -1,10 +1,10 @@
 import * as React from "react";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 // The state filter keeps only the rows in the chosen state. The list route
-// takes no state, so the page filters on its own: a Sealed filter used to
-// re-read the list and still show every (active) bundle.
+// takes no state, so the page filters on its own. Every row is active today,
+// so the filter offers no state that no row can have.
 
 const { vtpm, toast } = vi.hoisted(() => ({
   vtpm: {
@@ -80,15 +80,20 @@ afterEach(() => {
 });
 
 describe("vTPM state filter", () => {
-  it("Sealed drops the active bundle and Active restores it", async () => {
+  it("offers only the active state, the one every row has", async () => {
+    // Every row is marked active today: no source says a bundle is sealed,
+    // migrating or suspended, so those states are not offered.
     render(<VTPMPage />);
     await screen.findAllByText("vm-alpha");
 
-    fireEvent.change(screen.getByRole("combobox", { name: "State" }), { target: { value: "sealed" } });
-    await waitFor(() => expect(vtpm.listBundles).toHaveBeenCalledTimes(2));
-    await waitFor(() =>
-      expect(screen.queryAllByText("vm-alpha").filter((el) => el.closest("tr"))).toHaveLength(0),
-    );
+    const select = screen.getByRole("combobox", { name: "State" });
+    const values = within(select).getAllByRole("option").map((o) => (o as HTMLOptionElement).value);
+    expect(values).toEqual(["all", "active"]);
+  });
+
+  it("Active keeps the active bundle and All shows it", async () => {
+    render(<VTPMPage />);
+    await screen.findAllByText("vm-alpha");
 
     fireEvent.change(screen.getByRole("combobox", { name: "State" }), { target: { value: "active" } });
     expect((await screen.findAllByText("vm-alpha")).some((el) => el.closest("tr"))).toBe(true);

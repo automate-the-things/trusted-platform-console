@@ -130,7 +130,9 @@ export function VTPMTable({ vtpms, onVTPMChange }: VTPMTableProps) {
     return <Badge variant={variant}>{label}</Badge>;
   };
 
+  // An empty or unreadable date is unknown, never the current time.
   const formatDate = (date: string) => {
+    if (!date || Number.isNaN(new Date(date).getTime())) return 'Unknown';
     return new Date(date).toLocaleDateString('en-US', {
       year: 'numeric',
       month: 'short',
