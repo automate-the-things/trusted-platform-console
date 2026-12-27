@@ -198,11 +198,11 @@ const writes = (sent: { method: string }[]) => sent.filter((r) => r.method !== '
 
 describe('DNSRecordForm SRV port', () => {
   it.each([
-    ['create', undefined, 'Create', ''],
-    ['create', undefined, 'Create', '0'],
-    ['edit', srv, 'Update', ''],
-    ['edit', srv, 'Update', '0'],
-  ])('on %s (%#) shows a message at the field and sends nothing for port "%4$s"', async (_mode, record, submit, port) => {
+    ['create without a port', undefined, 'Create', ''],
+    ['create with port 0', undefined, 'Create', '0'],
+    ['edit without a port', srv, 'Update', ''],
+    ['edit with port 0', srv, 'Update', '0'],
+  ])('shows a message at the field and sends nothing on %s', async (_case, record, submit, port) => {
     const { sent } = renderForm(record);
     if (!record) {
       type('Name', '_sip._tcp');
