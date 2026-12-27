@@ -8,14 +8,14 @@
  * permissions as comma-separated text, as the new-role page does.
  */
 
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { useParams, usePathname, useRouter } from 'next/navigation';
 import { resolveDynamicId } from '@/utils/dynamic-route';
 import { useAuth } from '@/contexts/AuthContext';
 import { useIAM, useApi, useMutation, useToast } from '@/hooks';
 import { useCapabilities } from '@/hooks/use-capabilities';
 import { Gated } from '@/components/features/capabilities/gated';
-import { LegacyRole, UpdateRoleInput, LegacyUser, Permission } from '@/types/iam';
+import { LegacyRole, UpdateRoleInput, Permission } from '@/types/iam';
 
 // Role record as the REST API sends it: camelCase or snake_case keys (#445).
 interface RoleWire {
@@ -29,6 +29,7 @@ interface RoleWire {
   updated_at?: string;
 }
 import { formatPermissions, parsePermissions } from '../permissions-text';
+import { LIST_USERS_OP, listAllUsers, roleUsersState, usersWithRole } from '../role-users';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -57,6 +58,7 @@ export default function RoleDetailPage() {
   const roleId = resolveDynamicId(params, pathname, 'roles');
   const { loading: capsLoading, capability } = useCapabilities();
   const getCap = capability('GET /api/v1/iam/tenants/{tenant}/roles/{id}');
+  const usersCap = capability(LIST_USERS_OP);
 
   const [isEditing, setIsEditing] = useState(false);
   // Edit state is an overlay: null means "unchanged, show the fetched value".
@@ -76,15 +78,40 @@ export default function RoleDetailPage() {
     { enabled: !capsLoading && getCap.enabled }
   );
 
-  // Fetch users (placeholder - needs actual implementation in SDK if not available)
-  const [users] = useState<LegacyUser[]>([]);
+  // The role carries no users: read every user, and keep those whose role
+  // IDs hold this role.
+  const usersEnabled = getCap.enabled && usersCap.enabled;
+  const { data: usersData, isLoading: usersLoading, error: usersError } = useApi(
+    () => tenantId && usersEnabled
+      ? listAllUsers((request) => iam.listUsers(request), tenantId)
+      : Promise.resolve({ success: true, data: null }),
+    [tenantId, usersEnabled],
+    { enabled: !capsLoading && usersEnabled }
+  );
+  const roleUsers = useMemo(() => {
+    const state = roleUsersState({
+      capsLoading,
+      listCap: { enabled: usersCap.enabled, reason: usersCap.reason },
+      isLoading: usersLoading,
+      error: usersError,
+      data: usersData,
+    });
+    return state.status === 'ready'
+      ? { ...state, users: usersWithRole(state.users, roleId) }
+      : state;
+  }, [capsLoading, usersCap.enabled, usersCap.reason, usersLoading, usersError, usersData, roleId]);
+  const userCountText =
+    roleUsers.status === 'ready' ? String(roleUsers.users.length)
+      : roleUsers.status === 'loading' ? '…'
+        : 'Unknown';
 
   // Tolerate both the legacy {role: …} envelope and the current direct
   // payload shape; also accept snake_case timestamps from the server.
   // Reads the REST wire shape, which differs from the SDK/proto declaration — #445; typed once that contract is decided.
   const rawRole = role as unknown as (RoleWire & { role?: RoleWire }) | null | undefined;
   const roleRecord: RoleWire | null = rawRole?.role ?? rawRole ?? null;
-  const legacyRole: LegacyRole | null = roleRecord ? {
+  // The user count is not part of the role; see roleUsers.
+  const legacyRole: Omit<LegacyRole, 'userCount'> | null = roleRecord ? {
     id: roleRecord.id ?? '',
     name: roleRecord.name ?? '',
     description: roleRecord.description || '',
@@ -95,7 +122,6 @@ export default function RoleDetailPage() {
       action: p.split(':')[1] || '*',
       description: `Permission: ${p}`
     })),
-    userCount: users.length,
     createdAt: roleRecord.createdAt ?? roleRecord.created_at,
     updatedAt: roleRecord.updatedAt ?? roleRecord.updated_at
   } : null;
@@ -309,7 +335,13 @@ export default function RoleDetailPage() {
                   <p className="text-sm font-medium text-muted-foreground">
                     Users with this role
                   </p>
-                  <p className="text-2xl font-bold">{legacyRole.userCount}</p>
+                  <p
+                    className="text-2xl font-bold"
+                    data-testid="role-user-count"
+                    title={roleUsers.status === 'unavailable' ? roleUsers.reason : undefined}
+                  >
+                    {userCountText}
+                  </p>
                 </div>
                 <div>
                   <p className="text-sm font-medium text-muted-foreground">
@@ -334,7 +366,7 @@ export default function RoleDetailPage() {
           </TabsTrigger>
           <TabsTrigger value="users">
             <Users className="mr-2 h-4 w-4" />
-            Users ({legacyRole.userCount})
+            Users ({userCountText})
           </TabsTrigger>
         </TabsList>
 
@@ -406,46 +438,42 @@ export default function RoleDetailPage() {
               </CardDescription>
             </CardHeader>
             <CardContent>
-              {!users || users.length === 0 ? (
+              {roleUsers.status === 'loading' ? (
+                <p className="text-sm text-muted-foreground text-center py-4" data-testid="role-users-loading">
+                  Loading users...
+                </p>
+              ) : roleUsers.status === 'unavailable' ? (
+                <p className="text-sm text-destructive text-center py-4" data-testid="role-users-unavailable">
+                  The users could not be read: {roleUsers.reason}
+                </p>
+              ) : roleUsers.users.length === 0 ? (
                 <p className="text-sm text-muted-foreground text-center py-4">
                   No users assigned
                 </p>
               ) : (
-                <div className="space-y-2">
-                  {users.map((user) => (
-                    <div
-                      key={user.id}
-                      className="flex items-center gap-3 p-3 border rounded-md hover:bg-accent cursor-pointer"
-                      onClick={() => router.push(`/iam/users/${user.id}`)}
-                    >
-                      <Avatar className="h-8 w-8">
-                        {user.avatarUrl ? (
-                          <img src={user.avatarUrl} alt={user.name} />
-                        ) : (
-                          <div className="flex h-full w-full items-center justify-center bg-primary text-primary-foreground text-sm font-medium">
-                            {user.name.charAt(0).toUpperCase()}
-                          </div>
-                        )}
-                      </Avatar>
-                      <div className="flex-1">
-                        <p className="font-medium">{user.name}</p>
-                        <p className="text-sm text-muted-foreground">
-                          {user.email}
-                        </p>
-                      </div>
-                      <Badge
-                        variant={
-                          user.status === 'active'
-                            ? 'default'
-                            : user.status === 'disabled'
-                            ? 'destructive'
-                            : 'secondary'
-                        }
+                <div className="space-y-2" data-testid="role-users">
+                  {roleUsers.users.map((user) => {
+                    const name = user.name || user.email || user.id;
+                    return (
+                      <div
+                        key={user.id}
+                        className="flex items-center gap-3 p-3 border rounded-md hover:bg-accent cursor-pointer"
+                        onClick={() => router.push(`/iam/users/${user.id}`)}
                       >
-                        {user.status}
-                      </Badge>
-                    </div>
-                  ))}
+                        <Avatar className="h-8 w-8">
+                          <div className="flex h-full w-full items-center justify-center bg-primary text-primary-foreground text-sm font-medium">
+                            {name.charAt(0).toUpperCase()}
+                          </div>
+                        </Avatar>
+                        <div className="flex-1">
+                          <p className="font-medium">{name}</p>
+                          <p className="text-sm text-muted-foreground">
+                            {user.email}
+                          </p>
+                        </div>
+                      </div>
+                    );
+                  })}
                 </div>
               )}
             </CardContent>
