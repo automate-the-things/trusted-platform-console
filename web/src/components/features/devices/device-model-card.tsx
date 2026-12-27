@@ -11,7 +11,7 @@
  * onSaved re-reads the device. A refusal is shown as a destructive toast.
  */
 
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { useDevice, useMutation } from 'trusted-platform-sdk';
 import type { Device } from 'trusted-platform-sdk';
 import { Button } from '@/components/ui/button';
@@ -34,9 +34,12 @@ export function DeviceModelCard({ deviceId, model, onSaved }: DeviceModelCardPro
   const { toast } = useToast();
   const [value, setValue] = useState(model ?? '');
 
-  useEffect(() => {
+  // A new model from the device record replaces the field, during render.
+  const [shownModel, setShownModel] = useState(model);
+  if (shownModel !== model) {
+    setShownModel(model);
     setValue(model ?? '');
-  }, [model]);
+  }
 
   const saveMutation = useMutation(
     // The SDK Device type requires every field; the server's Update keeps

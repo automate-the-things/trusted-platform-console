@@ -14,7 +14,7 @@
  * is a destructive toast.
  */
 
-import { useEffect, useRef, useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { useDevice, useMutation } from 'trusted-platform-sdk';
 import type { ActivateDeviceResponse } from 'trusted-platform-sdk';
 import { Button } from '@/components/ui/button';
@@ -59,18 +59,25 @@ export function DeviceActivateCard({ serial, state, model, onChecked }: DeviceAc
   const [result, setResult] = useState<CheckedResult | undefined>(undefined);
   const revision = `${state ?? ''}|${model ?? ''}`;
   const current = useRef<ActivateVars>({ serial: (serial ?? '').trim(), macAddress: '', revision });
-  current.current = { serial: serialValue.trim(), macAddress: mac.trim(), revision };
+  useLayoutEffect(() => {
+    current.current = { serial: serialValue.trim(), macAddress: mac.trim(), revision };
+  });
 
-  useEffect(() => {
+  // A new serial replaces the field and clears the result, during render.
+  const [shownSerial, setShownSerial] = useState(serial);
+  if (shownSerial !== serial) {
+    setShownSerial(serial);
     setSerialValue(serial ?? '');
     setResult(undefined);
-  }, [serial]);
+  }
 
   // Cleared on the values, not on object identity: the re-read the card asks
   // for after a check returns the same state and model and keeps the result.
-  useEffect(() => {
+  const [shownRevision, setShownRevision] = useState(revision);
+  if (shownRevision !== revision) {
+    setShownRevision(revision);
     setResult(undefined);
-  }, [revision]);
+  }
 
   const activateMutation = useMutation(
     ({ serial: s, macAddress }: ActivateVars) =>
