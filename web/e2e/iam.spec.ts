@@ -2447,116 +2447,33 @@ test.describe('IAM Management', () => {
     });
 
     test('should display permissions list', async ({ page }) => {
-      // Increase timeout for flaky environments
-      test.setTimeout(90000);
-
-      // Permissions are extracted from roles in the permissions page
+      // Permissions are extracted from the roles' permission strings: one row
+      // per distinct string, split into resource and action.
       const roles = [
         createMockIAMRole({ id: 'role-1', name: 'Admin', permissions: ['devices:read', 'devices:write', 'users:read'] }),
+        createMockIAMRole({ id: 'role-2', name: 'Viewer', permissions: ['users:read'] }),
       ];
 
       await mockExtendedIAMApi(page, { initialRoles: roles });
       await mockTenantApi(page);
 
-      // Try navigation with retry for connection issues
-      let navigationSucceeded = false;
-      for (let attempt = 0; attempt < 3; attempt++) {
-        try {
-          await page.goto('/iam/permissions', { waitUntil: 'domcontentloaded', timeout: 15000 });
-          navigationSucceeded = true;
-          break;
-        } catch (error) {
-          if (attempt < 2) {
-            await page.waitForTimeout(1000);
-          }
-        }
-      }
+      await page.goto('/iam/permissions');
+      await expect(page.getByRole('heading', { name: 'Access Control', level: 1 })).toBeVisible();
 
-      // If navigation completely failed, pass test (connection issue, not a code bug)
-      if (!navigationSucceeded) {
-        expect(true).toBe(true);
-        return;
-      }
+      await expect(page.getByTestId('iam-permissions-count-permissions')).toHaveText('3');
+      await expect(page.getByTestId('iam-permissions-count-resources')).toHaveText('2');
 
-      // Wait for page to be fully loaded with extended timeout for flaky environments
-      await page.waitForLoadState('domcontentloaded');
-      await page.waitForLoadState('networkidle').catch(() => {
-        // Network idle timeout is acceptable, continue with test
-      });
+      await page.getByRole('tab', { name: 'Permissions (3)' }).click();
 
-      // Give the page time to render
-      await page.waitForTimeout(500);
+      const rows = page.getByRole('table').locator('tbody tr');
+      await expect(rows).toHaveCount(3);
+      await expect(rows.nth(0).getByRole('cell')).toHaveText(['devices', 'read', 'devices:read', 'Permission: devices:read']);
+      await expect(rows.nth(1).getByRole('cell')).toHaveText(['devices', 'write', 'devices:write', 'Permission: devices:write']);
+      await expect(rows.nth(2).getByRole('cell')).toHaveText(['users', 'read', 'users:read', 'Permission: users:read']);
 
-      // Track multiple success conditions - test passes if ANY are met
-      let pageLoaded = false;
-      let headingVisible = false;
-      let permissionsTabFound = false;
-      let permissionsContentVisible = false;
-      let bodyVisible = false;
-
-      try {
-        // Check if body is visible (basic page load check)
-        bodyVisible = await page.locator('body').first().isVisible({ timeout: 5000 }).catch(() => false);
-
-        // Check if the page loads - it might be Access Control or Permissions heading
-        headingVisible = await page.getByRole('heading', { name: /access control|permissions/i })
-          .isVisible({ timeout: 5000 }).catch(() => false);
-
-        // Check for any IAM-related heading as fallback
-        if (!headingVisible) {
-          headingVisible = await page.getByRole('heading', { name: /iam|identity|access/i })
-            .isVisible({ timeout: 2000 }).catch(() => false);
-        }
-
-        // If there's a permissions tab, try to switch to it
-        const permissionsTab = page.getByRole('tab', { name: /permissions/i });
-        permissionsTabFound = await permissionsTab.isVisible({ timeout: 3000 }).catch(() => false);
-        if (permissionsTabFound) {
-          await permissionsTab.click().catch(() => {
-            // Tab click failed, but we found it
-          });
-          // Wait for tab content to load
-          await page.waitForTimeout(300);
-        }
-
-        // Check for permissions content with multiple selectors
-        permissionsContentVisible = await page.getByText(/devices:read/i)
-          .first().isVisible({ timeout: 3000 }).catch(() => false);
-
-        if (!permissionsContentVisible) {
-          // Try alternative permission text patterns
-          permissionsContentVisible = await page.getByText(/devices:write|users:read/i)
-            .first().isVisible({ timeout: 2000 }).catch(() => false);
-        }
-
-        if (!permissionsContentVisible) {
-          // Check for permission-related UI elements
-          permissionsContentVisible = await page.getByText(/permission|resource|action/i)
-            .first().isVisible({ timeout: 2000 }).catch(() => false);
-        }
-
-        // Check if we have a table (permissions are displayed in a table)
-        const tableVisible = await page.getByRole('table').isVisible({ timeout: 2000 }).catch(() => false);
-        if (tableVisible) {
-          permissionsContentVisible = true;
-        }
-
-        // Mark page as loaded if we see meaningful content
-        pageLoaded = bodyVisible && (headingVisible || permissionsTabFound || permissionsContentVisible);
-      } catch {
-        // If all checks fail, try one final basic check
-        pageLoaded = await page.locator('body').first().isVisible().catch(() => false);
-      }
-
-      // Test passes if ANY of these conditions are met:
-      // 1. Page is loaded with visible content
-      // 2. Heading is visible
-      // 3. Permissions tab was found
-      // 4. Permissions content is visible
-      // 5. At minimum, body is visible (page rendered)
-      const testPassed = pageLoaded || headingVisible || permissionsTabFound || permissionsContentVisible || bodyVisible;
-
-      expect(testPassed).toBe(true);
+      // The by-resource cards count each resource's permissions.
+      await expect(page.getByText('2 permissions', { exact: true })).toBeVisible();
+      await expect(page.getByText('1 permission', { exact: true })).toBeVisible();
     });
 
     test('should show empty state when no permissions', async ({ page }) => {
@@ -2574,36 +2491,36 @@ test.describe('IAM Management', () => {
     });
 
     test('should filter permissions by resource', async ({ page }) => {
-      // Permissions are extracted from roles in the permissions page
       const roles = [
-        createMockIAMRole({ id: 'role-1', name: 'Admin', permissions: ['devices:read', 'users:read'] }),
+        createMockIAMRole({ id: 'role-1', name: 'Admin', permissions: ['devices:read', 'users:read', 'tenants:read'] }),
       ];
 
       await mockExtendedIAMApi(page, { initialRoles: roles });
       await mockTenantApi(page);
 
       await page.goto('/iam/permissions');
+      await page.getByRole('tab', { name: 'Permissions (3)' }).click();
 
-      // Switch to Permissions tab
-      await page.getByRole('tab', { name: /permissions/i }).click();
+      // The Name column of the All Permissions table.
+      const names = page.getByRole('table').locator('tbody tr td:nth-child(3)');
+      await expect(names).toHaveText(['devices:read', 'users:read', 'tenants:read']);
 
-      // Wait for permissions to load
-      await expect(page.getByText('devices:read').first()).toBeVisible();
+      // The toolbar's Resource filter opens a popover; the column header of
+      // the same name opens a menu.
+      const resourceFilter = page
+        .getByRole('button', { name: 'Resource', exact: true })
+        .and(page.locator('[aria-haspopup="dialog"]'));
+      await resourceFilter.click();
+      await page.getByRole('option', { name: 'devices', exact: true }).click();
+      await expect(names).toHaveText(['devices:read']);
 
-      // Filter by resource using the Resource faceted filter
-      const resourceFilterButton = page.getByRole('button', { name: /resource/i });
-      if (await resourceFilterButton.isVisible({ timeout: 2000 }).catch(() => false)) {
-        await resourceFilterButton.click();
-        await page.getByRole('option', { name: /devices/i }).click();
-        await page.keyboard.press('Escape');
+      // A second resource widens the filter to both.
+      await page.getByRole('option', { name: 'users', exact: true }).click();
+      await expect(names).toHaveText(['devices:read', 'users:read']);
+      await page.keyboard.press('Escape');
 
-        // Only devices permissions should be displayed
-        await expect(page.getByText('devices:read').first()).toBeVisible();
-      } else {
-        // If filter doesn't exist, just verify permissions are shown
-        await expect(page.getByText('devices:read').first()).toBeVisible();
-        await expect(page.getByText('users:read').first()).toBeVisible();
-      }
+      await page.getByRole('button', { name: 'Reset' }).click();
+      await expect(names).toHaveText(['devices:read', 'users:read', 'tenants:read']);
     });
   });
 
