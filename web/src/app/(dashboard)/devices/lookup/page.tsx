@@ -30,6 +30,7 @@ import { Gated } from "@/components/features/capabilities/gated";
 import { DeviceConfigLookup } from "@/components/features/devices/device-config-lookup";
 import { useCapabilities } from "@/hooks/use-capabilities";
 import { useApi, useDevice } from "@/hooks";
+import { isNotFound } from "@/lib/not-found";
 
 const OP_COUNT_DEVICES = "GET /api/v1/devices/count";
 const OP_COUNT_PROFILES = "GET /api/v1/device/profiles/count";
@@ -73,18 +74,6 @@ async function settle<T>(call: Promise<ApiResponse<unknown>>, key: "device" | "p
     if (isNotFound(err)) return { state: "not-found" };
     return { state: "failed", message: errorMessage(err) };
   }
-}
-
-/**
- * isNotFound reports whether an SDK error is a miss: the HTTP 404 status, or
- * the NOT_FOUND code when no status came with it. The message text never
- * decides, so a 500 or 503 whose message says "not found" stays a failure.
- */
-function isNotFound(err: unknown): boolean {
-  if (err === null || typeof err !== "object") return false;
-  const { status, code } = err as { status?: unknown; code?: unknown };
-  if (typeof status === "number") return status === 404;
-  return code === "NOT_FOUND";
 }
 
 function LookupResult<T>({
