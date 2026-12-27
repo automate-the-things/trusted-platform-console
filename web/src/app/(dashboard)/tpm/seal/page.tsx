@@ -22,6 +22,8 @@ import {
 import { useTPM, useMutation, useToast } from "@/hooks";
 import { Gated } from "@/components/features/capabilities/gated";
 import { useCapabilities } from "@/hooks/use-capabilities";
+import { textToBase64 } from "@/hooks/use-tpm-ops";
+import { base64ToHexDump, base64ToUtf8 } from "@/lib/base64-text";
 
 
 /**
@@ -59,7 +61,9 @@ export default function TPMSealPage() {
   const [sealCn, setSealCn] = React.useState("");
   const [sealedResult, setSealedResult] = React.useState<string>("");
   const [unsealCn, setUnsealCn] = React.useState("");
+  // The unsealed bytes, base64, as the server sent them.
   const [unsealedResult, setUnsealedResult] = React.useState<string>("");
+  const unsealedText = base64ToUtf8(unsealedResult);
 
   const handlePCRToggle = (index: number) => {
     setSelectedPCRs((prev) =>
@@ -78,7 +82,7 @@ export default function TPMSealPage() {
         throw new Error("Common name is required");
       }
       return tpm.seal({
-        data: btoa(sealData),
+        data: textToBase64(sealData),
         cn: sealCn,
         pcrIndices: selectedPCRs,
       });
@@ -117,11 +121,17 @@ export default function TPMSealPage() {
     {
       onSuccess: (response) => {
         if (response.data) {
-          setUnsealedResult(atob(response.data));
+          setUnsealedResult(response.data);
           toast({
             title: "Data unsealed successfully",
             description: "Data has been successfully unsealed",
             variant: "default",
+          });
+        } else {
+          toast({
+            title: "Error unsealing data",
+            description: "The server answered with no data",
+            variant: "destructive",
           });
         }
       },
@@ -140,6 +150,7 @@ export default function TPMSealPage() {
   };
 
   const handleUnseal = () => {
+    setUnsealedResult("");
     unsealMutation.mutate(undefined);
   };
 
@@ -323,12 +334,17 @@ export default function TPMSealPage() {
                 </Gated>
                 {unsealedResult && (
                   <div className="space-y-2">
-                    <Label>Unsealed Data</Label>
+                    <Label>{unsealedText === null ? "Unsealed Data (hex)" : "Unsealed Data"}</Label>
                     <Textarea
                       readOnly
                       className="min-h-[100px] font-mono"
-                      value={unsealedResult}
+                      value={unsealedText ?? base64ToHexDump(unsealedResult)}
                     />
+                    {unsealedText === null && (
+                      <p className="text-sm text-muted-foreground">
+                        This value is not valid UTF-8 text, so its bytes are shown as hex.
+                      </p>
+                    )}
                   </div>
                 )}
               </div>
