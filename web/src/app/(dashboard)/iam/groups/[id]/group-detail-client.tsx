@@ -19,7 +19,11 @@ import {
 } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Input } from '@/components/ui/input';
-import { GroupEditForm, type GroupEditChanges } from '@/components/features/iam/group-edit-form';
+import {
+  GroupEditForm,
+  UPDATE_GROUP_OP,
+  type GroupEditChanges,
+} from '@/components/features/iam/group-edit-form';
 
 // Group record as the REST API sends it: camelCase or snake_case keys (#445).
 interface GroupWire {
@@ -59,6 +63,7 @@ export default function GroupDetailClient() {
   const groupId = resolveDynamicId(params, pathname, 'groups');
   const { loading: capsLoading, capability } = useCapabilities();
   const getCap = capability('GET /api/v1/iam/tenants/{tenant}/groups/{id}');
+  const updateCap = capability(UPDATE_GROUP_OP);
 
   // Read the group once the server says it offers the read
   const { data: group, isLoading, error, refetch, mutate: setGroup } = useApi(
@@ -278,7 +283,9 @@ export default function GroupDetailClient() {
               name={g?.name ?? ''}
               description={g?.description ?? ''}
               saving={updateMutation.isLoading}
-              unavailableReason={updateUnavailable}
+              unavailableReason={
+                updateUnavailable ?? (updateCap.enabled ? undefined : updateCap.reason)
+              }
               error={updateError}
               onSave={(changes) => {
                 setUpdateError(undefined);
