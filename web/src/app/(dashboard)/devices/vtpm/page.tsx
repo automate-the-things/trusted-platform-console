@@ -8,7 +8,8 @@
  */
 
 import { useState, useMemo } from 'react';
-import { Plus, Filter } from 'lucide-react';
+import { Plus, Filter, AlertCircle } from 'lucide-react';
+import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
@@ -50,6 +51,7 @@ export default function VTPMPage() {
   // Fetch vTPM bundles using SDK
   const {
     data: bundlesData,
+    error: bundlesError,
     isLoading,
     refetch: fetchVTPMs,
   } = useApi(
@@ -230,6 +232,18 @@ export default function VTPMPage() {
           <div className="font-medium">vTPM bundles are not enabled on this server</div>
           <p className="text-sm text-muted-foreground mt-1">{listCap.reason}</p>
         </div>
+      ) : bundlesError ? (
+        // A failed read is not an empty list: say so where the list would be.
+        <Alert variant="destructive">
+          <AlertCircle className="h-4 w-4" />
+          <AlertTitle>Failed to load vTPM instances</AlertTitle>
+          <AlertDescription>
+            {bundlesError.message || 'Failed to fetch vTPM instances'}
+            <Button variant="outline" size="sm" className="ml-4" onClick={() => fetchVTPMs()}>
+              Retry
+            </Button>
+          </AlertDescription>
+        </Alert>
       ) : (
         <VTPMTable vtpms={vtpms} onVTPMChange={() => fetchVTPMs()} />
       )}
