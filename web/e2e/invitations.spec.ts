@@ -226,9 +226,9 @@ test.describe('Invitations Management', () => {
       await page.getByRole('button', { name: /create invitation/i }).click();
       await settle(page);
 
-      // The browser refuses the empty field and the page sends nothing
-      expect(await emailInput.evaluate((el: HTMLInputElement) => el.validity.valueMissing)).toBe(true);
+      // The page sends nothing and the browser refuses the empty field
       expect(creates).toHaveLength(0);
+      expect(await emailInput.evaluate((el: HTMLInputElement) => el.validity.valueMissing)).toBe(true);
     });
 
     test('should navigate back to dashboard', async ({ page }) => {
@@ -298,9 +298,9 @@ test.describe('Invitations Management', () => {
       await page.getByRole('button', { name: /create invitation/i }).click();
       await settle(page);
 
-      // The browser refuses the malformed address and the page sends nothing
-      expect(await emailInput.evaluate((el: HTMLInputElement) => el.validity.typeMismatch)).toBe(true);
+      // The page sends nothing and the browser refuses the malformed address
       expect(creates).toHaveLength(0);
+      expect(await emailInput.evaluate((el: HTMLInputElement) => el.validity.typeMismatch)).toBe(true);
     });
 
     test('should clear form after successful submission', async ({ page }) => {
