@@ -353,6 +353,7 @@ export default function GroupsPage() {
           <DataTable
             columns={columns}
             data={groups || []}
+            getRowId={(group) => group.id}
             searchKey="name"
             searchPlaceholder="Search groups..."
             loading={capsLoading || groupsLoading}

@@ -45,11 +45,12 @@ export interface DataTableProps<TData, TValue> {
   pageSizeOptions?: number[]
   onRowClick?: (row: TData) => void
   /**
-   * A stable row ID (e.g. the record's key). Without it selection is keyed by
-   * array index, so a refetch that removes a row hands its selection to the
-   * row that moves into its place.
+   * A stable row ID (e.g. the record's key), unique within the table. The
+   * selection is keyed by it, so a refetch that removes or reorders rows
+   * cannot hand one row's selection to another. Required: keying by array
+   * index would do exactly that.
    */
-  getRowId?: (row: TData, index: number) => string
+  getRowId: (row: TData, index: number) => string
   rowActions?: (row: TData) => React.ReactNode
   bulkActions?: {
     label: string
@@ -133,6 +134,7 @@ export interface DataTableProps<TData, TValue> {
  * <DataTable
  *   columns={columns}
  *   data={users}
+ *   getRowId={(user) => user.id}
  *   searchKey="name"
  *   searchPlaceholder="Search users..."
  *   filterableColumns={[
@@ -175,6 +177,28 @@ export function DataTable<TData, TValue>({
     []
   )
   const [sorting, setSorting] = React.useState<SortingState>([])
+
+  // The selection must not outlive the rows it was made on: an ID that is no
+  // longer in the rows is dropped, so a row created later under the same ID is
+  // not selected. Rows are compared one by one, not by array identity: callers
+  // pass a fresh `x || []` on every render.
+  const previousData = React.useRef(data)
+  React.useEffect(() => {
+    const previous = previousData.current
+    previousData.current = data
+    if (
+      previous.length === data.length &&
+      previous.every((row, i) => row === data[i])
+    ) {
+      return
+    }
+    const ids = new Set(data.map((row, i) => getRowId(row, i)))
+    setRowSelection((current) => {
+      const kept = Object.keys(current).filter((id) => ids.has(id))
+      if (kept.length === Object.keys(current).length) return current
+      return Object.fromEntries(kept.map((id) => [id, current[id]]))
+    })
+  }, [data, getRowId])
 
   const table = useReactTable({
     data,

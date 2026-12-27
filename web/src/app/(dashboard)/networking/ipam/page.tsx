@@ -624,6 +624,7 @@ export default function IPAMPage() {
           <DataTable
             columns={columns}
             data={pools}
+            getRowId={(pool) => pool.id}
             loading={loading}
             searchKey="name"
             searchPlaceholder="Search pools..."

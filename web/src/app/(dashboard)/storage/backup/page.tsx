@@ -730,6 +730,7 @@ export default function BackupPage() {
               <DataTable
                 columns={backupColumns}
                 data={backups}
+                getRowId={(backup) => backup.id}
                 searchKey="name"
                 searchPlaceholder="Filter backups..."
                 loading={isLoading}

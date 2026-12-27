@@ -177,7 +177,7 @@ test.describe('VPN peers and posture policies', () => {
   test('lists peers', async ({ page }) => {
     const state = await openVPNPage(page);
 
-    await expect(page.getByText('Enrolled Peers')).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Enrolled Peers' })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Revoke laptop-01' })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Revoke phone-02' })).toBeVisible();
     await expect(page.getByRole('cell', { name: 'all allowed' })).toBeVisible();
@@ -250,9 +250,9 @@ test.describe('VPN peers and posture policies', () => {
       ],
     });
 
-    await expect(page.getByText('Posture Policies')).toBeVisible();
-    await expect(page.getByRole('cell', { name: 'disk-encryption' })).toBeVisible();
-    await expect(page.getByRole('cell', { name: 'os-version' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Posture Policies' })).toBeVisible();
+    await expect(page.getByRole('cell', { name: 'disk-encryption', exact: true })).toBeVisible();
+    await expect(page.getByRole('cell', { name: 'os-version', exact: true })).toBeVisible();
     expect(callsTo(state, 'GET', '/posture-policies').length).toBeGreaterThan(0);
   });
 
@@ -285,7 +285,7 @@ test.describe('VPN peers and posture policies', () => {
     await dialog.getByRole('button', { name: 'Save' }).click();
 
     await expect(dialog).toBeHidden();
-    await expect(page.getByRole('cell', { name: 'os-version' })).toBeVisible();
+    await expect(page.getByRole('cell', { name: 'os-version', exact: true })).toBeVisible();
     const puts = callsTo(state, 'PUT', '/posture-policies/os-version');
     expect(puts).toHaveLength(1);
     expect(puts[0].body).toMatchObject({ tenantId: 'tenant-b', module: regoModule });

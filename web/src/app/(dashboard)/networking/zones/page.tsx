@@ -285,19 +285,23 @@ export default function ZonesPage() {
   const [deleteError, setDeleteError] = React.useState<string | null>(null);
   const [deleting, setDeleting] = React.useState(false);
 
-  // loadZones sets state only after the SDK call resolves, so the mount
-  // effect starts it without a synchronous setState; fetchZones (Retry,
-  // Refresh, after a write) shows the spinner first.
-  const loadZones = React.useCallback(async () => {
-    try {
-      const response = await sdn.listNetworkZones();
-      throwOnError(response);
-      setZones((response.data?.zones ?? []) as ZoneResponse[]);
-      setLoadError(null);
-    } catch (err) {
-      setLoadError(err instanceof Error ? err.message : String(err));
-    }
-    setLoading(false);
+  // loadZones sets state only in its promise callbacks, after the SDK call
+  // resolves, so the mount effect starts it without a synchronous setState;
+  // fetchZones (Retry, Refresh, after a write) shows the spinner first.
+  const loadZones = React.useCallback(() => {
+    const ask = async () => sdn.listNetworkZones();
+    return ask()
+      .then((response) => {
+        throwOnError(response);
+        setZones((response.data?.zones ?? []) as ZoneResponse[]);
+        setLoadError(null);
+      })
+      .catch((err: unknown) => {
+        setLoadError(err instanceof Error ? err.message : String(err));
+      })
+      .then(() => {
+        setLoading(false);
+      });
   }, [sdn]);
 
   const fetchZones = React.useCallback(async () => {
@@ -747,6 +751,7 @@ export default function ZonesPage() {
           <DataTable
             columns={columns}
             data={zones}
+            getRowId={(zone) => zone.name}
             loading={loading}
             searchKey="name"
             searchPlaceholder="Search zones..."

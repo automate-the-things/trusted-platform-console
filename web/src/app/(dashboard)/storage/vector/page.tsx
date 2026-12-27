@@ -795,6 +795,7 @@ export default function VectorDatabasePage() {
           <DataTable
             columns={columns}
             data={collections}
+            getRowId={(collection) => collection.name}
             searchKey="name"
             searchPlaceholder="Filter collections..."
             loading={loading}

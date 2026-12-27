@@ -37,6 +37,15 @@ interface CapabilityGate {
  * - Row actions (view, download, revoke, renew)
  * - Status badges with semantic colors
  */
+/**
+ * A certificate's row ID. A serial number is unique only among the
+ * certificates of one issuer (RFC 5280, 4.1.2.2), and the list holds the
+ * certificates of every CA, so the issuer is part of the ID.
+ */
+export function certificateRowId(cert: Certificate): string {
+  return JSON.stringify([cert.issuer, cert.serialNumber])
+}
+
 export function CertTable({
   certificates,
   onView,
@@ -215,6 +224,7 @@ export function CertTable({
     <DataTable
       columns={columns}
       data={certificates}
+      getRowId={certificateRowId}
       searchKey="subject"
       searchPlaceholder="Search certificates by subject..."
       filterableColumns={filterableColumns}

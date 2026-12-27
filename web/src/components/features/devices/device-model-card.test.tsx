@@ -46,6 +46,20 @@ describe('DeviceModelCard', () => {
     vi.unstubAllGlobals();
   });
 
+  it('shows the new model when the device record changes, replacing an edit', async () => {
+    stubControlPlane(routes());
+    const { rerender } = render(withControlPlane(<DeviceModelCard deviceId="7" model="X10" />));
+    const input = (await screen.findByLabelText('Model')) as HTMLInputElement;
+    expect(input.value).toBe('X10');
+    fireEvent.change(input, { target: { value: 'typed' } });
+    rerender(withControlPlane(<DeviceModelCard deviceId="7" model="X10" />));
+    expect((screen.getByLabelText('Model') as HTMLInputElement).value).toBe('typed');
+    rerender(withControlPlane(<DeviceModelCard deviceId="7" model="X12" />));
+    expect((screen.getByLabelText('Model') as HTMLInputElement).value).toBe('X12');
+    rerender(withControlPlane(<DeviceModelCard deviceId="7" />));
+    expect((screen.getByLabelText('Model') as HTMLInputElement).value).toBe('');
+  });
+
   it('saves the model through PUT /api/v1/devices/{id} and calls onSaved', async () => {
     const sent = stubControlPlane(routes());
     const onSaved = vi.fn();

@@ -213,7 +213,8 @@ export default function QuotesPage() {
         }
 
         extractedQuotes.push({
-          id: `${manifest.id}-host`,
+          // The VM's ID can be any string, "host" too: keep the parts apart.
+          id: JSON.stringify([manifest.id, "host"]),
           deviceId: manifest.hostId,
           deviceName: manifest.hostId,
           tpmManufacturer: "TPM 2.0",
@@ -240,7 +241,7 @@ export default function QuotesPage() {
         }
 
         extractedQuotes.push({
-          id: `${manifest.id}-${vm.vmId}`,
+          id: JSON.stringify([manifest.id, "vm", vm.vmId]),
           deviceId: vm.vmId,
           deviceName: `VM: ${vm.vmId}`,
           tpmManufacturer: "vTPM 2.0",
@@ -406,6 +407,7 @@ export default function QuotesPage() {
           <DataTable
             columns={columns}
             data={quotes}
+            getRowId={(quote) => quote.id}
             searchKey="deviceName"
             searchPlaceholder="Search by device name..."
             filterableColumns={[

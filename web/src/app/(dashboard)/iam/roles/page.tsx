@@ -361,6 +361,7 @@ export default function RolesPage() {
           <DataTable
             columns={columns}
             data={roles || []}
+            getRowId={(role) => role.id}
             searchKey="name"
             searchPlaceholder="Search roles..."
             loading={rolesLoading}

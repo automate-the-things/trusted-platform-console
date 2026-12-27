@@ -6,10 +6,12 @@ import type { ReactNode } from "react";
 // (network boundary, mocked here), formats match/actions/bytes/duration in
 // the table cells and adds or deletes flows.
 
-const { sdn, toast, capability } = vi.hoisted(() => ({
+const { sdn, toast, capability, tableColumns } = vi.hoisted(() => ({
   sdn: { listBridges: vi.fn(), listFlows: vi.fn(), addFlow: vi.fn(), deleteFlow: vi.fn() },
   toast: vi.fn(),
   capability: vi.fn(),
+  // The columns the page last handed the table.
+  tableColumns: { current: [] as { id?: string; accessorKey?: string }[] },
 }));
 
 vi.mock("@/hooks", async (importOriginal) => ({
@@ -30,26 +32,29 @@ type Action = { label: string; onClick: (rows: Row[]) => void };
 // formatting is what the test reads; selection and paging are the table's.
 vi.mock("@/components/ui/data-table", () => ({
   createSelectColumn: () => ({ id: "select" }),
-  DataTable: ({ columns, data, bulkActions }: { columns: Column[]; data: Row[]; bulkActions: Action[] }) => (
-    <div>
-      {data.map((r) => (
-        <div key={r.id} data-testid={`row-${r.id}`}>
-          {columns
-            .filter((c) => c.cell)
-            .map((c, i) => (
-              <div key={i} data-col={c.accessorKey ?? c.id}>
-                {c.cell!({ row: { getValue: (k) => r[k], original: r } })}
-              </div>
-            ))}
-        </div>
-      ))}
-      {bulkActions.map((a) => (
-        <button key={a.label} onClick={() => a.onClick(data)}>
-          bulk-{a.label}
-        </button>
-      ))}
-    </div>
-  ),
+  DataTable: ({ columns, data, bulkActions }: { columns: Column[]; data: Row[]; bulkActions: Action[] }) => {
+    tableColumns.current = columns;
+    return (
+      <div>
+        {data.map((r) => (
+          <div key={r.id} data-testid={`row-${r.id}`}>
+            {columns
+              .filter((c) => c.cell)
+              .map((c, i) => (
+                <div key={i} data-col={c.accessorKey ?? c.id}>
+                  {c.cell!({ row: { getValue: (k) => r[k], original: r } })}
+                </div>
+              ))}
+          </div>
+        ))}
+        {bulkActions.map((a) => (
+          <button key={a.label} onClick={() => a.onClick(data)}>
+            bulk-{a.label}
+          </button>
+        ))}
+      </div>
+    );
+  },
 }));
 
 vi.mock("@/components/ui/data-table-row-actions", () => ({
@@ -110,6 +115,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  vi.restoreAllMocks();
 });
 
 describe("OpenFlowsPage", () => {
@@ -213,18 +219,37 @@ describe("OpenFlowsPage", () => {
   });
 
   it("deletes a flow and refetches", async () => {
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
     withFlows([flowWeb]);
     sdn.deleteFlow.mockResolvedValue({});
     render(<OpenFlowsPage />);
     const row = await screen.findByTestId("row-f1");
 
     fireEvent.click(within(row).getByText("Delete"));
+    expect(confirm).toHaveBeenCalledWith('Are you sure you want to delete flow rule "web"?');
     await waitFor(() => expect(sdn.deleteFlow).toHaveBeenCalledWith("br-int", "f1"));
     await waitFor(() => expect(toast).toHaveBeenCalledWith({ title: "Flow Deleted", description: 'Flow "web" has been deleted' }));
     await waitFor(() => expect(sdn.listFlows).toHaveBeenCalledTimes(2));
   });
 
+  it("asks before a single delete and sends nothing when cancelled", async () => {
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+    withFlows([flowWeb]);
+    render(<OpenFlowsPage />);
+    const row = await screen.findByTestId("row-f1");
+    const reads = sdn.listFlows.mock.calls.length;
+
+    fireEvent.click(within(row).getByText("Delete"));
+
+    expect(confirm).toHaveBeenCalledWith('Are you sure you want to delete flow rule "web"?');
+    await Promise.resolve();
+    expect(sdn.deleteFlow).not.toHaveBeenCalled();
+    expect(toast).not.toHaveBeenCalled();
+    expect(sdn.listFlows.mock.calls.length).toBe(reads);
+  });
+
   it("toasts a failed delete", async () => {
+    vi.spyOn(window, "confirm").mockReturnValue(true);
     withFlows([flowWeb]);
     sdn.deleteFlow.mockRejectedValue(new Error("busy"));
     render(<OpenFlowsPage />);
@@ -236,20 +261,49 @@ describe("OpenFlowsPage", () => {
     );
   });
 
-  it("toasts a delete the SDK answers with success: false (a 404), not Flow Deleted", async () => {
+  it("toasts a delete the SDK answers with success: false (a 404), not Flow Deleted, and reads the list again", async () => {
+    vi.spyOn(window, "confirm").mockReturnValue(true);
     withFlows([flowWeb]);
     sdn.deleteFlow.mockResolvedValue({ success: false, error: { code: "NOT_FOUND", message: "flow not found" } });
     render(<OpenFlowsPage />);
     const row = await screen.findByTestId("row-f1");
+    const reads = sdn.listFlows.mock.calls.length;
 
     fireEvent.click(within(row).getByText("Delete"));
     await waitFor(() =>
       expect(toast).toHaveBeenCalledWith({ title: "Error deleting flow", description: "flow not found", variant: "destructive" }),
     );
     expect(toast).not.toHaveBeenCalledWith(expect.objectContaining({ title: "Flow Deleted" }));
+    await waitFor(() => expect(sdn.listFlows.mock.calls.length).toBeGreaterThan(reads));
   });
 
-  it("bulk-deletes the selected flows", async () => {
+  it("gives every table column its own ID", async () => {
+    withFlows([flowWeb]);
+    render(<OpenFlowsPage />);
+    await screen.findByTestId("row-f1");
+
+    const ids = tableColumns.current.map((c) => c.id ?? c.accessorKey);
+    expect(ids).toContain("actions");
+    expect(new Set(ids).size).toBe(ids.length);
+  });
+
+  it("asks before a bulk delete and sends nothing when cancelled", async () => {
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+    withFlows([flowWeb, flowBare]);
+    render(<OpenFlowsPage />);
+    await screen.findByTestId("row-f1");
+    const reads = sdn.listFlows.mock.calls.length;
+
+    fireEvent.click(screen.getByText("bulk-Delete"));
+
+    expect(confirm).toHaveBeenCalledWith("Are you sure you want to delete 2 flow rule(s)?");
+    expect(sdn.deleteFlow).not.toHaveBeenCalled();
+    expect(toast).not.toHaveBeenCalled();
+    expect(sdn.listFlows.mock.calls.length).toBe(reads);
+  });
+
+  it("bulk-deletes the selected flows once confirmed", async () => {
+    vi.spyOn(window, "confirm").mockReturnValue(true);
     withFlows([flowWeb, flowBare]);
     sdn.deleteFlow.mockResolvedValue({});
     render(<OpenFlowsPage />);
@@ -266,6 +320,7 @@ describe("OpenFlowsPage", () => {
   });
 
   it("toasts a failed bulk delete with Unknown error for a non-Error", async () => {
+    vi.spyOn(window, "confirm").mockReturnValue(true);
     withFlows([flowWeb]);
     sdn.deleteFlow.mockRejectedValue("nope");
     render(<OpenFlowsPage />);
@@ -273,8 +328,34 @@ describe("OpenFlowsPage", () => {
 
     fireEvent.click(screen.getByText("bulk-Delete"));
     await waitFor(() =>
-      expect(toast).toHaveBeenCalledWith({ title: "Error deleting flows", description: "Unknown error", variant: "destructive" }),
+      expect(toast).toHaveBeenCalledWith({
+        title: "Error deleting flows",
+        description: "1 of 1 flow rules were not deleted: Unknown error",
+        variant: "destructive",
+      }),
     );
+  });
+
+  it("reads the list again after a bulk delete the server refuses in part", async () => {
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    withFlows([flowWeb, flowBare]);
+    sdn.deleteFlow.mockImplementation(async (_bridge: string, id: string) =>
+      id === "f1" ? {} : { success: false, error: { message: "flow not found" } },
+    );
+    render(<OpenFlowsPage />);
+    await screen.findByTestId("row-f1");
+    const reads = sdn.listFlows.mock.calls.length;
+
+    fireEvent.click(screen.getByText("bulk-Delete"));
+    await waitFor(() =>
+      expect(toast).toHaveBeenCalledWith({
+        title: "Error deleting flows",
+        description: "1 of 2 flow rules were not deleted: flow not found",
+        variant: "destructive",
+      }),
+    );
+    await waitFor(() => expect(sdn.listFlows.mock.calls.length).toBeGreaterThan(reads));
+    expect(sdn.deleteFlow).toHaveBeenCalledTimes(2);
   });
 
   it("toasts the bulk deactivate placeholder", async () => {
