@@ -23,14 +23,14 @@ Alpha, with no release yet. The desktop front end and the web console build here
 The web console has pages for:
 
 - **Keys:** list, generate, rotate, export and delete keys, and use one to encrypt, decrypt, sign and verify.
-- **Certificates:** list, issue, renew, revoke and download certificates.
-- **Attestation:** manifests, quotes, event logs and stored verdicts.
-- **Devices and TPM:** devices, profiles and provisioning; TPM status, keys and PCRs.
-- **Users and tenants:** users, roles, groups and policies; tenant members, invitations and quotas.
-- **Networking:** bridges, VLANs, overlays, DNS, VPN and the gateway.
-- **Compute:** virtual machines, containers, images and snapshots.
+- **Certificates:** list, issue, renew, revoke and download certificates; certificate requests, the CRL, EAB credentials and the CA bundle.
+- **Attestation:** manifests, quotes, event logs, collection, verification, callers and stored verdicts.
+- **Devices and TPM:** devices, profiles, templates, lookup, BMC, IDevID, vTPMs and provisioning sessions; TPM status, keys, PCRs, quotes, the event log, NV storage, sealing, credentials, lockout and administration.
+- **Users and tenants:** users, roles, groups, policies, permissions, applications, tokens and tenants; tenant members, invitations and quotas; the account's security settings.
+- **Networking:** switches and bridges, ports, VLANs, overlays, IPAM, DNS, NTP, PXE, the proxy, zones, policies, flows, SDN, VPN and the gateway.
+- **Compute:** virtual machines, containers, images, snapshots, migrations and the registry.
 - **Storage:** object buckets, key-value entries, time series, vector collections and backups.
-- **Platform operations:** health, services, metrics, logs and configuration.
+- **Platform operations:** health, services, metrics, logs, events and configuration.
 
 ## Install
 
@@ -44,12 +44,14 @@ make docker-build-toolchain
 
 ## Quick start
 
-Check, test and build the desktop front end in the toolchain image:
+Install, type-check, test and build both front ends, the desktop GUI and the web console, in the toolchain image:
 
 ```sh
 IN_IMAGE_NETWORK=bridge scripts/in-toolchain-image.sh "$(make -s toolchain-image)" \
-  make deps lint typecheck test build
+  make deps typecheck test build
 ```
+
+`make lint` is left out because it fails on the web console for now ([open failures](docs/standalone-build/engineering.md#open-failures-in-the-web-unit)), and the first target that fails ends the command.
 
 The script copies the checkout into a container and removes the container when the command ends, so the build output stays inside it. [Toolchain image](docs/standalone-build/engineering.md#toolchain-image) shows how to get the release files out.
 
@@ -78,7 +80,7 @@ Both variables are optional and are read by `make docker-build-toolchain`. They 
 With the Node and npm versions of `scripts/tool-pins.sh` installed, run the targets directly:
 
 ```sh
-make deps lint typecheck test build
+make deps typecheck test build
 ```
 
 In the toolchain image, give the script every target in one command, because installed packages do not survive to the next one. [Standalone build](docs/standalone-build/engineering.md) lists every target, the pins, the workflows and the release files.
