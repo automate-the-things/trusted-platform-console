@@ -28,7 +28,7 @@ npx playwright test e2e/iam.spec.ts --project=chromium
 npx playwright test -c playwright.real-server.config.ts
 ```
 
-In `test/integration/web/`, with its own `npm ci`:
+In `test/integration/web/`, with its own `node_modules`. It has no lock file yet, so install with `npm install` there, not `npm ci`:
 
 ```bash
 BACKEND_URL=https://localhost:18443 npm run e2e
@@ -38,15 +38,15 @@ Do not add browsers or packages by hand in CI. The toolchain image has the syste
 
 ## Unit tests
 
-Vitest runs in jsdom with the setup file `web/src/test/setup.ts`. A test sits beside the file that it tests.
+Vitest runs in jsdom on an `https://localhost/` origin, so the `Secure` session cookie is kept. The setup file `web/src/test/setup.ts` gives Testing Library's async queries 5 seconds; a test times out after 10 seconds. A test sits beside the file that it tests.
 
-Some tests in `web/src/lib/` check the whole console: `capability-gate-coverage.test.ts`, the `feature-files-*.test.ts` files and `browser-spec-files.test.ts` check that controls are gated and that server operations are covered by unit tests and browser specs. When you add a control that calls the server, expect to update them.
+Some tests in `web/src/lib/` check the whole console: `capability-gate-coverage.test.ts`, the `feature-files-*.test.ts` files and `browser-spec-files.test.ts` check that controls are gated, `compute-gated-ops.test.ts` checks that every operation a compute page gates on is a route the server serves, and that server operations are covered by unit tests and browser specs. When you add a control that calls the server, expect to update them.
 
 ## Mocked browser suite
 
-- It starts the Next.js development server itself.
+- It starts the Next.js development server itself, on `http://localhost:3000`, and reuses one that runs already unless `CI` is set.
 - It uses one worker, a test timeout of 60 seconds and an `expect` timeout of 10 seconds.
-- Locally it runs Chromium only. With `CI` set it runs all five browser projects.
+- Locally it runs Chromium only, with no retries. With `CI` set it runs all five browser projects, with two retries.
 
 `web/e2e/api-routes-regression.spec.ts` reads `BACKEND_URL` and `E2E_SESSION_COOKIE`. Without `E2E_SESSION_COOKIE` it skips the pages that need a session.
 
@@ -55,20 +55,21 @@ Use the fixtures in `web/e2e/fixtures/`:
 | File | Purpose |
 |---|---|
 | `auth-setup.ts` | Sessions, for example `createTenantOwnerSession`, `createTenantMemberSession`, `createNoTenantSession` |
-| `capabilities-mock.ts` | `mockCapabilities(page, ops)`: the operations that the server offers |
+| `capabilities-mock.ts` | `offerServedCapabilities(context)`: every route the pinned server serves, from `routes.golden`. `mockCapabilities(page, ops)`: exactly the operations `ops`, for one page |
 | `api-mock.ts` | API answers, for example `mockAllApis`, `mockTenantApi`, `mockInvitationApi` |
 | `dashboard-api-mocks.ts`, `device-api-mock.ts` | Answers for the dashboard and device pages |
+| `static-export.ts` | `openDetailPage` and `servePlaceholderPages`: open a dynamic route's page with a real ID, as the exported site serves it |
 | `webauthn-mock.ts` | Passkey registration and login |
 
-The capability gate fails closed. A test that does not mock the capabilities finds every gated control disabled.
+The session fixtures of `auth-setup.ts` call `offerServedCapabilities`, so a signed-in page sees every route the pinned server serves. A spec narrows that with `mockCapabilities`. The capability gate fails closed: a page whose capabilities are not mocked finds every gated control disabled.
 
 ## Real server suite
 
-The global setup starts the pinned server release with a TPM simulator, in a run directory of its own, and copies `web/dist` into the server's `home` first: the released server has no console built in. It fails when the binary or `web/dist/index.html` is missing, and with the end of the server's log when the server does not start. The fixtures sign in through WebAuthn. The server serves the console, so the tests use one origin. The suite runs in Chromium with one worker and no retries.
+The global setup starts the pinned server release with a TPM simulator, in a run directory of its own, and copies `web/dist` into the server's `home` first: the released server has no console built in. It fails when the binary or `web/dist/index.html` is missing, and with the end of the server's log when the server does not start. The fixtures sign in through WebAuthn. The server serves the console, so the tests use one origin. The suite runs in Chromium with one worker and no retries, a test timeout of 60 seconds and an `expect` timeout of 15 seconds.
 
 | Variable | Purpose | Default |
 |---|---|---|
-| `PLATFORMD_BIN` | The daemon binary | the one `*/bin/platformd` in `CORE_SERVER_DIR` |
+| `PLATFORMD_BIN` | The daemon binary | the one `*/bin/platformd` or `platformd` in `CORE_SERVER_DIR` |
 | `CORE_SERVER_DIR` | Where the server release is unpacked; `make e2e` sets it to `.core/server` | unset |
 | `E2E_PORT` | The port on `localhost` | `18443` |
 | `E2E_KEEP_DATA` | Keep the daemon's data after the run | unset |
