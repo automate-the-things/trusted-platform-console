@@ -4,6 +4,28 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ok, refused, stubControlPlane, withControlPlane, type Answer } from '@/test/control-plane-fetch';
 import { BMCSensorsCard, formatSensorValue } from './bmc-sensors-card';
 
+// thrown.on makes the sensors read reject, as a call that throws does; the
+// SDK itself answers a dropped connection with success=false.
+// The ops object stays the same between renders, as the real hook's does.
+const thrown = vi.hoisted(() => ({ on: false }));
+vi.mock('@/hooks/use-bmc-status', async (importOriginal) => {
+  const real = await importOriginal<typeof import('@/hooks/use-bmc-status')>();
+  const wrapped = new WeakMap<object, ReturnType<typeof real.useBMCStatus>>();
+  return {
+    ...real,
+    useBMCStatus: (profileID: string) => {
+      const ops = real.useBMCStatus(profileID);
+      if (!wrapped.has(ops)) {
+        wrapped.set(ops, {
+          ...ops,
+          getSensors: () => (thrown.on ? Promise.reject(new TypeError('Failed to fetch')) : ops.getSensors()),
+        });
+      }
+      return wrapped.get(ops)!;
+    },
+  };
+});
+
 // #2033: every op served; the gate itself is bmc-cards.capability-gate.test.tsx.
 vi.mock('@/hooks/use-capabilities', () => ({
   useCapabilities: () => ({ loading: false, error: undefined, capability: () => ({ enabled: true }) }),
@@ -39,6 +61,7 @@ describe('BMCSensorsCard', () => {
   afterEach(() => {
     cleanup();
     vi.unstubAllGlobals();
+    thrown.on = false;
   });
 
   it('lists the readings', async () => {
@@ -113,5 +136,20 @@ describe('BMCSensorsCard', () => {
     expect(formatSensorValue({ name: 'x', value: 12, units: 'V', status: 'ok' })).toBe('12 V');
     expect(formatSensorValue({ name: 'x', value: 3.04, units: 'V', status: 'ok' })).toBe('3.0 V');
     expect(formatSensorValue({ name: 'x', value: 7, units: '', status: 'ok' })).toBe('7');
+  });
+
+  it('shows a sensors read that throws and reads again on Refresh', async () => {
+    stub();
+    thrown.on = true;
+    renderCard();
+
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toBe('Sensors unavailable: Failed to fetch');
+    await waitFor(() => expect((screen.getByRole('button', { name: 'Refresh' }) as HTMLButtonElement).disabled).toBe(false));
+
+    thrown.on = false;
+    await click('Refresh');
+    await waitFor(() => expect(screen.getByTestId('bmc-sensors')).toBeDefined());
+    expect(screen.queryByRole('alert')).toBeNull();
   });
 });

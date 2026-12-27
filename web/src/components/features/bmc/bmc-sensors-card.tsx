@@ -18,6 +18,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { sensorsNeedingAttention, useBMCStatus, type BMCSensorReading } from '@/hooks/use-bmc-status';
 import { useCapabilities } from '@/hooks/use-capabilities';
 import { NotEnabled } from '@/components/features/capabilities/not-enabled';
+import { settled } from '@/lib/settled';
 
 export interface BMCSensorsCardProps {
   profileID: string;
@@ -61,8 +62,7 @@ function BMCSensorsCardBody({ profileID }: BMCSensorsCardProps) {
   // Reads the sensors; the state is set once the answer is in.
   const read = useCallback(
     () =>
-      ops
-        .getSensors()
+      settled(ops.getSensors())
         .then((res) => {
           if (res.success) {
             setReadings(res.data ?? []);
