@@ -247,6 +247,7 @@ export function UserTable({
     <DataTable
       columns={columns}
       data={users}
+      getRowId={(user) => user.id}
       searchKey="name"
       searchPlaceholder="Search users..."
       filterableColumns={[

@@ -709,6 +709,7 @@ export default function KVStorePage() {
           <DataTable
             columns={columns}
             data={entries}
+            getRowId={(entry) => entry.key}
             searchKey="key"
             searchPlaceholder="Filter entries..."
             loading={loading}

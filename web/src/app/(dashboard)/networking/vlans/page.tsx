@@ -578,6 +578,7 @@ export default function VLANsPage() {
           <DataTable
             columns={columns}
             data={vlans}
+            getRowId={(vlan) => `${selectedBridgeId}/${vlan.id}`}
             loading={isLoading}
             searchKey="name"
             searchPlaceholder="Search VLANs..."

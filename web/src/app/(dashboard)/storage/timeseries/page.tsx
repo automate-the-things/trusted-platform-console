@@ -670,6 +670,7 @@ export default function TimeSeriesPage() {
           <DataTable
             columns={columns}
             data={metrics}
+            getRowId={(metric) => metric.id}
             searchKey="name"
             searchPlaceholder="Filter metrics..."
             loading={false}

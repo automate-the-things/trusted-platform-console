@@ -493,6 +493,7 @@ export default function TokensPage() {
           <DataTable
             columns={columns}
             data={apps}
+            getRowId={(app) => app.clientId}
             searchKey="name"
             searchPlaceholder="Search applications..."
             loading={appsLoading}

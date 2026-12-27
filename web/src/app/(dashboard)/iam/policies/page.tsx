@@ -380,6 +380,7 @@ export default function PoliciesPage() {
           <DataTable
             columns={columns}
             data={policies || []}
+            getRowId={(policy) => policy.name}
             searchKey="name"
             searchPlaceholder="Search policies..."
             loading={policiesLoading}

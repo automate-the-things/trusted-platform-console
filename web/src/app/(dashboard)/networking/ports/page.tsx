@@ -742,6 +742,7 @@ export default function SDNPortsPage() {
           <DataTable
             columns={columns}
             data={ports}
+            getRowId={(port) => `${port.switch}/${port.id}`}
             loading={isLoading}
             searchKey="name"
             searchPlaceholder="Search ports..."
