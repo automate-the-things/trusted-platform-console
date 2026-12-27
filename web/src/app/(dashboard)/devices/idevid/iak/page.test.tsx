@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { ok, refused, stubControlPlane, withControlPlane, type Answer } from '@/test/control-plane-fetch';
+import { ok, refused, stubControlPlane, withControlPlane, type Answer, type SentRequest } from '@/test/control-plane-fetch';
 import IAKPage from './page';
 
 // The IAK page drives the real SDK client (idevid.hasIAK, getIAKInfo,
@@ -393,5 +393,66 @@ describe('IAKPage', () => {
     expect((await screen.findByTestId('iak-error')).textContent).toBe('GetIAKInfo failed: tpm busy');
     expect(screen.queryByTestId('iak-handle')).toBeNull();
     expect(screen.queryByText('none')).toBeNull();
+  });
+});
+
+
+describe('IAKPage when the key is gone', () => {
+  afterEach(() => {
+    cleanup();
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  const infoReads = (sent: SentRequest[]) =>
+    sent.filter((r) => r.method === 'GET' && r.path === '/api/v1/idevid/iak').length;
+
+  it('asks for no key details and shows no error after Delete', async () => {
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    const routes: Record<string, Answer> = { [CAPS_PATH]: caps(), ...present, [DELETE_PATH]: ok({}) };
+    const sent = stubControlPlane(routes);
+    renderPage();
+    await screen.findByTestId('iak-handle');
+    await waitEnabled('Delete IAK');
+    const before = infoReads(sent);
+
+    // The SDK client keeps the fetch it was given: the routes answer anew.
+    routes[EXISTS_PATH] = ok({ exists: false });
+    routes[INFO_PATH] = refused(404, 'no IAK');
+    await click('Delete IAK');
+
+    await waitFor(() => expect(screen.getByTestId('iak-status').textContent).toBe('No IAK'));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(infoReads(sent)).toBe(before);
+    expect(screen.queryByTestId('iak-error')).toBeNull();
+    expect(screen.queryByTestId('iak-handle')).toBeNull();
+  });
+
+  it('asks for no key details and shows no error when Refresh finds no key', async () => {
+    const routes: Record<string, Answer> = { [CAPS_PATH]: caps(), ...present };
+    const sent = stubControlPlane(routes);
+    renderPage();
+    await screen.findByTestId('iak-handle');
+    const before = infoReads(sent);
+
+    routes[EXISTS_PATH] = ok({ exists: false });
+    routes[INFO_PATH] = refused(404, 'no IAK');
+    await click('Refresh');
+
+    await waitFor(() => expect(screen.getByTestId('iak-status').textContent).toBe('No IAK'));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(infoReads(sent)).toBe(before);
+    expect(screen.queryByTestId('iak-error')).toBeNull();
+  });
+
+  it('reads the key details again when Refresh finds the key', async () => {
+    const routes: Record<string, Answer> = { [CAPS_PATH]: caps(), ...present };
+    const sent = stubControlPlane(routes);
+    renderPage();
+    await screen.findByTestId('iak-handle');
+    const before = infoReads(sent);
+
+    await click('Refresh');
+    await waitFor(() => expect(infoReads(sent)).toBe(before + 1));
   });
 });
