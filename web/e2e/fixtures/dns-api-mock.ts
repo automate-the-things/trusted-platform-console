@@ -189,6 +189,21 @@ export async function mockDNSApi(page: Page, state: DNSMockState): Promise<DNSMo
         return ok(route, { zones: state.zones });
       }
 
+      if (parts[0] === 'zones' && parts.length === 1 && method === 'POST') {
+        const name = String(body?.name ?? '');
+        if (!name) return fail(route, 400, 'INVALID_ARGUMENT', 'zone name is required');
+        if (state.zones.some((z) => sameName(z.name, name))) {
+          return fail(route, 409, 'ALREADY_EXISTS', `zone ${name} already exists`);
+        }
+        const zone = wireZone(name, {}, {
+          id: String(state.zones.length + 1),
+          ttl: typeof body?.ttl === 'number' ? body.ttl : 3600,
+          internal: body?.internal !== false,
+        });
+        state.zones = [...state.zones, zone];
+        return ok(route, { status: done('zone created'), zone });
+      }
+
       if (parts[0] === 'resolve' && method === 'GET') {
         const fqdn = url.searchParams.get('fqdn') ?? '';
         const type = url.searchParams.get('type') ?? '';

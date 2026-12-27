@@ -255,4 +255,45 @@ test.describe("DNS zone, records and DNSSEC", () => {
     await expect(zoneRow.getByRole("cell").nth(2)).toHaveText("3");
     expect(state.zones[0].records?.aRecords).toEqual([{ name: "host1", value: "192.0.2.20", ttl: 3600 }]);
   });
+
+  test("CreateZone adds a zone", async ({ page }) => {
+    const state = await setup(page, { zones: [wireZone(ZONE)], dnssec: {} });
+    await page.goto("/networking/dns");
+    await expect(page.getByRole("row").filter({ hasText: ZONE })).toBeVisible();
+
+    await page.getByRole("button", { name: "Add Zone" }).click();
+    const dialog = page.getByRole("dialog", { name: "Add DNS Zone" });
+    await dialog.getByLabel("Zone Name *").fill("new.test");
+    await dialog.getByLabel("Default TTL (seconds)").fill("600");
+    const create = sent(page, "POST", "/api/v1/dns/zones");
+    await dialog.getByRole("button", { name: "Create" }).click();
+    expect((await create).postDataJSON()).toEqual({ name: "new.test.", ttl: 600, internal: true });
+
+    await expect(page.getByText("Zone created").first()).toBeVisible();
+    await expect(dialog).toBeHidden();
+    await expect(page.getByRole("row").filter({ hasText: "new.test." })).toBeVisible();
+    expect(state.zones.map((z) => z.name)).toEqual([ZONE, "new.test."]);
+  });
+
+  test("CreateZone shows the server's refusal", async ({ page }) => {
+    const state = await setup(page, { zones: [wireZone(`${ZONE}.`)], dnssec: {} });
+    await page.goto("/networking/dns");
+    await expect(page.getByRole("row").filter({ hasText: ZONE })).toBeVisible();
+
+    await page.getByRole("button", { name: "Add Zone" }).click();
+    const dialog = page.getByRole("dialog", { name: "Add DNS Zone" });
+    await dialog.getByLabel("Zone Name *").fill(ZONE);
+    await dialog.getByLabel("Default TTL (seconds)").fill("600");
+    const create = sent(page, "POST", "/api/v1/dns/zones");
+    await dialog.getByRole("button", { name: "Create" }).click();
+    expect((await create).postDataJSON()).toEqual({ name: `${ZONE}.`, ttl: 600, internal: true });
+
+    await expect(page.getByText("Failed to create zone").first()).toBeVisible();
+    await expect(page.getByText(`zone ${ZONE}. already exists`).first()).toBeVisible();
+    await expect(page.getByText("Zone created")).toHaveCount(0);
+    await expect(dialog).toBeVisible();
+    await expect(dialog.getByLabel("Zone Name *")).toHaveValue(ZONE);
+    await expect(dialog.getByLabel("Default TTL (seconds)")).toHaveValue("600");
+    expect(state.zones).toHaveLength(1);
+  });
 });
