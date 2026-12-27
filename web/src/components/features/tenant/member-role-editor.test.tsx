@@ -181,6 +181,15 @@ describe('MemberRoleEditor', () => {
     expect(trigger().textContent).toBe('operator');
   });
 
+  it('follows the role it is given when the page resolves it later', () => {
+    const { rerender } = render(
+      <MemberRoleEditor currentRole={'role-7f3a' as TenantRole} onRoleChange={vi.fn()} />,
+    );
+    expect(trigger().textContent).toBe('role-7f3a');
+    rerender(<MemberRoleEditor currentRole={'operator' as TenantRole} onRoleChange={vi.fn()} />);
+    expect(trigger().textContent).toBe('operator');
+  });
+
   it('reports a built-in role picked over a custom one', () => {
     const onRoleChange = vi.fn();
     render(<MemberRoleEditor currentRole={'operator' as TenantRole} onRoleChange={onRoleChange} />);
