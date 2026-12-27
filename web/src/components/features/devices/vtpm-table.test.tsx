@@ -61,12 +61,12 @@ vi.mock('@/components/ui/dropdown-menu', async (importOriginal) => {
 
 import { VTPMTable } from './vtpm-table';
 
-function bundle(id: string): VTPM {
+function bundle(id: string, name = 'host-a'): VTPM {
   return {
     id,
-    name: 'host-a',
+    name,
     vmId: id,
-    vmName: 'host-a',
+    vmName: name,
     state: 'active',
     pcrProfile: 'default',
     createdAt: '2026-12-01T00:00:00Z',
@@ -92,6 +92,15 @@ describe('VTPMTable row menu', () => {
     render(<VTPMTable vtpms={[bundle('a/b c?d#e')]} />);
     fireEvent.click(screen.getByRole('menuitem', { name: 'View Runtime State' }));
     expect(push).toHaveBeenCalledWith('/tpm/vtpm/a%2Fb%20c%3Fd%23e');
+  });
+});
+
+describe('VTPMTable row menu name', () => {
+  it('names each row menu with its vTPM', () => {
+    render(<VTPMTable vtpms={[bundle('bundle-1', 'host-a'), bundle('bundle-2', 'host-b')]} />);
+    expect(within(screen.getByRole('row', { name: /host-a/ })).getByRole('button', { name: 'Actions for host-a' })).toBeTruthy();
+    expect(within(screen.getByRole('row', { name: /host-b/ })).getByRole('button', { name: 'Actions for host-b' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Open menu' })).toBeNull();
   });
 });
 

@@ -126,7 +126,7 @@ function rowOf(page: Page, name: string) {
 }
 
 async function openMenu(page: Page, name: string): Promise<void> {
-  await rowOf(page, name).getByRole('button', { name: 'Open menu' }).click();
+  await rowOf(page, name).getByRole('button', { name: `Actions for ${name}` }).click();
   await expect(page.getByRole('menuitem', { name: 'View Details' })).toBeVisible();
 }
 

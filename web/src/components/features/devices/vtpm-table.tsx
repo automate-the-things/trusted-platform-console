@@ -187,7 +187,7 @@ export function VTPMTable({ vtpms, onVTPMChange }: VTPMTableProps) {
                         disabled={loadingId === vtpm.id}
                       >
                         <MoreHorizontal className="h-4 w-4" />
-                        <span className="sr-only">Open menu</span>
+                        <span className="sr-only">Actions for {vtpm.name}</span>
                       </Button>
                     </DropdownMenuTrigger>
                     <DropdownMenuContent align="end">
