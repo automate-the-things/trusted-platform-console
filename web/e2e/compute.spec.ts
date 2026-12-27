@@ -1198,7 +1198,8 @@ test.describe('Compute Management', () => {
 
       await page.goto('/compute/vms');
 
-      await expect(page.getByText(/compute is not available on this node/i)).toBeVisible();
+      // The SDK retries the 5xx read with backoff (about 9 s) before the page sees it
+      await expect(page.getByText(/compute is not available on this node/i)).toBeVisible({ timeout: 20000 });
       // No destructive error toast for the informational state.
       await expect(page.getByText(/failed to fetch vms/i)).not.toBeVisible();
     });
@@ -1218,7 +1219,8 @@ test.describe('Compute Management', () => {
 
       await page.goto('/compute/vms');
 
-      await expect(page.getByText(/failed to fetch vms/i).first()).toBeVisible();
+      // The SDK retries the 5xx read with backoff (about 9 s) before the page sees it
+      await expect(page.getByText(/failed to fetch vms/i).first()).toBeVisible({ timeout: 20000 });
       await expect(page.getByText(/compute is not available on this node/i)).not.toBeVisible();
     });
 
@@ -1239,7 +1241,8 @@ test.describe('Compute Management', () => {
 
       await page.goto('/compute/vms');
 
-      await expect(page.getByText(/failed to fetch vms/i).first()).toBeVisible();
+      // The SDK retries the 5xx read with backoff (about 9 s) before the page sees it
+      await expect(page.getByText(/failed to fetch vms/i).first()).toBeVisible({ timeout: 20000 });
       await expect(page.getByText(/compute is not available on this node/i)).not.toBeVisible();
     });
 
@@ -1254,7 +1257,8 @@ test.describe('Compute Management', () => {
 
       await page.goto('/compute/vms');
 
-      await expect(page.getByText(/failed to fetch vms/i).first()).toBeVisible();
+      // The SDK retries the 5xx read with backoff (about 9 s) before the page sees it
+      await expect(page.getByText(/failed to fetch vms/i).first()).toBeVisible({ timeout: 20000 });
       await expect(page.getByText(/compute is not available on this node/i)).not.toBeVisible();
     });
 
@@ -1328,7 +1332,8 @@ test.describe('Compute Management', () => {
 
       await page.goto('/compute/snapshots');
 
-      await expect(page.getByText(/compute is not available on this node/i)).toBeVisible();
+      // The SDK retries the 5xx read with backoff (about 9 s) before the page sees it
+      await expect(page.getByText(/compute is not available on this node/i)).toBeVisible({ timeout: 20000 });
       await expect(page.getByText(/error loading snapshots/i)).not.toBeVisible();
     });
 
@@ -1343,7 +1348,8 @@ test.describe('Compute Management', () => {
 
       await page.goto('/compute/snapshots');
 
-      await expect(page.getByText(/error loading snapshots/i).first()).toBeVisible();
+      // The SDK retries the 5xx read with backoff (about 9 s) before the page sees it
+      await expect(page.getByText(/error loading snapshots/i).first()).toBeVisible({ timeout: 20000 });
       await expect(page.getByText(/compute is not available on this node/i)).not.toBeVisible();
     });
   });
@@ -1573,7 +1579,8 @@ test.describe('Compute Management', () => {
 
       await page.goto('/compute/containers');
 
-      await expect(page.getByText(/compute is not available on this node/i)).toBeVisible();
+      // The SDK retries the 5xx read with backoff (about 9 s) before the page sees it
+      await expect(page.getByText(/compute is not available on this node/i)).toBeVisible({ timeout: 20000 });
       await expect(page.getByText(/failed to fetch containers/i)).not.toBeVisible();
     });
 
