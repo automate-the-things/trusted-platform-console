@@ -253,8 +253,10 @@ async function mockIAMUsersApi(
     await route.continue();
   });
 
-  // Route handler for role assignment - SDK uses /api/v1/iam/tenants/:tenantId/users/:userId/roles/:roleId
-  await page.route('**/api/v1/iam/tenants/*/users/*/roles/*', async (route: Route, request: Request) => {
+  // Route handler for role assignment. The SDK posts { roleId } to
+  // /api/v1/iam/tenants/:tenantId/users/:userId/roles (Next may add a trailing
+  // slash); the older /roles/:roleId form is served too.
+  await page.route(/\/api\/v1\/iam\/tenants\/[^/]+\/users\/[^/]+\/roles(\/[^/?]*)?\/?(\?.*)?$/, async (route: Route, request: Request) => {
     const method = request.method();
     const url = request.url();
 
@@ -274,8 +276,9 @@ async function mockIAMUsersApi(
       // Extract user ID and role ID from URL
       const userMatch = url.match(/\/users\/([^/?]+)\/roles/);
       const roleMatch = url.match(/\/roles\/([^/?]+)/);
+      const body = (request.postDataJSON() ?? {}) as { roleId?: string };
       const userId = userMatch ? userMatch[1] : null;
-      const roleId = roleMatch ? roleMatch[1] : null;
+      const roleId = roleMatch ? roleMatch[1] : body.roleId || null;
 
       if (userId && roleId) {
         const user = state.users.find((u) => u.id === userId);
@@ -772,6 +775,43 @@ test.describe('Tenant Members Management', () => {
 
       // Member should still be in list
       await expect(page.getByText('error@example.com')).toBeVisible();
+    });
+
+    // #27: a refused role change leaves the control on the role the member has.
+    test('should keep the member role when a role change is refused', async ({ page }) => {
+      const users = [
+        createMockIAMUser({ id: 'owner-1', email: 'owner@example.com', roles: ['owner'] }),
+        createMockIAMUser({ id: 'member-1', email: 'refused@example.com', roles: ['member'] }),
+      ];
+
+      const mockApi = await mockIAMUsersApi(page, {
+        initialUsers: users,
+        updateRoleError: { error: 'Role change not allowed', status: 403 },
+      });
+      await mockTenantApi(page);
+
+      await page.goto('/tenant/members');
+
+      const memberRow = page.getByRole('row').filter({ hasText: 'refused@example.com' });
+      const roleControl = memberRow.getByRole('combobox', { name: 'Select role' });
+      await expect(roleControl).toHaveText('Member');
+
+      const answer = page.waitForResponse(
+        (res) =>
+          res.request().method() === 'POST' &&
+          /\/users\/member-1\/roles\/?$/.test(new URL(res.url()).pathname) &&
+          res.request().postDataJSON()?.roleId === 'admin',
+      );
+      await expect(roleControl).toBeEnabled();
+      await roleControl.click();
+      const adminOption = page.getByRole('option', { name: /^Admin/ });
+      await expect(adminOption).toBeVisible();
+      await adminOption.click();
+      expect((await answer).status()).toBe(403);
+
+      await expect(page.getByText(/failed to update role/i).first()).toBeVisible();
+      await expect(roleControl).toHaveText('Member');
+      expect(mockApi.getUsers().find((u) => u.id === 'member-1')?.roles).toEqual(['member']);
     });
 
     test('should handle API error when fetching members', async ({ page }) => {
