@@ -8,7 +8,9 @@
   },
   "packageManager": "npm@11.21.3",
   "scripts": {
-    "e2e": "playwright test",
+    "lint": "tsc --noEmit -p tsconfig.json --noUnusedLocals --noFallthroughCasesInSwitch",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "e2e": "rm -f test-results/e2e-integration.json; playwright test; s=$?; node ../../../scripts/check-e2e-ran.mjs integration test-results/e2e-integration.json || exit 1; exit $s",
     "test": "playwright test",
     "test:ui": "playwright test --ui",
     "test:headed": "playwright test --headed",
@@ -16,6 +18,8 @@
     "report": "playwright show-report"
   },
   "devDependencies": {
-    "@playwright/test": "1.66.0"
+    "@playwright/test": "1.66.0",
+    "@types/node": "22.19.3",
+    "typescript": "5.9.3"
   }
 }

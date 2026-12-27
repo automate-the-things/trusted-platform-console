@@ -3,13 +3,15 @@
 # web/e2e/real-server/global-setup.ts copies this file into a fresh temporary
 # directory, starts `platformd --config config.yaml --init` there and waits on
 # /health/ready; global-teardown.ts stops it and removes the directory. So
-# every `make web-e2e` run is a fresh platform:
+# every real-server run (`npm run e2e` in web/, from `make e2e`) is a fresh
+# platform:
 #   - the TPM is the in-process software simulator (tpm.simulator: true), so
 #     no swtpm and no device are needed,
 #   - quicbaas is embedded on the in-memory backend,
-#   - the console (embedded by `make build WITH_WEB=1`) and its API are the
-#     public webservice on TLS port 18443, with a WebAuthn relying party for
-#     localhost. global-setup rewrites 18443 when E2E_PORT is set, and the
+#   - the console and its API are the public webservice on TLS port 18443,
+#     with a WebAuthn relying party for localhost. The released server has no
+#     console built in: it serves the files in `home` (trusted-data/www), and
+#     global-setup copies this repository's web/dist there before it starts. global-setup rewrites 18443 when E2E_PORT is set, and the
 #     internal webservice's __E2E_INTERNAL_PORT__ always (ports.ts).
 #
 # Derived from configs/platform/standalone/web-test.example.yaml. Every secret

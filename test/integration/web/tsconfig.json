@@ -9,8 +9,7 @@
     "forceConsistentCasingInFileNames": true,
     "resolveJsonModule": true,
     "declaration": false,
-    "outDir": "./dist",
-    "rootDir": ".",
+    "noEmit": true,
     "lib": ["ES2020", "DOM"],
     "types": ["node"]
   },

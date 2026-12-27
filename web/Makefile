@@ -149,55 +149,58 @@ test-e2e-headed:
 test-e2e-debug:
 	npx playwright test --debug
 
-# Integration Tests (uses ../test/integration/web directory via playwright.integration.config.ts)
+# Integration Tests: the suite in ../test/integration/web, with its own
+# playwright.config.ts and node_modules (`npm ci` there first).
 #
-# These tests run against the REAL backend server.
+# These tests run against a REAL platform server, given in BACKEND_URL; the
+# console URL FRONTEND_URL defaults to it (the server serves the console).
 #
 # Modes:
-#   test-integration        - Headless (default), results logged to playwright.log
+#   test-integration        - Headless (default), JSON report in test-results/
 #   test-integration-headed - With visible browser window (HEADED=1)
 #   test-integration-ui     - Interactive UI mode for local development
 #   test-integration-debug  - Debug mode with step-through
 #
+INTEGRATION_DIR := ../test/integration/web
+INTEGRATION_PW = cd $(INTEGRATION_DIR) && npx --no-install playwright test
+
 test-integration: start-backend
 	@echo "Running integration tests against real backend..."
-	@echo "Results will be in playwright.log"
-	npx playwright test --config playwright.integration.config.ts
-	@echo "Test results saved to playwright.log"
+	cd $(INTEGRATION_DIR) && npm run e2e
 
 test-integration-ui: start-backend
-	npx playwright test --config playwright.integration.config.ts --ui
+	$(INTEGRATION_PW) --ui
 
 test-integration-headed: start-backend
-	HEADED=1 npx playwright test --config playwright.integration.config.ts
+	HEADED=1 $(INTEGRATION_PW)
 
 test-integration-debug: start-backend
-	HEADED=1 npx playwright test --config playwright.integration.config.ts --debug
+	HEADED=1 $(INTEGRATION_PW) --debug
 
 # Run specific test file (headless by default, add HEADED=1 for browser)
 test-auth:
-	npx playwright test --config playwright.integration.config.ts auth.spec.ts
+	$(INTEGRATION_PW) auth.spec.ts
 
 test-dashboard:
-	npx playwright test --config playwright.integration.config.ts dashboard.spec.ts
+	$(INTEGRATION_PW) dashboard.spec.ts
 
 test-iam:
-	npx playwright test --config playwright.integration.config.ts iam.spec.ts
+	$(INTEGRATION_PW) iam.spec.ts
 
 test-tenant:
-	npx playwright test --config playwright.integration.config.ts tenant.spec.ts
+	$(INTEGRATION_PW) tenant.spec.ts
 
 test-ca-kms:
-	npx playwright test --config playwright.integration.config.ts ca-kms.spec.ts
+	$(INTEGRATION_PW) ca-kms.spec.ts
 
 test-devices:
-	npx playwright test --config playwright.integration.config.ts devices.spec.ts
+	$(INTEGRATION_PW) devices.spec.ts
 
 test-compute:
-	npx playwright test --config playwright.integration.config.ts compute.spec.ts
+	$(INTEGRATION_PW) compute.spec.ts
 
 test-api:
-	npx playwright test --config playwright.integration.config.ts api-integration.spec.ts
+	$(INTEGRATION_PW) api-integration.spec.ts
 
 # WebAuthn E2E tests — requires a running platform server
 # Defaults to QEMU server at server.example.com:8443
@@ -208,33 +211,28 @@ test-api:
 FRONTEND_URL ?= https://server.example.com:8443
 test-webauthn:
 	FRONTEND_URL=$(FRONTEND_URL) BACKEND_URL=$(FRONTEND_URL) \
-	npx playwright test --config playwright.integration.config.ts webauthn-e2e.spec.ts $(if $(HEADED),--headed)
+	$(INTEGRATION_PW) webauthn-e2e.spec.ts $(if $(HEADED),--headed)
 
 # Show test reports
 test-report:
-	npx playwright show-report ../test/integration/web/playwright-report
+	npx playwright show-report $(INTEGRATION_DIR)/playwright-report
 
-# View JSON test log
+# Summarise the integration suite's JSON report
 test-log:
-	@if [ -f playwright.log ]; then \
-		echo "=== Test Results Summary ==="; \
-		cat playwright.log | jq -r '.suites[] | .title + ": " + (.specs | length | tostring) + " tests"' 2>/dev/null || cat playwright.log; \
-	else \
-		echo "No playwright.log found. Run tests first with: make test-integration"; \
-	fi
+	node ../scripts/check-e2e-ran.mjs integration $(INTEGRATION_DIR)/test-results/e2e-integration.json
 
-# Show failed tests from log
+# Show the integration suite's failed tests
 test-failures:
-	@if [ -f playwright.log ]; then \
+	@f=$(INTEGRATION_DIR)/test-results/e2e-integration.json; if [ -f "$$f" ]; then \
 		echo "=== Failed Tests ==="; \
-		cat playwright.log | jq -r '.suites[].specs[] | select(.ok == false) | .title' 2>/dev/null || echo "No failures or invalid log format"; \
+		jq -r '.. | objects | select(.ok == false and has("tests")) | .title' "$$f" 2>/dev/null || echo "No failures or invalid report"; \
 	else \
-		echo "No playwright.log found. Run tests first."; \
+		echo "No $$f found. Run tests first with: make test-integration"; \
 	fi
 
 # Clean test artifacts
 test-clean:
-	rm -rf test-results playwright-report playwright.log ../test/integration/web/test-results ../test/integration/web/playwright-report
+	rm -rf test-results playwright-report ../test/integration/web/test-results ../test/integration/web/playwright-report
 
 # Help
 help:
