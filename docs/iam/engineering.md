@@ -55,6 +55,13 @@ The factor calls are raw requests in `web/src/utils/auth-factors-api.ts` and `we
 
 The SDK reports an HTTP refusal as a response with `success: false`; it does not throw. A page that calls it directly must look at each result, also when it awaits several calls at once.
 
+- Bulk delete on the users, roles, groups, policies, applications and tokens pages awaits every delete with `Promise.allSettled`, counts a rejected call and a `success: false` answer as failed, shows a success toast only when none failed and otherwise an error toast naming how many failed, and reads the list again in both cases.
+- The user form resets only when it opens, or opens for another user ID, so a refusal or a later roles read keeps what was typed. The 8-character password minimum applies whenever a password is typed, also when editing; an empty password when editing is not sent.
+- The token form toggles a scope with a functional update; a row click ignores clicks that come from the checkbox or its hidden input, so one click toggles once. The form is reset when it opens, during render, not in an effect.
+- `/iam/permissions` shows a dash count and a not-enabled notice with the reason for each list whose read op the server does not offer (permissions follow the roles op), and sends no read for it.
+- `/iam/tenants` keeps **Previous** and **Retry** in the error notice when a page read fails.
+- `getUserFromToken` decodes the JWT payload as UTF-8 (`TextDecoder` with `fatal`), so an accented email decodes; a malformed token still gives no user.
+
 ## Known limits
 
 - The user status is always shown as active, and **Disable** is always off.
@@ -64,6 +71,8 @@ The SDK reports an HTTP refusal as a response with `success: false`; it does not
 - `/iam/groups/[id]` has no fields to edit.
 - `/iam/policies/new` builds a policy with one rule. No page edits the rules afterwards.
 - `/iam/permissions`, `/account/security` and `/auth/login` have no navigation entry.
+- `/iam/users` shows no pending-users count; the server keeps no user status.
+- The "require 2 or more factors" switch on `/account/security` does not show the stored rule; that needs a server and SDK read.
 
 ## Tests
 

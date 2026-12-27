@@ -50,7 +50,7 @@ On `/account/security`, choose **Add factor** and then a type:
 - **FIDO2 / Passkey**: follow your browser's prompts.
 - **mTLS Certificate**: choose **Upload existing cert**, and upload the PEM file of a certificate whose private key you already hold. Do the same when you rotate a certificate.
 
-PIV needs the desktop application. You can also rename, rotate or remove a factor. You cannot remove the last one.
+PIV needs the desktop application. You can also rename, rotate or remove a factor. You cannot remove the last one. Rotating a factor opens the wizard at its second step; **Add factor** opens it at the first.
 
 ### Create a user and give them roles
 
@@ -59,7 +59,7 @@ PIV needs the desktop application. You can also rename, rotate or remove a facto
 
 The console's sign-in pages accept passkeys, FIDO2 keys and client certificates. They do not accept a password.
 
-After you delete several users at once, reload the list and check that they are gone.
+When you delete several users, applications, tokens, roles, groups or policies at once, the console says how many of them could not be deleted and reads the list again. If **Edit User** is refused, the dialog stays open with what you typed. When you edit a user, leave the password empty to keep it; a new password needs at least 8 characters.
 
 To change the roles, open the user. Remove one role there, or choose **Edit User** to change the set.
 
@@ -77,11 +77,11 @@ Open **Groups** and choose **Add Group**. Enter a name and a description. The co
 2. Choose **Validate** to check it, then **Create Policy**.
 3. Open the policy to test it. Give a subject, roles, groups, an action and a resource, and choose **Run test**.
 
-You can change a policy's description, priority and labels. To change its rules, delete it and create it again.
+You can change a policy's description, priority and labels. Its rules cannot be changed after creation: to change them, delete it and create it again. The new policy page says so.
 
 ### Register an application or a token
 
-Choose **Register Application** under **Applications** or **API Tokens**. **Copy the secret at once.** The console shows it only when you register the application or rotate the secret. After a rotation, the old secret stops working at once.
+Choose **Register Application** under **Applications** or **API Tokens**. On **API Tokens**, the form opens empty each time; click a scope, or its row, once to select it and again to clear it. **Copy the secret at once.** The console shows it only when you register the application or rotate the secret. After a rotation, the old secret stops working at once.
 
 Both pages list the same applications. Deleting an entry on either page deletes the application.
 
@@ -99,3 +99,5 @@ Open `/iam/permissions`, enter a user ID, a resource and an action, and choose *
 | A group shows "members unavailable" | The server did not return the members. The group may still have some |
 | A group shows 0 members in a list | The list also shows 0 when the server returned no members. Open the group to check |
 | A single control turns grey after you use it | The server does not provide that function. The message gives the reason |
+| Access Control shows a dash and "list is not enabled on this server" | The server does not offer that list. The notice gives the reason |
+| A tenants page fails to load | Choose **Retry**, or **Previous** to go back a page |
