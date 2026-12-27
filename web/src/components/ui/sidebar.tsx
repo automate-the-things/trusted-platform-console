@@ -49,6 +49,25 @@ export function useSidebar() {
   return context;
 }
 
+function subscribeNothing(): () => void {
+  return () => {};
+}
+
+/** The sidebar state saved in the cookie, or null when none is saved. */
+function readSidebarCookie(): boolean | null {
+  const sidebarCookie = document.cookie
+    .split("; ")
+    .find((c) => c.startsWith(`${SIDEBAR_COOKIE_NAME}=`));
+  if (!sidebarCookie) {
+    return null;
+  }
+  return sidebarCookie.split("=")[1] === "true";
+}
+
+function readNoCookie(): boolean | null {
+  return null;
+}
+
 interface SidebarProviderProps extends React.ComponentPropsWithoutRef<"div"> {
   defaultOpen?: boolean;
   open?: boolean;
@@ -86,8 +105,15 @@ export const SidebarProvider = React.forwardRef<
     },
     ref
   ) => {
-    const [_open, _setOpen] = React.useState(defaultOpen);
-    const open = openProp ?? _open;
+    // null until the user opens or closes the sidebar: until then the cookie
+    // (read in the browser only, so hydration sees defaultOpen) decides.
+    const [_open, _setOpen] = React.useState<boolean | null>(null);
+    const cookieOpen = React.useSyncExternalStore(
+      subscribeNothing,
+      readSidebarCookie,
+      readNoCookie
+    );
+    const open = openProp ?? _open ?? cookieOpen ?? defaultOpen;
     const setOpen = React.useCallback(
       (value: boolean | ((value: boolean) => boolean)) => {
         const openState = typeof value === "function" ? value(open) : value;
@@ -115,18 +141,6 @@ export const SidebarProvider = React.forwardRef<
       checkMobile();
       window.addEventListener("resize", checkMobile);
       return () => window.removeEventListener("resize", checkMobile);
-    }, []);
-
-    // Initialize from cookie
-    React.useEffect(() => {
-      const cookies = document.cookie.split("; ");
-      const sidebarCookie = cookies.find((c) =>
-        c.startsWith(`${SIDEBAR_COOKIE_NAME}=`)
-      );
-      if (sidebarCookie) {
-        const value = sidebarCookie.split("=")[1];
-        _setOpen(value === "true");
-      }
     }, []);
 
     const toggleSidebar = React.useCallback(() => {
