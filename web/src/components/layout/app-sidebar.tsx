@@ -222,8 +222,11 @@ export function AppSidebar(props: AppSidebarProps) {
   const handleLogout = useLogout();
   const identity = useSignedInIdentity();
 
-  // Check if a navigation item or its children are active
-  const isActive = (href: string) => pathname === href;
+  // Check if a navigation item or its children are active. With
+  // trailingSlash the pathname ends in "/" ("/tpm/pcrs/") while the hrefs do
+  // not, so both are compared without it.
+  const withoutSlash = (path: string) => (path.length > 1 ? path.replace(/\/+$/, "") : path);
+  const isActive = (href: string) => withoutSlash(pathname ?? "") === withoutSlash(href);
   const hasActiveChild = (children?: { href: string }[]) =>
     children?.some((child) => isActive(child.href)) ?? false;
 

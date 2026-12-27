@@ -105,7 +105,8 @@ test.describe('TPM operations', () => {
   test('credential page is linked from the TPM nav', async ({ page }) => {
     await page.goto('/tpm/pcrs');
 
+    // The TPM group is open on a TPM page; links carry the export's trailing slash
     const link = page.getByRole('link', { name: 'Credential / Random' });
-    await expect(link).toHaveAttribute('href', '/tpm/credential');
+    await expect(link).toHaveAttribute('href', '/tpm/credential/');
   });
 });
