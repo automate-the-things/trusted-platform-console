@@ -1,6 +1,6 @@
 # Attestation: architecture
 
-> **Status: NORMATIVE** · Scope: how the attestation overview, the manifest check, the device report and the verdicts page present evidence and verdicts · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: how the attestation overview, the manifest check, the device report and the verdicts page present evidence and verdicts · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
 ## Problem
@@ -19,9 +19,9 @@ The surfaces in scope keep two kinds of data apart.
 - Fleet counts on `/attestation` come from device reports only.
 - The manifest check lists the parts that were not checked beside the parts that were.
 - A device report that is stale, was never collected, is not configured or cannot be read is named as such.
-- A failed read of the report list shows "Device verdicts unavailable". The counts beside it are not a result.
+- When the report list cannot be read, the overview shows "Device verdicts unavailable". When the server answers that reporting is not configured, the overview says so instead. In both cases the counts beside it are not a result.
 
-**Baseline provenance.** A verdict names the baseline the device was compared with. A baseline trusted on first use (TOFU) is a weaker claim than a signed one, so the two never look the same. When the verdict does not name its baseline, the console says "Baseline unknown".
+**Baseline provenance.** A verdict names the baseline the device was compared with. A baseline trusted on first use (TOFU) is a weaker claim than a signed one, so the two never look the same. When a verdict on the verdicts page does not name its baseline, the page says "Baseline unknown". A device report that does not name its baseline shows no baseline badge.
 
 **Rejected: counting manifests as fleet state.** A manifest is only evidence. Counting manifests would make a fleet that nobody verified look clean.
 
