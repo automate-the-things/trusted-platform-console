@@ -1,6 +1,6 @@
 # Certificate authority: engineering
 
-> **Status: NORMATIVE** · Scope: the certificate authority routes, SDK calls and limits in `web/src` · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: the certificate authority routes, SDK calls and limits in `web/src` · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
 Pages are under `web/src/app/(dashboard)/ca/`, components under `web/src/components/features/ca/`. Gating, dynamic routes and sign-in are common to all features: see [web/README.md](../../web/README.md).
@@ -47,11 +47,12 @@ The `[id]` segment is the certificate serial.
 
 ## Known limits
 
-- The list infers the certificate type: self-issued is root, a certificate with the server's CA flag or the issuer of another listed certificate is intermediate, anything else is leaf.
+- The list infers the certificate type: a certificate whose subject common name equals its issuer is root, a certificate with the server's CA flag or the issuer of another listed certificate is intermediate, anything else is leaf.
 - The issue form's root and intermediate types send the same request, with `is_ca` true.
-- The detail page labels every CA certificate "intermediate" and always passes an empty public key, extension list and chain.
+- The detail page labels every CA certificate "intermediate" and always passes an empty public key, extension list and chain, so the chain card never shows.
 - The issue form splits the subject on commas, so a value that contains a comma is cut.
-- The list page uses the browser's own prompt, confirm and alert boxes.
+- The list page asks for a revocation reason but always sends `UNSPECIFIED`.
+- The list page uses the browser's own prompt, confirm and alert boxes. The detail page uses the browser's prompt for the reason, and `/ca/eab` uses the browser's confirm before each revoke, mark used, delete and clean-up.
 - `web/src/components/features/ca/csr-viewer.tsx` is used by no page.
 
 ## Tests
