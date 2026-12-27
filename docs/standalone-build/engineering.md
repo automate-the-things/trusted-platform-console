@@ -147,7 +147,8 @@ go-trusted-platform publishes the `platformd` server for linux-amd64 on its [Git
 
 What the suites need from go-trusted-platform that its 0.2.99-alpha release does not give ([issue #1](https://github.com/automate-the-things/trusted-platform-console/issues/1)):
 
-- The SDK package's `dist/cjs/` has no `package.json` with `"type": "commonjs"`, so Node loads its CommonJS build as an ES module and fails. Playwright loads the real-server fixtures as CommonJS, so the real-server suite cannot load until a release fixes this.
+- The SDK package's `dist/cjs/` has no `package.json` with `"type": "commonjs"`, so Node loads its CommonJS build as an ES module and fails (0.2.104-alpha has the same layout). The real-server suite does not need it: `web/e2e/real-server/package.json` sets `"type": "module"`, so Playwright loads the specs, fixtures and global setup as ES modules and the SDK resolves through its `"import"` condition to `dist/esm`. Code that `require`s the SDK still fails.
+- The released server refuses `web/e2e/real-server/platformd.test.yaml`: `config: section "certificate-authority" has unknown keys: certificate-authority.platform-ca`. Global setup fails with the daemon's log, so no real-server test runs until that config matches the 0.2.99-alpha schema.
 - A way to seed the attestation manifests in a released server (the `e2e_seed` tag).
 - The `e2e-init` helper of the live container specs, which global setup builds with Go.
 
