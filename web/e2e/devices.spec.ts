@@ -3570,7 +3570,7 @@ test.describe('Device vTPM', () => {
       await expect(page.getByText('test-vtpm').first()).toBeVisible();
 
       // Click on actions menu
-      await page.getByRole('button', { name: /open menu/i }).click();
+      await page.getByRole('button', { name: 'Actions for test-vtpm' }).click();
 
       // Verify menu items are visible
       await expect(page.getByRole('menuitem', { name: /view details/i })).toBeVisible();
@@ -3594,7 +3594,7 @@ test.describe('Device vTPM', () => {
       await expect(page.getByText('detail-vtpm').first()).toBeVisible();
 
       // Click on actions menu
-      await page.getByRole('button', { name: /open menu/i }).click();
+      await page.getByRole('button', { name: 'Actions for detail-vtpm' }).click();
 
       // Click view details
       await page.getByRole('menuitem', { name: /view details/i }).click();
@@ -3620,7 +3620,7 @@ test.describe('Device vTPM', () => {
       await expect(page.getByText('seal-vtpm').first()).toBeVisible();
 
       // Click on actions menu
-      await page.getByRole('button', { name: /open menu/i }).click();
+      await page.getByRole('button', { name: 'Actions for seal-vtpm' }).click();
 
       // Click seal data
       await page.getByRole('menuitem', { name: /seal data/i }).click();
@@ -3643,7 +3643,7 @@ test.describe('Device vTPM', () => {
       await expect(page.getByText('suspend-vtpm').first()).toBeVisible();
 
       // Click on actions menu
-      await page.getByRole('button', { name: /open menu/i }).click();
+      await page.getByRole('button', { name: 'Actions for suspend-vtpm' }).click();
 
       // Click suspend
       await page.getByRole('menuitem', { name: /suspend/i }).click();
@@ -3666,7 +3666,7 @@ test.describe('Device vTPM', () => {
       await expect(page.getByText('migrate-vtpm').first()).toBeVisible();
 
       // Click on actions menu
-      await page.getByRole('button', { name: /open menu/i }).click();
+      await page.getByRole('button', { name: 'Actions for migrate-vtpm' }).click();
 
       // Click migrate
       await page.getByRole('menuitem', { name: /migrate/i }).click();
@@ -3692,7 +3692,7 @@ test.describe('Device vTPM', () => {
       page.on('dialog', (dialog) => dialog.accept());
 
       // Click on actions menu
-      await page.getByRole('button', { name: /open menu/i }).click();
+      await page.getByRole('button', { name: 'Actions for delete-vtpm' }).click();
 
       // Click delete
       await page.getByRole('menuitem', { name: /delete/i }).click();
@@ -3701,7 +3701,7 @@ test.describe('Device vTPM', () => {
       await expect(page.getByText(/vtpm deleted successfully/i)).toBeVisible();
 
       // vTPM should be removed from list
-      await expect(page.getByText('delete-vtpm')).not.toBeVisible();
+      await expect(page.getByText('delete-vtpm')).toHaveCount(0);
 
       // Verify bundle was removed from mock state
       const bundles2 = mockApi.getBundles();
@@ -3725,7 +3725,7 @@ test.describe('Device vTPM', () => {
       page.on('dialog', (dialog) => dialog.dismiss());
 
       // Click on actions menu
-      await page.getByRole('button', { name: /open menu/i }).click();
+      await page.getByRole('button', { name: 'Actions for keep-vtpm' }).click();
 
       // Click delete
       await page.getByRole('menuitem', { name: /delete/i }).click();
@@ -3799,7 +3799,7 @@ test.describe('Device vTPM', () => {
       page.on('dialog', (dialog) => dialog.accept());
 
       // Click on actions menu
-      await page.getByRole('button', { name: /open menu/i }).click();
+      await page.getByRole('button', { name: 'Actions for error-vtpm' }).click();
 
       // Click delete
       await page.getByRole('menuitem', { name: /delete/i }).click();
@@ -3928,7 +3928,7 @@ test.describe('Device vTPM', () => {
       await expect(page.getByText('second-vtpm').first()).toBeVisible();
 
       // Click on actions menu for the second vTPM row
-      await page.getByRole('row').filter({ hasText: 'second-vtpm' }).getByRole('button', { name: /open menu/i }).click();
+      await page.getByRole('button', { name: 'Actions for second-vtpm' }).click();
 
       // Click view details
       await page.getByRole('menuitem', { name: /view details/i }).click();
