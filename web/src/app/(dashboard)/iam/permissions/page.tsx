@@ -277,7 +277,7 @@ export default function PermissionsPage() {
     name: p.name,
     description: p.description,
     priority: p.priority || 0,
-    labels: {},
+    labels: p.labels || {},
     tenant_id: p.tenantId
   }));
 
@@ -428,6 +428,10 @@ export default function PermissionsPage() {
       header: ({ column }) => (
         <DataTableColumnHeader column={column} title="Resource" />
       ),
+      // The Resource filter holds the chosen resources: a row passes when
+      // its resource is one of them.
+      filterFn: (row, id, value: string[] | undefined) =>
+        !value?.length || value.includes(row.getValue<string>(id)),
       cell: ({ row }) => (
         <div className="flex items-center gap-2">
           <Shield className="h-4 w-4 text-muted-foreground" />
