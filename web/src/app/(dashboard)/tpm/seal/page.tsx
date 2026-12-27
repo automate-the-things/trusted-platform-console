@@ -24,21 +24,13 @@ import { Gated } from "@/components/features/capabilities/gated";
 import { useCapabilities } from "@/hooks/use-capabilities";
 import { textToBase64 } from "@/hooks/use-tpm-ops";
 import { base64ToHexDump, base64ToUtf8 } from "@/lib/base64-text";
+import { PCR_DESCRIPTIONS } from "@/lib/pcr-descriptions";
 
 
 /**
  * Available PCR indices for sealing
  */
-const availablePCRs = [
-  { index: 0, description: "BIOS/UEFI code" },
-  { index: 1, description: "BIOS/UEFI configuration" },
-  { index: 4, description: "Master Boot Record" },
-  { index: 7, description: "Secure Boot policy" },
-  { index: 8, description: "GRUB bootloader" },
-  { index: 9, description: "Kernel and initrd" },
-  { index: 10, description: "IMA measurements" },
-  { index: 14, description: "MOK certificates" },
-];
+const availablePCRs = [0, 1, 4, 7, 8, 9, 10, 14].map((index) => ({ index, description: PCR_DESCRIPTIONS[index] }));
 
 /**
  * TPM Seal/Unseal Operations Page

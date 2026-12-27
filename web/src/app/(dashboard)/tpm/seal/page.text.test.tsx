@@ -115,3 +115,10 @@ describe("TPMSealPage text", () => {
     expect(screen.queryByDisplayValue("old secret")).toBeNull();
   });
 });
+
+describe("TPMSealPage PCR descriptions", () => {
+  it("names both uses of PCR 8", () => {
+    render(<TPMSealPage />);
+    expect(screen.getByText("GRUB bootloader / kernel cmdline")).toBeTruthy();
+  });
+});

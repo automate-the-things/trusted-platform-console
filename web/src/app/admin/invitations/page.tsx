@@ -185,11 +185,15 @@ export default function InvitationsPage() {
     }
   };
 
-  const copyInvitationLink = (token: string) => {
+  const copyInvitationLink = async (token: string) => {
     const baseUrl = window.location.origin;
     const invitationLink = `${baseUrl}/auth/webauthn?invitation=${token}`;
-    navigator.clipboard.writeText(invitationLink);
-    showNotification("Invitation link copied to clipboard!", "success");
+    try {
+      await navigator.clipboard.writeText(invitationLink);
+      showNotification("Invitation link copied to clipboard!", "success");
+    } catch {
+      showNotification("The invitation link was not copied: the browser refused access to the clipboard", "error");
+    }
   };
 
   const formatDate = (dateString: string) => {
