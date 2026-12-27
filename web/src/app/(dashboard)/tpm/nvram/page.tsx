@@ -469,6 +469,7 @@ export default function TPMNVRAMPage() {
                               variant="ghost"
                               size="icon"
                               title="Read"
+                              aria-label={`Read NV index ${formatHandle(ix.handle)}`}
                               onClick={() => openRead(ix)}
                             >
                               <Eye className="h-4 w-4" />
@@ -479,6 +480,7 @@ export default function TPMNVRAMPage() {
                               variant="ghost"
                               size="icon"
                               title="Write"
+                              aria-label={`Write NV index ${formatHandle(ix.handle)}`}
                               onClick={() => openWrite(ix)}
                             >
                               <PenLine className="h-4 w-4" />
@@ -489,6 +491,7 @@ export default function TPMNVRAMPage() {
                               variant="ghost"
                               size="icon"
                               title="Undefine"
+                              aria-label={`Undefine NV index ${formatHandle(ix.handle)}`}
                               disabled={undefineBusy === ix.handle}
                               onClick={() => doUndefine(ix)}
                             >

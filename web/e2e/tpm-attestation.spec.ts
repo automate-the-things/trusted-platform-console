@@ -1168,13 +1168,13 @@ test.describe('TPM Management', () => {
       const row = page.getByRole('row').filter({ hasText: '0x01500013' });
       const dialog = page.getByRole('dialog');
 
-      await row.getByRole('button', { name: 'Write', exact: true }).click();
+      await row.getByRole('button', { name: 'Write NV index 0x01500013', exact: true }).click();
       await dialog.getByLabel('Data (UTF-8 text)').fill(text);
       await dialog.getByRole('button', { name: 'Write', exact: true }).click();
       await expect(dialog).toBeHidden();
       expect(held.subarray(0, Buffer.byteLength(text)).toString('utf8')).toBe(text);
 
-      await row.getByRole('button', { name: 'Read', exact: true }).click();
+      await row.getByRole('button', { name: 'Read NV index 0x01500013', exact: true }).click();
       await dialog.getByRole('button', { name: 'Read', exact: true }).click();
       await expect(dialog.getByText(text, { exact: true })).toBeVisible();
     });

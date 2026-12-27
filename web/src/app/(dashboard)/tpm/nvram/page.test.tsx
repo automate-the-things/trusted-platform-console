@@ -56,6 +56,29 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+describe("TPMNVRAMPage row buttons", () => {
+  it("names each row's Read, Write and Undefine with its index", async () => {
+    tpm.getInfo.mockResolvedValue({
+      success: true,
+      data: {
+        capabilities: [],
+        nvIndexes: [
+          { handle: 0x01500001, type: "ordinary", size: 32, authRead: true, authWrite: true },
+          { handle: 0x01500002, type: "ordinary", size: 32, authRead: true, authWrite: true },
+        ],
+      },
+    });
+    render(<TPMNVRAMPage />);
+
+    for (const index of ["0x01500001", "0x01500002"]) {
+      for (const op of ["Read", "Write", "Undefine"]) {
+        const button = await screen.findByRole("button", { name: `${op} NV index ${index}` });
+        expect(button.getAttribute("title")).toBe(op);
+      }
+    }
+  });
+});
+
 describe("TPMNVRAMPage refusals", () => {
   it("shows the error of a refused read and no data", async () => {
     tpm.readNVRAM.mockResolvedValue(refused);
