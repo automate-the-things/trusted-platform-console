@@ -117,8 +117,9 @@ export default function NewPolicyPage() {
         <CardHeader>
           <CardTitle>Create Policy</CardTitle>
           <CardDescription>
-            Define an ABAC policy with one rule. Use the YAML editor for
-            multi-rule policies after creation.
+            Define an ABAC policy with one rule. Its rules cannot be changed
+            after creation: to change them, delete the policy and create it
+            again. Its description, priority and labels can be edited.
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">

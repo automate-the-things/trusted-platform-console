@@ -139,4 +139,12 @@ describe("NewPolicyPage", () => {
     fireEvent.click(button);
     expect(iam.validatePolicy).not.toHaveBeenCalled();
   });
+
+  // The server refuses every rule change on update (policy-edit-card.tsx):
+  // the page names no YAML editor and says the rules are fixed once created.
+  it("says the rules cannot be changed after creation and points to no editor", () => {
+    render(<NewPolicyPage />);
+    expect(screen.queryByText(/YAML editor/i)).toBeNull();
+    expect(screen.getByText(/rules cannot be changed after creation/i)).toBeTruthy();
+  });
 });
