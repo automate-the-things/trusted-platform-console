@@ -150,6 +150,18 @@ describe('invitations page', () => {
 // The server refuses invitation calls from a non-owner; the page must not
 // offer them either (Codex round 3 on #2509, the real-server spec cannot sign
 // in a second, non-owner tenant user).
+// The token is read after mount: until then the page has no verdict, so an
+// owner must not see Access Denied while it loads, nor a member the form.
+describe('invitations page before the token is read', () => {
+  it('shows neither Access Denied nor the form', () => {
+    stubControlPlane(routes());
+    render(<InvitationsPage />);
+
+    expect(screen.queryByText('Access Denied')).toBeNull();
+    expect(screen.queryByLabelText('Email Address')).toBeNull();
+  });
+});
+
 describe('invitations page for a non-owner', () => {
   beforeEach(() => {
     document.cookie =
