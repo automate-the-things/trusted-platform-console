@@ -16,22 +16,12 @@ import {
   Download,
   CheckCircle,
   AlertCircle,
-  Link as LinkIcon,
   Key,
   Shield,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '@/components/ui/table';
 import { Badge } from '@/components/ui/badge';
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { useToast } from '@/hooks/use-toast';
 import { useIDevID, useMutation } from '@/hooks';
@@ -45,7 +35,15 @@ const generateOp = 'POST /api/v1/idevid/generate';
 const deleteOp = 'DELETE /api/v1/idevid';
 const revokeOp = 'DELETE /api/v1/idevid/certificate';
 const downloadOp = 'GET /api/v1/idevid/certificate';
-import type { IDevIDDetail } from '@/types/device';
+import type { DeviceKeyInfo } from 'trusted-platform-sdk';
+
+// The certificate's validity from its expiry: no status when the expiry is
+// absent or not a date.
+function certificateStatus(expiresAt?: string): 'active' | 'expired' | undefined {
+  const t = expiresAt ? Date.parse(expiresAt) : NaN;
+  if (Number.isNaN(t)) return undefined;
+  return t < Date.now() ? 'expired' : 'active';
+}
 
 export default function IDevIDDetailPage() {
   const params = useParams();
@@ -64,7 +62,11 @@ export default function IDevIDDetailPage() {
   const renewGenerate = capability(generateOp);
   const renewOff = [renewDelete, renewGenerate].find((c) => !c.enabled);
 
-  const [idevid, setIDevID] = useState<IDevIDDetail | null>(null);
+  const [idevid, setIDevID] = useState<DeviceKeyInfo | null>(null);
+  // The certificate installed for the key, when the server reports one.
+  const cert = idevid?.hasCertificate ? idevid.certificateInfo : undefined;
+  const status = certificateStatus(cert?.expiresAt);
+  const title = cert?.subjectCn || 'IDevID';
   const [isLoading, setIsLoading] = useState(true);
   const [isVerifying, setIsVerifying] = useState(false);
   const [verificationResult, setVerificationResult] = useState<{
@@ -85,11 +87,9 @@ export default function IDevIDDetailPage() {
     const ask = async () => idevidService.getIDevIDInfo();
     return ask()
       .then((response) => {
-        if (response.data) {
-          // Map SDK response to detail format
-          // The REST payload carries the IDevIDDetail fields, which differ
-          // from the SDK/proto declaration (#445).
-          setIDevID(response.data as unknown as IDevIDDetail);
+        // GET /api/v1/idevid/info answers the node's own IDevID key.
+        if (response.data?.keyInfo) {
+          setIDevID(response.data.keyInfo);
         } else {
           throw new Error('Failed to fetch certificate');
         }
@@ -174,7 +174,7 @@ export default function IDevIDDetailPage() {
   const handleRevoke = async () => {
     if (!idevid) return;
 
-    if (!confirm(`Are you sure you want to revoke the certificate for ${idevid.deviceName}? This action cannot be undone.`)) {
+    if (!confirm(`Are you sure you want to revoke the IDevID certificate${cert?.subjectCn ? ` for ${cert.subjectCn}` : ''}? This action cannot be undone.`)) {
       return;
     }
 
@@ -193,7 +193,7 @@ export default function IDevIDDetailPage() {
         const url = window.URL.createObjectURL(blob);
         const a = document.createElement('a');
         a.href = url;
-        a.download = `${idevid.deviceName}-idevid.pem`;
+        a.download = 'idevid.pem';
         document.body.appendChild(a);
         a.click();
         window.URL.revokeObjectURL(url);
@@ -229,8 +229,10 @@ export default function IDevIDDetailPage() {
     }
   };
 
-  const formatDate = (date: string) => {
-    return new Date(date).toLocaleString('en-US', {
+  const formatDate = (date?: string) => {
+    const d = date ? new Date(date) : undefined;
+    if (!d || Number.isNaN(d.getTime())) return '—';
+    return d.toLocaleString('en-US', {
       year: 'numeric',
       month: 'short',
       day: 'numeric',
@@ -239,19 +241,14 @@ export default function IDevIDDetailPage() {
     });
   };
 
-  const getStatusBadge = (status: IDevIDDetail['status']) => {
-    const variants: Record<IDevIDDetail['status'], { variant: 'default' | 'secondary' | 'destructive' | 'outline'; label: string }> = {
-      active: { variant: 'default', label: 'Active' },
-      revoked: { variant: 'destructive', label: 'Revoked' },
-      expired: { variant: 'secondary', label: 'Expired' },
-      pending: { variant: 'outline', label: 'Pending' },
-    };
-
-    const { variant, label } = variants[status];
-    return <Badge variant={variant}>{label}</Badge>;
+  const getStatusBadge = (status: ReturnType<typeof certificateStatus>) => {
+    if (status === 'active') return <Badge variant="default">Active</Badge>;
+    if (status === 'expired') return <Badge variant="secondary">Expired</Badge>;
+    return <Badge variant="outline">Unknown</Badge>;
   };
 
-  const isExpiringSoon = (expiresAt: string): boolean => {
+  const isExpiringSoon = (expiresAt?: string): boolean => {
+    if (!expiresAt) return false;
     const expiryDate = new Date(expiresAt);
     const now = new Date();
     const daysUntilExpiry = Math.floor((expiryDate.getTime() - now.getTime()) / (1000 * 60 * 60 * 24));
@@ -293,18 +290,20 @@ export default function IDevIDDetailPage() {
             <ArrowLeft className="h-5 w-5" />
           </Button>
           <div>
-            <h1 className="text-3xl font-bold tracking-tight">{idevid.deviceName}</h1>
-            <p className="text-muted-foreground">IDevID certificate details</p>
+            <h1 className="text-3xl font-bold tracking-tight">{title}</h1>
+            <p className="text-muted-foreground">IDevID key and certificate details</p>
           </div>
         </div>
         <div className="flex items-center gap-2">
-          <Gated op={downloadOp}>
-            <Button variant="outline" onClick={handleDownload}>
-              <Download className="mr-2 h-4 w-4" />
-              Download
-            </Button>
-          </Gated>
-          {idevid.status === 'active' && (
+          {cert && (
+            <Gated op={downloadOp}>
+              <Button variant="outline" onClick={handleDownload}>
+                <Download className="mr-2 h-4 w-4" />
+                Download
+              </Button>
+            </Gated>
+          )}
+          {status === 'active' && (
             <>
               <span
                 className="inline-flex"
@@ -336,12 +335,12 @@ export default function IDevIDDetailPage() {
         </div>
       </div>
 
-      {isExpiringSoon(idevid.expiresAt) && idevid.status === 'active' && (
+      {cert && status === 'active' && isExpiringSoon(cert.expiresAt) && (
         <Alert>
           <AlertCircle className="h-4 w-4" />
           <AlertTitle>Certificate Expiring Soon</AlertTitle>
           <AlertDescription>
-            This certificate will expire on {formatDate(idevid.expiresAt)}.
+            This certificate will expire on {formatDate(cert.expiresAt)}.
             Consider renewing it to avoid service interruption.
           </AlertDescription>
         </Alert>
@@ -385,47 +384,59 @@ export default function IDevIDDetailPage() {
                 <FileText className="h-5 w-5" />
                 Certificate Information
               </CardTitle>
-              <CardDescription>Basic certificate details</CardDescription>
+              <CardDescription>The certificate installed for the IDevID key</CardDescription>
             </div>
-            <Button variant="outline" onClick={handleVerify} disabled={isVerifying}>
-              <Shield className="mr-2 h-4 w-4" />
-              {isVerifying ? 'Verifying...' : 'Verify Chain'}
-            </Button>
+            {cert && (
+              <Button variant="outline" onClick={handleVerify} disabled={isVerifying}>
+                <Shield className="mr-2 h-4 w-4" />
+                {isVerifying ? 'Verifying...' : 'Verify Chain'}
+              </Button>
+            )}
           </div>
         </CardHeader>
         <CardContent>
-          <dl className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-            <div>
-              <dt className="text-sm font-medium text-muted-foreground">Device</dt>
-              <dd className="mt-1 text-sm font-medium">{idevid.deviceName}</dd>
-            </div>
-            <div>
-              <dt className="text-sm font-medium text-muted-foreground">Status</dt>
-              <dd className="mt-1">{getStatusBadge(idevid.status)}</dd>
-            </div>
-            <div className="sm:col-span-2">
-              <dt className="text-sm font-medium text-muted-foreground">Subject</dt>
-              <dd className="mt-1 text-sm font-mono">{idevid.subject}</dd>
-            </div>
-            <div>
-              <dt className="text-sm font-medium text-muted-foreground">Serial Number</dt>
-              <dd className="mt-1">
-                <code className="text-xs font-mono">{idevid.serialNumber}</code>
-              </dd>
-            </div>
-            <div>
-              <dt className="text-sm font-medium text-muted-foreground">Signature Algorithm</dt>
-              <dd className="mt-1 text-sm">{idevid.signatureAlgorithm}</dd>
-            </div>
-            <div>
-              <dt className="text-sm font-medium text-muted-foreground">Issued</dt>
-              <dd className="mt-1 text-sm">{formatDate(idevid.issuedAt)}</dd>
-            </div>
-            <div>
-              <dt className="text-sm font-medium text-muted-foreground">Expires</dt>
-              <dd className="mt-1 text-sm">{formatDate(idevid.expiresAt)}</dd>
-            </div>
-          </dl>
+          {cert ? (
+            <dl className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <div>
+                <dt className="text-sm font-medium text-muted-foreground">Subject</dt>
+                <dd className="mt-1 text-sm font-mono">{cert.subjectCn || '—'}</dd>
+              </div>
+              <div>
+                <dt className="text-sm font-medium text-muted-foreground">Status</dt>
+                <dd className="mt-1">{getStatusBadge(status)}</dd>
+              </div>
+              <div>
+                <dt className="text-sm font-medium text-muted-foreground">Issuer</dt>
+                <dd className="mt-1 text-sm font-mono">{cert.issuerCn || '—'}</dd>
+              </div>
+              <div>
+                <dt className="text-sm font-medium text-muted-foreground">Serial Number</dt>
+                <dd className="mt-1">
+                  <code className="text-xs font-mono">{cert.serialNumber || '—'}</code>
+                </dd>
+              </div>
+              <div>
+                <dt className="text-sm font-medium text-muted-foreground">Signature Algorithm</dt>
+                <dd className="mt-1 text-sm">{cert.signatureAlgorithm || '—'}</dd>
+              </div>
+              <div>
+                <dt className="text-sm font-medium text-muted-foreground">Fingerprint (SHA-256)</dt>
+                <dd className="mt-1">
+                  <code className="text-xs font-mono break-all">{cert.fingerprint || '—'}</code>
+                </dd>
+              </div>
+              <div>
+                <dt className="text-sm font-medium text-muted-foreground">Issued</dt>
+                <dd className="mt-1 text-sm">{formatDate(cert.issuedAt)}</dd>
+              </div>
+              <div>
+                <dt className="text-sm font-medium text-muted-foreground">Expires</dt>
+                <dd className="mt-1 text-sm">{formatDate(cert.expiresAt)}</dd>
+              </div>
+            </dl>
+          ) : (
+            <p className="text-sm text-muted-foreground">No certificate is installed for this key.</p>
+          )}
         </CardContent>
       </Card>
 
@@ -435,172 +446,49 @@ export default function IDevIDDetailPage() {
             <Key className="h-5 w-5" />
             Key Information
           </CardTitle>
-          <CardDescription>Public key details</CardDescription>
+          <CardDescription>The IDevID key in the TPM</CardDescription>
         </CardHeader>
         <CardContent>
           <dl className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <div>
               <dt className="text-sm font-medium text-muted-foreground">Algorithm</dt>
               <dd className="mt-1">
-                <Badge variant="outline">{idevid.keyAlgorithm}</Badge>
+                {idevid.algorithm ? <Badge variant="outline">{idevid.algorithm}</Badge> : '—'}
               </dd>
             </div>
             <div>
-              <dt className="text-sm font-medium text-muted-foreground">Key Size</dt>
-              <dd className="mt-1 text-sm">{idevid.keySize} bits</dd>
-            </div>
-            <div className="sm:col-span-2">
-              <dt className="text-sm font-medium text-muted-foreground">Public Key</dt>
+              <dt className="text-sm font-medium text-muted-foreground">TPM Handle</dt>
               <dd className="mt-1">
-                <code className="block rounded bg-muted p-2 text-xs font-mono break-all">
-                  {idevid.publicKey}
+                <code className="text-xs font-mono">
+                  {typeof idevid.handle === 'number'
+                    ? `0x${idevid.handle.toString(16).padStart(8, '0')}`
+                    : '—'}
                 </code>
               </dd>
             </div>
+            {cert?.keySize ? (
+              <div>
+                <dt className="text-sm font-medium text-muted-foreground">Key Size</dt>
+                <dd className="mt-1 text-sm">{cert.keySize} bits</dd>
+              </div>
+            ) : null}
+            <div>
+              <dt className="text-sm font-medium text-muted-foreground">Created</dt>
+              <dd className="mt-1 text-sm">{formatDate(idevid.createdAt)}</dd>
+            </div>
+            {idevid.publicKeyPem ? (
+              <div className="sm:col-span-2">
+                <dt className="text-sm font-medium text-muted-foreground">Public Key</dt>
+                <dd className="mt-1">
+                  <code className="block rounded bg-muted p-2 text-xs font-mono break-all whitespace-pre-wrap">
+                    {idevid.publicKeyPem}
+                  </code>
+                </dd>
+              </div>
+            ) : null}
           </dl>
         </CardContent>
       </Card>
-
-      <Tabs defaultValue="chain" className="space-y-4">
-        <TabsList>
-          <TabsTrigger value="chain">
-            <LinkIcon className="mr-2 h-4 w-4" />
-            Certificate Chain
-          </TabsTrigger>
-          <TabsTrigger value="extensions">
-            <FileText className="mr-2 h-4 w-4" />
-            Extensions
-          </TabsTrigger>
-          <TabsTrigger value="renewals">
-            <RefreshCw className="mr-2 h-4 w-4" />
-            Renewal History
-          </TabsTrigger>
-        </TabsList>
-
-        <TabsContent value="chain">
-          <Card>
-            <CardHeader>
-              <CardTitle>Certificate Chain</CardTitle>
-              <CardDescription>
-                Full certificate chain from device to root CA
-              </CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-4">
-              <div>
-                <h4 className="text-sm font-medium mb-2">Device Certificate</h4>
-                <code className="block rounded bg-muted p-4 text-xs font-mono break-all max-h-40 overflow-y-auto">
-                  {idevid.chain.certificate}
-                </code>
-              </div>
-              {idevid.chain.intermediate.length > 0 && (
-                <div>
-                  <h4 className="text-sm font-medium mb-2">Intermediate Certificates</h4>
-                  <div className="space-y-2">
-                    {idevid.chain.intermediate.map((cert, index) => (
-                      <code
-                        key={index}
-                        className="block rounded bg-muted p-4 text-xs font-mono break-all max-h-40 overflow-y-auto"
-                      >
-                        {cert}
-                      </code>
-                    ))}
-                  </div>
-                </div>
-              )}
-              <div>
-                <h4 className="text-sm font-medium mb-2">Root CA Certificate</h4>
-                <code className="block rounded bg-muted p-4 text-xs font-mono break-all max-h-40 overflow-y-auto">
-                  {idevid.chain.root}
-                </code>
-              </div>
-            </CardContent>
-          </Card>
-        </TabsContent>
-
-        <TabsContent value="extensions">
-          <Card>
-            <CardHeader>
-              <CardTitle>Certificate Extensions</CardTitle>
-              <CardDescription>
-                X.509 extensions included in this certificate
-              </CardDescription>
-            </CardHeader>
-            <CardContent>
-              <div className="rounded-md border border-border">
-                <Table>
-                  <TableHeader>
-                    <TableRow>
-                      <TableHead>Extension</TableHead>
-                      <TableHead>Value</TableHead>
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {Object.keys(idevid.extensions).length === 0 ? (
-                      <TableRow>
-                        <TableCell colSpan={2} className="text-center text-muted-foreground">
-                          No extensions found
-                        </TableCell>
-                      </TableRow>
-                    ) : (
-                      Object.entries(idevid.extensions).map(([key, value]) => (
-                        <TableRow key={key}>
-                          <TableCell className="font-medium">{key}</TableCell>
-                          <TableCell className="font-mono text-sm">{value}</TableCell>
-                        </TableRow>
-                      ))
-                    )}
-                  </TableBody>
-                </Table>
-              </div>
-            </CardContent>
-          </Card>
-        </TabsContent>
-
-        <TabsContent value="renewals">
-          <Card>
-            <CardHeader>
-              <CardTitle>Renewal History</CardTitle>
-              <CardDescription>
-                Previous renewals of this certificate
-              </CardDescription>
-            </CardHeader>
-            <CardContent>
-              <div className="rounded-md border border-border">
-                <Table>
-                  <TableHeader>
-                    <TableRow>
-                      <TableHead>Renewed At</TableHead>
-                      <TableHead>Reason</TableHead>
-                      <TableHead>Previous Certificate</TableHead>
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {idevid.renewals.length === 0 ? (
-                      <TableRow>
-                        <TableCell colSpan={3} className="text-center text-muted-foreground">
-                          No renewal history
-                        </TableCell>
-                      </TableRow>
-                    ) : (
-                      idevid.renewals.map((renewal) => (
-                        <TableRow key={renewal.id}>
-                          <TableCell className="text-sm">
-                            {formatDate(renewal.renewedAt)}
-                          </TableCell>
-                          <TableCell className="text-sm">{renewal.reason}</TableCell>
-                          <TableCell>
-                            <code className="text-xs font-mono">{renewal.previousCertId}</code>
-                          </TableCell>
-                        </TableRow>
-                      ))
-                    )}
-                  </TableBody>
-                </Table>
-              </div>
-            </CardContent>
-          </Card>
-        </TabsContent>
-      </Tabs>
     </div>
   );
 }

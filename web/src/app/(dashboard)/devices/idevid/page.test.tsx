@@ -19,6 +19,11 @@ vi.mock('@/components/features/devices/idevid-table', () => ({
       {idevids.map((i) => (
         <span key={i.id}>{i.id}</span>
       ))}
+      {idevids.map((i) => (
+        <span key={`${i.id}-status`} data-testid={`status-${i.id}`}>
+          {(i as { status?: string }).status ?? 'none'}
+        </span>
+      ))}
       <button onClick={onIDevIDChange}>table-refresh</button>
     </div>
   ),
@@ -106,6 +111,66 @@ describe('IDevIDPage', () => {
     await renderLoaded();
     expect(screen.getByTestId('idevid-count').textContent).toBe('0');
     expect(toast).not.toHaveBeenCalled();
+  });
+
+  it('builds one row from the node IDevID info the server answers', async () => {
+    listReply = {
+      ok: true,
+      body: {
+        code: 200,
+        success: true,
+        payload: {
+          keyInfo: {
+            handle: 25165826,
+            algorithm: 'ECDSA_P256',
+            createdAt: '2030-01-01T00:00:00Z',
+            hasCertificate: true,
+            certificateInfo: {
+              subjectCn: 'node-1',
+              serialNumber: '01ab',
+              issuedAt: '2030-01-01T00:00:00Z',
+              expiresAt: '2099-01-01T00:00:00Z',
+            },
+          },
+        },
+      },
+    };
+    await renderLoaded();
+    expect(screen.getByTestId('idevid-count').textContent).toBe('1');
+    expect(screen.getByText('idevid')).toBeTruthy();
+    expect(screen.getByTestId('status-idevid').textContent).toBe('active');
+    expect(toast).not.toHaveBeenCalled();
+  });
+
+  it('reads the unwrapped reply too and marks a past expiry expired', async () => {
+    listReply = {
+      ok: true,
+      body: {
+        keyInfo: {
+          hasCertificate: true,
+          certificateInfo: { subjectCn: 'node-1', expiresAt: '2001-01-01T00:00:00Z' },
+        },
+      },
+    };
+    await renderLoaded();
+    expect(screen.getByTestId('idevid-count').textContent).toBe('1');
+    expect(screen.getByTestId('status-idevid').textContent).toBe('expired');
+  });
+
+  it('claims no status for a certificate without a readable expiry', async () => {
+    listReply = {
+      ok: true,
+      body: { payload: { keyInfo: { hasCertificate: true, certificateInfo: { subjectCn: 'node-1', expiresAt: 'soon' } } } },
+    };
+    await renderLoaded();
+    expect(screen.getByTestId('idevid-count').textContent).toBe('1');
+    expect(screen.getByTestId('status-idevid').textContent).toBe('none');
+  });
+
+  it('shows no row for a key without an installed certificate', async () => {
+    listReply = { ok: true, body: { payload: { keyInfo: { handle: 1, hasCertificate: false } } } };
+    await renderLoaded();
+    expect(screen.getByTestId('idevid-count').textContent).toBe('0');
   });
 
   it('toasts the error and shows an empty table when the list request fails', async () => {

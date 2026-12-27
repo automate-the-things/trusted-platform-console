@@ -182,12 +182,15 @@ export function IDevIDTable({ idevids, onIDevIDChange }: IDevIDTableProps) {
       pending: { variant: 'outline', label: 'Pending' },
     };
 
-    const { variant, label } = variants[status];
+    // A row whose status is not known claims none.
+    const { variant, label } = variants[status] ?? { variant: 'outline', label: 'Unknown' };
     return <Badge variant={variant}>{label}</Badge>;
   };
 
   const formatDate = (date: string) => {
-    return new Date(date).toLocaleDateString('en-US', {
+    const d = new Date(date);
+    if (!date || Number.isNaN(d.getTime())) return '—';
+    return d.toLocaleDateString('en-US', {
       year: 'numeric',
       month: 'short',
       day: 'numeric',
