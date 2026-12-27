@@ -5,6 +5,28 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ok, refused, stubControlPlane, withControlPlane, type Answer } from '@/test/control-plane-fetch';
 import { BMCSystemCard, powerStateLabel } from './bmc-system-card';
 
+// thrown.on makes the power read reject, as a call that throws does; the
+// SDK itself answers a dropped connection with success=false.
+// The ops object stays the same between renders, as the real hook's does.
+const thrown = vi.hoisted(() => ({ on: false }));
+vi.mock('@/hooks/use-bmc-status', async (importOriginal) => {
+  const real = await importOriginal<typeof import('@/hooks/use-bmc-status')>();
+  const wrapped = new WeakMap<object, ReturnType<typeof real.useBMCStatus>>();
+  return {
+    ...real,
+    useBMCStatus: (profileID: string) => {
+      const ops = real.useBMCStatus(profileID);
+      if (!wrapped.has(ops)) {
+        wrapped.set(ops, {
+          ...ops,
+          getPower: () => (thrown.on ? Promise.reject(new TypeError('Failed to fetch')) : ops.getPower()),
+        });
+      }
+      return wrapped.get(ops)!;
+    },
+  };
+});
+
 // #2039: the BMC system card reads PowerStatus and GetSystemInfo through the
 // useBMCStatus hook on the SDK API client, on mount and on Refresh, and shows
 // a refusal verbatim.
@@ -46,6 +68,7 @@ describe('BMCSystemCard', () => {
   afterEach(() => {
     cleanup();
     vi.unstubAllGlobals();
+    thrown.on = false;
   });
 
   it('shows the power state and the system info on mount', async () => {
@@ -237,5 +260,22 @@ describe('BMCSystemCard', () => {
     expect(powerStateLabel('off')).toBe('Off');
     expect(powerStateLabel('unknown')).toBe('Unknown');
     expect(powerStateLabel('')).toBe('Unknown');
+  });
+
+  it('shows a power read that throws and reads again on Refresh', async () => {
+    stubControlPlane(baseRoutes());
+    thrown.on = true;
+    renderCard();
+
+    await waitFor(() =>
+      expect(screen.getByTestId('bmc-power-state').textContent).toBe('Power state unavailable: Failed to fetch'),
+    );
+    expect(screen.getByTestId('bmc-system-info')).toBeTruthy();
+    const refresh = screen.getByRole('button', { name: 'Refresh' }) as HTMLButtonElement;
+    expect(refresh.disabled).toBe(false);
+
+    thrown.on = false;
+    await click('Refresh');
+    await waitFor(() => expect(screen.getByTestId('bmc-power-state').textContent).toBe('On'));
   });
 });

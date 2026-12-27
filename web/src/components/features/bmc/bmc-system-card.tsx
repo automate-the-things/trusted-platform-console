@@ -14,6 +14,7 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { useBMCStatus, type BMCSystemInfo } from '@/hooks/use-bmc-status';
+import { settled } from '@/lib/settled';
 
 export interface BMCSystemCardProps {
   profileID: string;
@@ -66,7 +67,9 @@ export function BMCSystemCard({ profileID, refreshKey }: BMCSystemCardProps) {
   // One read; the state is set only in the promise callbacks.
   const read = useCallback(() => {
     const gen = ++generation.current;
-    return Promise.all([ops.getPower(), ops.getSystemInfo()])
+    // A read that throws (a lost connection) is shown like a refusal, in
+    // place of the value it stopped; the other read still shows.
+    return Promise.all([settled(ops.getPower()), settled(ops.getSystemInfo())])
       .then(([powerRes, infoRes]) => {
         if (gen !== generation.current) {
           return;
