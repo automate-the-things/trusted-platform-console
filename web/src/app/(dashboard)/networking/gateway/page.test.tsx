@@ -140,6 +140,17 @@ describe("APIGatewayPage", () => {
     expect(screen.queryByTestId("snapshot-detail")).toBeNull();
   });
 
+  it("reads the Status tile as loading, not Unhealthy, while the status read is in flight", async () => {
+    allOk();
+    gateway.getStatus.mockReturnValue(new Promise(() => {}));
+    render(<APIGatewayPage />);
+
+    // The other reads have answered; only the status is still pending.
+    await waitFor(() => expect(statValue("BGP Peers")).toBe("2 / 3"));
+    expect(statValue("Status")).toBe("Loading…");
+    expect(screen.queryByText("Unhealthy")).toBeNull();
+  });
+
   it("renders the informational state without toasts when every endpoint is not configured", async () => {
     gateway.getStatus.mockResolvedValue(notConfigured);
     gateway.getBGPStatus.mockResolvedValue(notConfigured);

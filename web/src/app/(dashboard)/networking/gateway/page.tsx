@@ -482,7 +482,12 @@ export default function APIGatewayPage() {
               <span className="text-sm font-medium">Status</span>
             </div>
             <div className="text-2xl font-bold">
-              {status?.healthy ? (
+              {/* No answer yet is not an unhealthy gateway. */}
+              {statusLoading && !status ? (
+                <Badge variant="outline" className="text-muted-foreground">
+                  Loading…
+                </Badge>
+              ) : status?.healthy ? (
                 <Badge className="bg-green-500/10 text-green-500 border-green-500/20">
                   Healthy
                 </Badge>
