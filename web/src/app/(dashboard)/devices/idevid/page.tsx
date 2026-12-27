@@ -48,43 +48,63 @@ export default function IDevIDPage() {
   const listCap = capability('GET /api/v1/idevid');
   const listEnabled = !capsLoading && listCap.enabled;
 
-  const fetchIDevIDs = async () => {
-    setIsLoading(true);
-    try {
+  // A new filter, or the list turning on, starts a read: loading from the
+  // render that changes them.
+  const [readFor, setReadFor] = useState({ filters, listEnabled });
+  if (readFor.filters !== filters || readFor.listEnabled !== listEnabled) {
+    setReadFor({ filters, listEnabled });
+    if (listEnabled) setIsLoading(true);
+  }
+
+  // The reads set state only in their promise callbacks, once they answer.
+  const readIDevIDs = () => {
+    const ask = async () => {
       const response = await fetch('/api/v1/idevid');
       if (!response.ok) {
         throw new Error('Failed to fetch IDevID certificates');
       }
-      const data = await response.json();
-      setIDevIDs(data.idevids || []);
-    } catch (error) {
-      toast({
-        title: 'Error',
-        description: error instanceof Error ? error.message : 'Failed to fetch IDevID certificates',
-        variant: 'destructive',
+      return response.json();
+    };
+    return ask()
+      .then((data) => {
+        setIDevIDs(data.idevids || []);
+      })
+      .catch((error: unknown) => {
+        toast({
+          title: 'Error',
+          description: error instanceof Error ? error.message : 'Failed to fetch IDevID certificates',
+          variant: 'destructive',
+        });
+        setIDevIDs([]);
+      })
+      .finally(() => {
+        setIsLoading(false);
       });
-      setIDevIDs([]);
-    } finally {
-      setIsLoading(false);
-    }
   };
 
-  const fetchExpiringCertificates = async () => {
-    try {
+  const fetchIDevIDs = () => {
+    setIsLoading(true);
+    return readIDevIDs();
+  };
+
+  const fetchExpiringCertificates = () => {
+    const ask = async () => {
       const response = await fetch('/api/v1/idevid/expiring');
-      if (response.ok) {
-        const data = await response.json();
-        setExpiringCount(data.count || 0);
-      }
-    } catch (error) {
-      // Silent fail - this is just a warning
-      console.error('Failed to fetch expiring certificates:', error);
-    }
+      return response.ok ? response.json() : undefined;
+    };
+    return ask()
+      .then((data) => {
+        if (data !== undefined) setExpiringCount(data.count || 0);
+      })
+      .catch((error: unknown) => {
+        // Silent fail - this is just a warning
+        console.error('Failed to fetch expiring certificates:', error);
+      });
   };
 
   useEffect(() => {
     if (!listEnabled) return;
-    fetchIDevIDs();
+    readIDevIDs();
     fetchExpiringCertificates();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [filters, listEnabled]);
