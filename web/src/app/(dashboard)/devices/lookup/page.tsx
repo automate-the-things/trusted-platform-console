@@ -181,9 +181,11 @@ export default function DeviceLookupPage() {
 
   const { capability } = useCapabilities();
 
+  const serialSearchOn = capability(OP_DEVICE_SERIAL).enabled || capability(OP_PROFILE_SERIAL).enabled;
+
   const onFindSerial = async () => {
     const value = serial.trim();
-    if (!value) return;
+    if (!value || !serialSearchOn) return;
     setSerialBusy(true);
     const [d, p] = await Promise.all([
       capability(OP_DEVICE_SERIAL).enabled
@@ -247,12 +249,18 @@ export default function DeviceLookupPage() {
             <Label htmlFor="lookup-serial">Serial number</Label>
             <Input id="lookup-serial" value={serial} onChange={(e) => setSerial(e.target.value)} />
           </div>
-          <Gated op={OP_DEVICE_SERIAL}>
-            <Button onClick={onFindSerial} disabled={!serial.trim() || serialBusy}>
-              {serialBusy && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-              Find by serial
-            </Button>
-          </Gated>
+          {/* The serial search reads the device, the profile, or both; it is
+              usable while either read is offered and sends only those. */}
+          <Button
+            onClick={onFindSerial}
+            disabled={!serialSearchOn || !serial.trim() || serialBusy}
+            title={serialSearchOn ? undefined : capability(OP_DEVICE_SERIAL).reason}
+            data-capability-op={`${OP_DEVICE_SERIAL} | ${OP_PROFILE_SERIAL}`}
+            data-capability-enabled={serialSearchOn ? "true" : "false"}
+          >
+            {serialBusy && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+            Find by serial
+          </Button>
           <LookupResult
             testId="serial-device-result"
             lookup={serialDevice}
