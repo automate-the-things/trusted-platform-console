@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { Check, ChevronsUpDown, Crown, Shield, User, Eye } from "lucide-react";
+import { Check, ChevronsUpDown, CircleDashed, Crown, Shield, User, Eye } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Gated } from "@/components/features/capabilities/gated";
 import { useCapabilities } from "@/hooks/use-capabilities";
@@ -21,7 +21,8 @@ import { cn } from "@/lib/utils";
 import type { TenantRole } from "@/types/tenant";
 
 interface MemberRoleEditorProps {
-  currentRole: TenantRole;
+  /** null: the member has no role (#27). */
+  currentRole: TenantRole | null;
   disabled?: boolean;
   onRoleChange: (role: TenantRole) => void;
 }
@@ -52,7 +53,11 @@ const roleConfig: Record<TenantRole, { label: string; description: string; icon:
 const roles: TenantRole[] = ["owner", "admin", "member", "viewer"];
 
 /** A tenant may define roles beyond the four built-in ones; those show by name. */
-function roleDisplay(role: string): { label: string; icon: typeof Crown } {
+function roleDisplay(role: string | null): { label: string; icon: typeof Crown } {
+  // #27: a member without a role is shown as one, with a neutral icon.
+  if (role === null) {
+    return { label: "No role", icon: CircleDashed };
+  }
   if (Object.prototype.hasOwnProperty.call(roleConfig, role)) {
     return roleConfig[role as TenantRole];
   }

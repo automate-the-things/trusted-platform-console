@@ -75,7 +75,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-function member(id: string, name: string, role: TenantRole, overrides: Partial<Member> = {}): Member {
+function member(id: string, name: string, role: TenantRole | null, overrides: Partial<Member> = {}): Member {
   return {
     id,
     userId: `user-${id}`,
@@ -158,6 +158,16 @@ describe('MemberTable', () => {
   it('renders a member with an empty name without crashing', () => {
     renderTable({ members: [member('x', '', 'viewer')] });
     expect(screen.getByText('x@example.com')).toBeTruthy();
+  });
+
+  // #27: a member the server sends without a role is not shown as a viewer.
+  it('shows a member without a role as one and lets the operator pick a role', async () => {
+    const { onRoleChange } = renderTable({ members: [...members, member('m3', 'Alan Turing', null)] });
+    expect(roleButton('Alan Turing').textContent).toBe('No role');
+    expect(row('Alan Turing').textContent).not.toMatch(/Viewer/);
+    pickRole('Alan Turing', 'Member');
+    await waitFor(() => expect(onRoleChange).toHaveBeenCalledWith('m3', 'member'));
+    expect(onRoleChange).toHaveBeenCalledTimes(1);
   });
 
   it('shows the empty state when there are no members', () => {

@@ -222,4 +222,25 @@ describe('MemberRoleEditor', () => {
     expect(onRoleChange).toHaveBeenCalledWith('viewer');
     expect(trigger().textContent).toBe('operator');
   });
+
+  // #27: a member the server sends without a role is shown as one.
+  it('shows a member without a role as "No role" with a neutral icon', () => {
+    render(<MemberRoleEditor currentRole={null} onRoleChange={vi.fn()} />);
+    expect(trigger().textContent).toBe('No role');
+    expect(trigger().querySelector('svg.lucide-circle-dashed')).not.toBeNull();
+    expect(trigger().querySelector('svg.lucide-eye')).toBeNull();
+  });
+
+  it('marks no role as selected and reports the one picked for a member without a role', () => {
+    const onRoleChange = vi.fn();
+    render(<MemberRoleEditor currentRole={null} onRoleChange={onRoleChange} />);
+    fireEvent.click(trigger());
+    for (const label of Object.values(labels)) {
+      expect(option(label).querySelector('svg.opacity-100')).toBeNull();
+    }
+    fireEvent.click(option('Admin'));
+    expect(onRoleChange).toHaveBeenCalledTimes(1);
+    expect(onRoleChange).toHaveBeenCalledWith('admin');
+    expect(trigger().textContent).toBe('No role');
+  });
 });
