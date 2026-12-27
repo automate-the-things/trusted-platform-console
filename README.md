@@ -44,14 +44,12 @@ make docker-build-toolchain
 
 ## Quick start
 
-Install, type-check, test and build both front ends, the desktop GUI and the web console, in the toolchain image:
+Install, check, test and build both front ends, the desktop GUI and the web console, in the toolchain image:
 
 ```sh
 IN_IMAGE_NETWORK=bridge scripts/in-toolchain-image.sh "$(make -s toolchain-image)" \
-  make deps typecheck test build
+  make deps lint typecheck test build
 ```
-
-`make lint` is left out because it fails on the web console for now ([open failures](docs/standalone-build/engineering.md#open-failures-in-the-web-unit)), and the first target that fails ends the command.
 
 The script copies the checkout into a container and removes the container when the command ends, so the build output stays inside it. [Toolchain image](docs/standalone-build/engineering.md#toolchain-image) shows how to get the release files out.
 
@@ -80,7 +78,7 @@ Both variables are optional and are read by `make docker-build-toolchain`. They 
 With the Node and npm versions of `scripts/tool-pins.sh` installed, run the targets directly:
 
 ```sh
-make deps typecheck test build
+make deps lint typecheck test build
 ```
 
 In the toolchain image, give the script every target in one command, because installed packages do not survive to the next one. [Standalone build](docs/standalone-build/engineering.md) lists every target, the pins, the workflows and the release files.
