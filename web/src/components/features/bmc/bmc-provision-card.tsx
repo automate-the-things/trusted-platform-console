@@ -44,8 +44,7 @@ export function BMCProvisionCard({ profileID }: BMCProvisionCardProps) {
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [busy, setBusy] = useState(false);
 
-  const reload = useCallback(async () => {
-    const res = await getProvisionStatus();
+  const show = useCallback((res: Awaited<ReturnType<typeof getProvisionStatus>>) => {
     if (res.success && res.data) {
       setResult(res.data);
       setStatusNote(null);
@@ -53,11 +52,16 @@ export function BMCProvisionCard({ profileID }: BMCProvisionCardProps) {
       setResult(null);
       setStatusNote(res.error?.message ?? 'request failed');
     }
-  }, [getProvisionStatus]);
+  }, []);
 
+  const reload = useCallback(async () => {
+    show(await getProvisionStatus());
+  }, [getProvisionStatus, show]);
+
+  // The state is set once the status is in, not in the effect body.
   useEffect(() => {
-    void reload();
-  }, [reload]);
+    void getProvisionStatus().then(show);
+  }, [getProvisionStatus, show]);
 
   const running = result !== null && !isProvisionDone(result.status);
   const iso = isoURL.trim();
