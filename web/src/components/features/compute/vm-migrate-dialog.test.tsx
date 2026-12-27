@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { ok, refused, stubControlPlane, withControlPlane, type Answer } from '@/test/control-plane-fetch';
+import { lost, ok, refused, stubControlPlane, withControlPlane, type Answer } from '@/test/control-plane-fetch';
 import { VMMigrateButton } from './vm-migrate-dialog';
 
 // #2044: the VM detail page's Migrate button opens a dialog that sends
@@ -150,6 +150,89 @@ describe('VMMigrateButton', () => {
       ).toBe(true);
     });
     expect(screen.getByRole('dialog')).toBeDefined();
+    expect(onMigrated).not.toHaveBeenCalled();
+  });
+});
+
+// #14 item 22: the dialog says the migration started while MigrateVM is open
+// and that it finished only after the call returns; a failed call says
+// neither "finished" nor success.
+describe('VMMigrateButton progress', () => {
+  // holdMigrate keeps the MigrateVM request open until release is called.
+  function holdMigrate(): () => void {
+    const answer = globalThis.fetch;
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = new URL(input instanceof Request ? input.url : String(input));
+        if ((init?.method ?? 'GET').toUpperCase() === 'POST' && url.pathname === '/api/v1/compute/vms/vm-1/migrate') {
+          await gate;
+        }
+        return answer(input, init);
+      }),
+    );
+    return () => release();
+  }
+
+  // Toasts outlive a test, so each test uses its own host and counts only
+  // the toasts that name it.
+  function heldToasts(host: string) {
+    return screen.queryAllByTestId('toast').filter((t) => t.textContent?.includes(host));
+  }
+
+  function expectNoFinish(host: string) {
+    expect(screen.getByRole('dialog').textContent).not.toContain('finished');
+    expect(heldToasts(host)).toHaveLength(0);
+  }
+
+  async function startHeld(migrate: Answer, host: string) {
+    stubControlPlane({ 'GET /api/v1/capabilities': caps(), [MIGRATE_PATH]: migrate });
+    const release = holdMigrate();
+    const onMigrated = vi.fn();
+    renderButton(onMigrated);
+    const dialog = await openDialog();
+    fireEvent.change(within(dialog).getByLabelText('Destination host'), { target: { value: host } });
+    await act(async () => {
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Start migration' }));
+    });
+    const status = await screen.findByTestId('migrate-status');
+    expect(status.textContent).toContain(`Migration to ${host} started`);
+    expectNoFinish(host);
+    expect(onMigrated).not.toHaveBeenCalled();
+    return { release, onMigrated };
+  }
+
+  it('says started while the call is open and finished after it returns', async () => {
+    const { release, onMigrated } = await startHeld(ok({ migrationId: 'mig-1' }), 'host-ok');
+
+    await act(async () => {
+      release();
+    });
+    await waitFor(() => {
+      const success = heldToasts('host-ok').filter((t) => t.getAttribute('data-variant') === 'success');
+      expect(success.some((t) => t.textContent?.includes('Migration finished'))).toBe(true);
+    });
+    expect(onMigrated).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ['refused', refused(409, 'compute: destination unreachable')],
+    ['thrown', lost()],
+  ])('says neither finished nor success when the call is %s', async (kind, answer) => {
+    const { release, onMigrated } = await startHeld(answer, `host-${kind}`);
+
+    await act(async () => {
+      release();
+    });
+    await waitFor(() => {
+      expect(screen.getAllByTestId('toast').some((t) => t.getAttribute('data-variant') === 'destructive' && t.textContent?.startsWith('Migration failed'))).toBe(true);
+    });
+    expectNoFinish(`host-${kind}`);
+    expect(screen.queryByTestId('migrate-status')).toBeNull();
     expect(onMigrated).not.toHaveBeenCalled();
   });
 });

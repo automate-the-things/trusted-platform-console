@@ -43,6 +43,8 @@ export function VMMigrateButton({ vmId, disabled, unsupportedReason, onMigrated 
   const [live, setLive] = useState(false);
   const [bandwidth, setBandwidth] = useState('');
   const [pending, setPending] = useState(false);
+  // The destination of the MigrateVM call that is open, shown until it returns.
+  const [startedTo, setStartedTo] = useState<string | null>(null);
 
   const reset = () => {
     setHost('');
@@ -60,19 +62,22 @@ export function VMMigrateButton({ vmId, disabled, unsupportedReason, onMigrated 
       return;
     }
     setPending(true);
+    setStartedTo(destination);
     try {
       const res = await migrate(destination, live, bandwidth.trim() ? Number(bandwidth) : undefined);
       if (res && res.success === false) {
         fail(errorText(res.error));
         return;
       }
-      toast({ title: 'Migration started', description: `Migrating to ${destination}`, variant: 'success' });
+      // MigrateVM answers when the migration is over, so its return is the finish.
+      toast({ title: 'Migration finished', description: `Moved to ${destination}`, variant: 'success' });
       setOpen(false);
       reset();
       onMigrated();
     } catch (err) {
       fail(errorText(err));
     } finally {
+      setStartedTo(null);
       setPending(false);
     }
   };
@@ -136,6 +141,11 @@ export function VMMigrateButton({ vmId, disabled, unsupportedReason, onMigrated 
               />
             </div>
           </div>
+          {startedTo !== null && (
+            <p data-testid="migrate-status" role="status" className="text-sm text-muted-foreground">
+              {`Migration to ${startedTo} started. It copies the guest's memory and disks, which can take a long time; this page waits for it to end.`}
+            </p>
+          )}
           <DialogFooter>
             <Button onClick={handleStart} disabled={!host.trim() || pending}>
               Start migration

@@ -36,6 +36,8 @@ function errorText(err: unknown): string {
   return 'the control plane refused the disk change';
 }
 
+const SIZE_MESSAGE = 'Enter the size as a whole number of GB above zero.';
+
 /** positiveInt answers the integer in text when it is above zero, else undefined. */
 function positiveInt(text: string): number | undefined {
   const trimmed = text.trim();
@@ -59,6 +61,9 @@ export function VMDisksCard({ vmId, disks, onChanged }: VMDisksCardProps) {
   const [size, setSize] = useState('');
   const [newSizes, setNewSizes] = useState<Record<string, string>>({});
   const [confirming, setConfirming] = useState<string | null>(null);
+  // Why the last Attach or Resize press sent nothing.
+  const [attachError, setAttachError] = useState<string | null>(null);
+  const [resizeErrors, setResizeErrors] = useState<Record<string, string>>({});
   const [pending, setPending] = useState(false);
 
   const run = async (title: string, done: string, call: () => Promise<Outcome | undefined>): Promise<boolean> => {
@@ -86,9 +91,15 @@ export function VMDisksCard({ vmId, disks, onChanged }: VMDisksCardProps) {
   const handleAttach = async () => {
     const diskPath = path.trim();
     const sizeGb = positiveInt(size);
-    if (!diskPath || sizeGb === undefined) {
+    if (!diskPath) {
+      setAttachError('Enter a disk path.');
       return;
     }
+    if (sizeGb === undefined) {
+      setAttachError(SIZE_MESSAGE);
+      return;
+    }
+    setAttachError(null);
     const attached = await run('Disk attached', `Attached ${diskPath}`, () =>
       compute.attachDisk({ vmId, disk: { path: diskPath, sizeGb } }),
     );
@@ -102,8 +113,14 @@ export function VMDisksCard({ vmId, disks, onChanged }: VMDisksCardProps) {
   const handleResize = async (diskId: string) => {
     const newSizeGb = positiveInt(newSizes[diskId] ?? '');
     if (newSizeGb === undefined) {
+      setResizeErrors((prev) => ({ ...prev, [diskId]: SIZE_MESSAGE }));
       return;
     }
+    setResizeErrors((prev) => {
+      const next = { ...prev };
+      delete next[diskId];
+      return next;
+    });
     const resized = await run('Disk resized', `Resized ${diskId} to ${newSizeGb} GB`, () =>
       compute.resizeDisk({ vmId, diskId, newSizeGb }),
     );
@@ -154,7 +171,7 @@ export function VMDisksCard({ vmId, disks, onChanged }: VMDisksCardProps) {
               <Input
                 id={`attach-disk-size-${vmId}`}
                 type="number"
-                min={1}
+                step="any"
                 aria-label="Size (GB)"
                 value={size}
                 onChange={(e) => setSize(e.target.value)}
@@ -165,6 +182,11 @@ export function VMDisksCard({ vmId, disks, onChanged }: VMDisksCardProps) {
                 Attach
               </Button>
             </Gated>
+            {attachError && (
+              <p data-testid="attach-disk-error" role="alert" className="w-full text-sm text-destructive">
+                {attachError}
+              </p>
+            )}
           </form>
         )}
         {disks.length === 0 ? (
@@ -181,7 +203,7 @@ export function VMDisksCard({ vmId, disks, onChanged }: VMDisksCardProps) {
                 <Input
                   className="w-28"
                   type="number"
-                  min={1}
+                  step="any"
                   aria-label={`New size (GB) for ${disk.id}`}
                   value={newSizes[disk.id] ?? ''}
                   onChange={(e) => setNewSizes((prev) => ({ ...prev, [disk.id]: e.target.value }))}
@@ -202,6 +224,11 @@ export function VMDisksCard({ vmId, disks, onChanged }: VMDisksCardProps) {
                       {confirming === disk.id ? 'Confirm detach' : 'Detach'}
                     </Button>
                   </Gated>
+                )}
+                {resizeErrors[disk.id] && (
+                  <p data-testid={`resize-disk-error-${disk.id}`} role="alert" className="w-full text-sm text-destructive">
+                    {resizeErrors[disk.id]}
+                  </p>
                 )}
               </li>
             ))}

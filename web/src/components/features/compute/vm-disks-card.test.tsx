@@ -136,6 +136,48 @@ describe('VMDisksCard', () => {
     expect(sent.some((r) => r.method === 'POST' && r.path === '/api/v1/compute/vms/vm-1/disks')).toBe(false);
   });
 
+  it('says why Attach sends nothing for a blank path or an invalid size', async () => {
+    const sent = stubControlPlane({
+      'GET /api/v1/capabilities': caps(),
+      [ATTACH_PATH]: ok({ diskId: 'disk-2' }),
+    });
+    renderCard(vi.fn());
+
+    await click(await enabledButton('Attach disk'));
+    fireEvent.change(screen.getByLabelText('Disk path'), { target: { value: '   ' } });
+    fireEvent.change(screen.getByLabelText('Size (GB)'), { target: { value: '10' } });
+    await click(await enabledButton('Attach'));
+    expect((await screen.findByTestId('attach-disk-error')).textContent).toContain('Enter a disk path');
+
+    fireEvent.change(screen.getByLabelText('Disk path'), { target: { value: '/var/lib/vms/data.qcow2' } });
+    fireEvent.change(screen.getByLabelText('Size (GB)'), { target: { value: '2.5' } });
+    await click(await enabledButton('Attach'));
+    expect(screen.getByTestId('attach-disk-error').textContent).toContain('whole number of GB above zero');
+
+    expect(sent.some((r) => r.method === 'POST' && r.path === '/api/v1/compute/vms/vm-1/disks')).toBe(false);
+  });
+
+  it('says why Resize sends nothing for an invalid size', async () => {
+    const sent = stubControlPlane({
+      'GET /api/v1/capabilities': caps(),
+      [RESIZE_PATH]: ok({ newSizeGb: 40 }),
+    });
+    renderCard(vi.fn());
+
+    const resize = await enabledButton('Resize');
+    fireEvent.change(screen.getByLabelText('New size (GB) for disk-1'), { target: { value: '0' } });
+    await click(resize);
+    expect((await screen.findByTestId('resize-disk-error-disk-1')).textContent).toContain(
+      'whole number of GB above zero',
+    );
+
+    fireEvent.change(screen.getByLabelText('New size (GB) for disk-1'), { target: { value: '' } });
+    await click(resize);
+    expect(screen.getByTestId('resize-disk-error-disk-1').textContent).toContain('whole number of GB above zero');
+
+    expect(sent.some((r) => r.method === 'PATCH')).toBe(false);
+  });
+
   it('resizes a disk through PATCH .../disks/{diskId}', async () => {
     const sent = stubControlPlane({
       'GET /api/v1/capabilities': caps(),
