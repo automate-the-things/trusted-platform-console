@@ -55,8 +55,6 @@ vi.mock('@/hooks', () => ({
   }),
 }));
 
-vi.mock('@/components/features/iam/permission-tree', () => ({ PermissionTree: () => null }));
-
 const getOp = 'GET /api/v1/iam/tenants/{tenant}/roles/{id}';
 const updateOp = 'PUT /api/v1/iam/tenants/{tenant}/roles/{id}';
 const reason = 'not-configured: iam';

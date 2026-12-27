@@ -59,7 +59,7 @@ The SDK reports an HTTP refusal as a response with `success: false`; it does not
 
 - The user status is always shown as active, and **Disable** is always off.
 - `/iam/users/[id]` always shows empty direct permissions and activity.
-- `/iam/roles` and `/iam/roles/[id]` show 0 users for each role. The edit form gets an empty permission catalogue, so it cannot add or remove permissions; it sends the existing ones again.
+- `/iam/roles` and `/iam/roles/[id]` show 0 users for each role. The SDK lists no permission catalogue, so the edit form on `/iam/roles/[id]` takes the permissions as comma-separated text, as `/iam/roles/new` does: entries are trimmed, empty and repeated ones are dropped, and Save sends the full list the field shows (an emptied field sends an empty list).
 - The lists on `/iam/groups` and `/iam/permissions` show 0 members when the server returned none.
 - `/iam/groups/[id]` edits only the name and description; the group ID cannot change.
 - The pinned server release leaves the description out of the group read (`getGroup`), while create and update store it and send it back. After a reload `/iam/groups/[id]` shows no description and an empty Description field, even when the group has one. The real-server test `web/e2e/real-server/iam-group-edit.spec.ts` reads a new group through the SDK first; when the read has no description, it skips only the check that a description survives a reload and names this limit as the reason. The PUT bodies, the responses and the renamed group after a reload are still checked.

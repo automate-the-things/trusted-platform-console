@@ -1740,16 +1740,15 @@ test.describe('IAM Management', () => {
       ]);
     });
 
-    // The role page lists no permissions to choose from while editing, so
-    // the edit covers what it does offer: name and description, sent with
-    // the role's permissions unchanged.
-    test('edits a role description and keeps its permissions', async ({ page }) => {
+    // The role page takes the permissions as comma-separated text, as the
+    // new-role page does, and sends the full list the field shows.
+    test('edits a role description and its permissions', async ({ page }) => {
       const roles = [
         createMockIAMRole({
           id: 'role-1',
           name: 'Custom Role',
           description: 'Before edit',
-          permissions: ['read'],
+          permissions: ['devices:read', 'devices:write'],
         }),
       ];
 
@@ -1779,6 +1778,10 @@ test.describe('IAM Management', () => {
       const description = page.getByLabel('Description');
       await expect(description).toHaveValue('Before edit');
       await description.fill('Updated description');
+      // Remove devices:read and add users:read.
+      const permissions = page.getByLabel('Permissions (comma-separated)');
+      await expect(permissions).toHaveValue('devices:read, devices:write');
+      await permissions.fill('devices:write, users:read');
       await page.getByRole('button', { name: 'Save Changes' }).click();
 
       await expect(page.getByText('Role updated', { exact: true })).toBeVisible();
@@ -1786,15 +1789,22 @@ test.describe('IAM Management', () => {
         expect.objectContaining({
           name: 'Custom Role',
           description: 'Updated description',
-          permissions: ['read'],
+          permissions: ['devices:write', 'users:read'],
         }),
       ]);
       expect(mockApi.getRoles()).toEqual([
-        expect.objectContaining({ id: 'role-1', description: 'Updated description', permissions: ['read'] }),
+        expect.objectContaining({
+          id: 'role-1',
+          description: 'Updated description',
+          permissions: ['devices:write', 'users:read'],
+        }),
       ]);
-      // Back out of editing, the page shows the saved description.
+      // Back out of editing, the page shows the saved description and
+      // permissions, grouped by resource.
       await expect(page.getByRole('button', { name: 'Edit Role' })).toBeVisible();
       await expect(page.getByText('Updated description', { exact: true })).toBeVisible();
+      await expect(page.getByText('users', { exact: true })).toBeVisible();
+      await expect(page.getByText('read', { exact: true })).toHaveCount(1);
     });
 
     test('should delete role', async ({ page }) => {

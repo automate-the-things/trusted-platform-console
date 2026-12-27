@@ -4,6 +4,8 @@
  * Role Detail Page
  *
  * Displays detailed role information with permission management and assigned users.
+ * The pinned SDK lists no permission catalogue, so the edit form takes the
+ * permissions as comma-separated text, as the new-role page does.
  */
 
 import React, { useState } from 'react';
@@ -26,7 +28,7 @@ interface RoleWire {
   updatedAt?: string;
   updated_at?: string;
 }
-import { PermissionTree } from '@/components/features/iam/permission-tree';
+import { formatPermissions, parsePermissions } from '../permissions-text';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -62,7 +64,7 @@ export default function RoleDetailPage() {
   // effect, and Cancel is just clearing the overlay.
   const [editedName, setEditedName] = useState<string | null>(null);
   const [editedDescription, setEditedDescription] = useState<string | null>(null);
-  const [selectedPermissionIds, setSelectedPermissionIds] = useState<string[] | null>(null);
+  const [editedPermissions, setEditedPermissions] = useState<string | null>(null);
 
   // Fetch role using SDK
   const { data: role, isLoading: roleLoading, error: roleError, refetch: refetchRole } = useApi(
@@ -76,9 +78,6 @@ export default function RoleDetailPage() {
 
   // Fetch users (placeholder - needs actual implementation in SDK if not available)
   const [users] = useState<LegacyUser[]>([]);
-
-  // Fetch permissions (placeholder - needs actual implementation in SDK if not available)
-  const [allPermissions] = useState<Permission[]>([]);
 
   // Tolerate both the legacy {role: …} envelope and the current direct
   // payload shape; also accept snake_case timestamps from the server.
@@ -103,8 +102,8 @@ export default function RoleDetailPage() {
 
   const nameValue = editedName ?? legacyRole?.name ?? '';
   const descriptionValue = editedDescription ?? legacyRole?.description ?? '';
-  const permissionIdsValue =
-    selectedPermissionIds ?? legacyRole?.permissions.map((p) => p.id) ?? [];
+  const permissionsValue =
+    editedPermissions ?? formatPermissions(legacyRole?.permissions.map((p) => p.id) ?? []);
 
   // Update role mutation using SDK
   const updateRoleMutation = useMutation(
@@ -125,6 +124,11 @@ export default function RoleDetailPage() {
           description: 'The role has been updated successfully',
           variant: 'success',
         });
+        // The next edit starts from the role the server answers to the
+        // refetch, not from the text of this edit.
+        setEditedName(null);
+        setEditedDescription(null);
+        setEditedPermissions(null);
         refetchRole();
         setIsEditing(false);
       },
@@ -151,14 +155,14 @@ export default function RoleDetailPage() {
     updateRoleMutation.mutate({
       name: nameValue,
       description: descriptionValue,
-      permissionIds: permissionIdsValue,
+      permissionIds: parsePermissions(permissionsValue),
     });
   };
 
   const handleCancel = () => {
     setEditedName(null);
     setEditedDescription(null);
-    setSelectedPermissionIds(null);
+    setEditedPermissions(null);
     setIsEditing(false);
   };
 
@@ -341,17 +345,21 @@ export default function RoleDetailPage() {
               <CardTitle>Permissions</CardTitle>
               <CardDescription>
                 {isEditing
-                  ? 'Select permissions to grant to this role'
+                  ? 'Permissions granted by this role, separated by commas'
                   : 'Permissions granted by this role'}
               </CardDescription>
             </CardHeader>
             <CardContent>
               {isEditing ? (
-                <PermissionTree
-                  permissions={allPermissions || []}
-                  selectedPermissionIds={permissionIdsValue}
-                  onChange={setSelectedPermissionIds}
-                />
+                <div className="space-y-2">
+                  <Label htmlFor="permissions">Permissions (comma-separated)</Label>
+                  <Input
+                    id="permissions"
+                    value={permissionsValue}
+                    onChange={(e) => setEditedPermissions(e.target.value)}
+                    placeholder="read, write, *"
+                  />
+                </div>
               ) : (
                 <div>
                   {legacyRole.permissions.length === 0 ? (
