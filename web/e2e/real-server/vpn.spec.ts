@@ -8,7 +8,7 @@ import { expect, test } from './fixtures';
  * Covers the 8 VPNService operations the page drives through the SDK:
  * GetStatus, ListPeers, ListPosturePolicies (the page load), EnrolPeer and
  * RevokePeer, SetPosturePolicy, GetPosturePolicy and DeletePosturePolicy.
- * It runs on the real-server harness (`make web-e2e`): no route is mocked,
+ * It runs on the real-server harness (`make e2e`): no route is mocked,
  * the page is adminPage, signed in as the harness admin through the real
  * WebAuthn ceremony, and peers and policies go into the admin's own tenant
  * (the tenant fixture). A server without a VPN control plane skips the
