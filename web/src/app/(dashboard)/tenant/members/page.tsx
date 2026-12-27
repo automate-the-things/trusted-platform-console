@@ -73,7 +73,8 @@ export default function MembersPage() {
         name: user.name || user.email,
       },
       // A role outside the four built-in ones is shown by name; the editor handles it.
-      role: (roleNameById.get(user.roles?.[0] ?? "") ?? (user.roles?.[0] || "viewer")) as TenantRole,
+      // #27: a member the server sends without a role has none; it is not a viewer.
+      role: user.roles?.[0] ? ((roleNameById.get(user.roles[0]) ?? user.roles[0]) as TenantRole) : null,
       joinedAt: user.createdAt || new Date().toISOString(),
     }));
   }, [usersResponse, roleNameById]);
