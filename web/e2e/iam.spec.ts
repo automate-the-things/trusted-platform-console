@@ -11,6 +11,7 @@ import {
   createMockGroup,
   resetIdCounters,
 } from './fixtures/dashboard-api-mocks';
+import { openDetailPage } from './fixtures/static-export';
 
 /**
  * IAM (Identity and Access Management) E2E Tests
@@ -1483,7 +1484,7 @@ test.describe('IAM Management', () => {
         ]);
       } catch {
         // If navigation via menu fails, try direct navigation as fallback
-        await page.goto('/iam/users/user-1');
+        await openDetailPage(page, '/iam/users', 'user-1');
       }
 
       // Should be on user details page
@@ -1621,7 +1622,7 @@ test.describe('IAM Management', () => {
       await mockExtendedIAMApi(page, { initialUsers: [user], initialRoles: roles, initialGroups: groups });
       await mockTenantApi(page);
 
-      await page.goto('/iam/users/user-1');
+      await openDetailPage(page, '/iam/users', 'user-1');
 
       // Verify user details are shown
       await expect(page.getByText('detail@example.com')).toBeVisible();
@@ -1642,7 +1643,7 @@ test.describe('IAM Management', () => {
       await mockExtendedIAMApi(page, { initialUsers: [user], initialRoles: roles });
       await mockTenantApi(page);
 
-      await page.goto('/iam/users/user-1');
+      await openDetailPage(page, '/iam/users', 'user-1');
 
       // Verify roles are shown
       await expect(page.getByText('Admin')).toBeVisible();
@@ -1669,7 +1670,7 @@ test.describe('IAM Management', () => {
       await mockExtendedIAMApi(page, { initialUsers: [user], initialGroups: groups });
       await mockTenantApi(page);
 
-      await page.goto('/iam/users/user-1');
+      await openDetailPage(page, '/iam/users', 'user-1');
       await page.waitForLoadState('domcontentloaded');
 
       // Verify user detail page loads successfully
@@ -1719,7 +1720,7 @@ test.describe('IAM Management', () => {
       });
       await mockTenantApi(page);
 
-      await page.goto('/iam/users/nonexistent');
+      await openDetailPage(page, '/iam/users', 'nonexistent');
 
       // The error message shows "Error loading user:" followed by the error message
       await expect(page.getByText(/error loading user/i)).toBeVisible();
@@ -1731,7 +1732,7 @@ test.describe('IAM Management', () => {
       await mockExtendedIAMApi(page, { initialUsers: [user] });
       await mockTenantApi(page);
 
-      await page.goto('/iam/users/user-1');
+      await openDetailPage(page, '/iam/users', 'user-1');
 
       // Click back button
       await page.locator('button').filter({ has: page.locator('svg') }).first().click();
@@ -1898,7 +1899,7 @@ test.describe('IAM Management', () => {
       // Check if navigation happened, if not navigate directly
       const currentUrl = page.url();
       if (!currentUrl.includes('/iam/roles/role-1')) {
-        await page.goto('/iam/roles/role-1');
+        await openDetailPage(page, '/iam/roles', 'role-1');
         await page.waitForLoadState('domcontentloaded');
       }
 

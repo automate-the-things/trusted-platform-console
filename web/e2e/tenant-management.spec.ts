@@ -10,6 +10,13 @@ import {
   ApiError,
 } from './fixtures/api-mock';
 import type { IAMUser, ListIAMUsersResponse, Invitation, ListInvitationsResponse, InvitationStatus } from 'trusted-platform-sdk';
+import { mockCapabilities, SERVED_OPS } from './fixtures/capabilities-mock';
+
+/**
+ * Resend, which the released server does not serve yet; the page withholds
+ * Resend Invitation until the server offers it, so the resend specs offer it.
+ */
+const RESEND_OP = 'POST /api/v1/invitations/{id:[0-9]+}/resend';
 
 /**
  * Tenant Management E2E Tests
@@ -463,6 +470,36 @@ async function mockSDKInvitationApi(
     }
 
     await route.continue();
+  });
+
+  // Route handler for revoking an invitation: the SDK's revoke (the page's
+  // Cancel Invitation) sends POST /api/v1/invitations/{id}/revoke.
+  await page.route('**/api/v1/invitations/*/revoke', async (route: Route, request: Request) => {
+    if (request.method() !== 'POST') {
+      await route.continue();
+      return;
+    }
+    if (state.config.revokeError) {
+      await route.fulfill({
+        status: state.config.revokeError.status,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          message: state.config.revokeError.error,
+          code: state.config.revokeError.errorCode || 'HTTP_' + state.config.revokeError.status,
+        }),
+      });
+      return;
+    }
+    const match = request.url().match(/\/invitations\/([^/?]+)\/revoke/);
+    const index = match ? state.invitations.findIndex((inv) => inv.id === decodeURIComponent(match[1])) : -1;
+    if (index !== -1) {
+      state.invitations.splice(index, 1);
+    }
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ success: true, message: 'Invitation revoked' }),
+    });
   });
 
   // Route handler for resend invitation
@@ -1020,6 +1057,7 @@ test.describe('Tenant Invitations', () => {
 
       await mockSDKInvitationApi(page, { initialInvitations: invitations });
       await mockTenantApi(page);
+      await mockCapabilities(page, [...SERVED_OPS, RESEND_OP]);
 
       await page.goto('/tenant/invitations');
 
@@ -1044,6 +1082,7 @@ test.describe('Tenant Invitations', () => {
         resendError: { error: 'Too many resend attempts', status: 429 },
       });
       await mockTenantApi(page);
+      await mockCapabilities(page, [...SERVED_OPS, RESEND_OP]);
 
       await page.goto('/tenant/invitations');
 
@@ -1128,8 +1167,10 @@ test.describe('Tenant Admin Access', () => {
 
       await page.goto('/tenant/members');
 
-      await expect(page.getByText('owner@example.com')).toBeVisible();
-      await expect(page.getByText('admin@example.com')).toBeVisible();
+      // In the members table: the sidebar also shows the signed-in admin's email.
+      const members = page.getByRole('table');
+      await expect(members.getByText('owner@example.com')).toBeVisible();
+      await expect(members.getByText('admin@example.com')).toBeVisible();
     });
 
     test('should allow admin to view quotas', async ({ page }) => {

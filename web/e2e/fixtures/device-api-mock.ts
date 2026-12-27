@@ -16,18 +16,25 @@ import type { DeviceRole } from 'trusted-platform-sdk';
 // ============================================================================
 
 /**
- * SDK Device type - matches the SDK's Device interface
- * The page transforms this to a local Device type with name, type, status, tpm
+ * A device as GET /api/v1/devices sends it: the SDK's Device, under the wire
+ * names it declares since #329, plus the lifecycle `state` and
+ * `last_heartbeat_at` the REST surface adds. The pages reshape it (see
+ * src/app/(dashboard)/devices/page.tsx): the name is the serial, falling back
+ * to the model; the TPM column needs attest_pub and shows the model as
+ * manufacturer; the status derives from state and heartbeat freshness.
  */
 export interface Device {
   id: number;
   model?: string;
   serial: string;
-  attestPub?: string;
-  ekCert?: string;
-  hashAlgoId: number;
-  createdAt: string;
-  updatedAt: string;
+  attest_pub?: string;
+  attest_cert?: string;
+  ek_cert?: string;
+  hash_algo_id: number;
+  created_at: string;
+  updated_at: string;
+  state?: string;
+  last_heartbeat_at?: string;
 }
 
 /**
@@ -123,12 +130,11 @@ export interface ProfileListResponse {
 let deviceIdCounter = 1;
 
 /**
- * Creates a mock device matching the SDK Device interface.
- * The page transforms this to a local Device type:
- * - name: derived from model or serial
- * - type: hardcoded to 'physical' (SDK doesn't have this field)
- * - status: hardcoded to 'online' (SDK doesn't have this field)
- * - tpm: derived from attestPub (if present, shows 'Unknown' manufacturer)
+ * Creates a mock device in the wire shape. A spec names a device by its
+ * model; the page shows the serial as the name, so the serial defaults to the
+ * model when the spec gives no serial. The device has no TPM (attest_pub),
+ * lifecycle state or heartbeat unless the spec gives them, so the page shows
+ * "No TPM" and the status "Unknown".
  */
 export function createMockDevice(overrides: Partial<Device> = {}): Device {
   const id = overrides.id || deviceIdCounter++;
@@ -136,13 +142,10 @@ export function createMockDevice(overrides: Partial<Device> = {}): Device {
 
   return {
     id,
-    model: `Device-${id}`,
-    serial: `SN-${String(id).padStart(8, '0')}`,
-    attestPub: 'mock-attest-pub-key',
-    ekCert: 'mock-ek-certificate',
-    hashAlgoId: 11, // SHA256
-    createdAt: now.toISOString(),
-    updatedAt: now.toISOString(),
+    serial: overrides.model ?? `SN-${String(id).padStart(8, '0')}`,
+    hash_algo_id: 11, // SHA256
+    created_at: now.toISOString(),
+    updated_at: now.toISOString(),
     ...overrides,
   };
 }
@@ -156,8 +159,8 @@ export function createMockDeviceDetail(overrides: Partial<DeviceDetail> = {}): D
   const now = new Date();
   const futureDate = new Date(now.getTime() + 365 * 24 * 60 * 60 * 1000);
 
-  // Determine if device has TPM based on attestPub
-  const hasTPM = !!(overrides.attestPub ?? baseDevice.attestPub);
+  // Determine if device has TPM based on attest_pub
+  const hasTPM = !!baseDevice.attest_pub;
 
   return {
     ...baseDevice,
@@ -165,13 +168,13 @@ export function createMockDeviceDetail(overrides: Partial<DeviceDetail> = {}): D
     name: overrides.model || baseDevice.model || 'Unknown Device',
     type: 'physical' as const,
     status: 'online' as const,
-    registeredAt: baseDevice.createdAt,
-    lastSeen: baseDevice.updatedAt,
+    registeredAt: baseDevice.created_at,
+    lastSeen: baseDevice.last_heartbeat_at,
     tpm: hasTPM ? {
       manufacturer: 'Unknown',
       version: '2.0',
       firmwareVersion: '1.0',
-      hasEK: !!baseDevice.ekCert,
+      hasEK: !!baseDevice.ek_cert,
       hasSRK: false,
     } : undefined,
     // Extended fields
@@ -434,7 +437,7 @@ export async function mockDeviceApi(
           state.devices[index] = {
             ...state.devices[index],
             ...body.device,
-            updatedAt: new Date().toISOString(),
+            updated_at: new Date().toISOString(),
           };
 
           await route.fulfill({
