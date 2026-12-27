@@ -5,6 +5,7 @@ cmd/platformctl/frontend/dist/*
 !cmd/platformctl/frontend/dist/.gitkeep
 web/.next/
 web/out/
+web/dist/
 playwright-report/
 test-results/
 # What build/web.mk writes: make dist, make e2e.
