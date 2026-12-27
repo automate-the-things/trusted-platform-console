@@ -13,10 +13,12 @@ WEB_UNITS := cmd/platformctl/frontend:trusted-platform-console-desktop \
 include build/web.mk
 
 # The repository's own check, for what build/web.mk does not check: no unit
-# that runs has a file: dependency, and no build output is committed. It
-# runs with `make lint`.
+# that runs has a file: dependency, no build output is committed, the SDK and
+# the pinned server are one release, and each e2e suite ends with
+# scripts/check-e2e-ran.mjs (whose own tests run here too). It runs with
+# `make lint`.
 .PHONY: check-standalone
 check-standalone:
-	node --test scripts/check-standalone.test.mjs
+	node --test scripts/check-standalone.test.mjs scripts/check-e2e-ran.test.mjs
 
 lint: check-standalone
