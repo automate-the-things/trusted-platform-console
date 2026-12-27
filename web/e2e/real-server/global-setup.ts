@@ -70,7 +70,7 @@ export function e2eInitErrorPath(runDir: string): string {
  * path, and the live container tests skip with it.
  */
 function buildInitHelper(runDir: string): void {
-  const src = path.join(__dirname, 'fixtures', 'e2e-init', 'main.go');
+  const src = path.join(import.meta.dirname, 'fixtures', 'e2e-init', 'main.go');
   try {
     execFileSync('go', ['build', '-trimpath', '-o', e2eInitPath(runDir), src], {
       cwd: REPO_ROOT,
@@ -97,7 +97,7 @@ export function runAttestation(port: number = e2ePort()): AttestationMaterial {
   return loadAttestation(attestationDir(state.dir));
 }
 
-const REPO_ROOT = path.resolve(__dirname, '..', '..', '..');
+const REPO_ROOT = path.resolve(import.meta.dirname, '..', '..', '..');
 
 /** The console build the server serves: `npm run build` in web/ writes it. */
 export const CONSOLE_DIST = path.join(REPO_ROOT, 'web', 'dist');
@@ -213,7 +213,7 @@ async function globalSetup(): Promise<void> {
   seedManifests(dir);
   // The static binary the compute specs' container image runs (#2045).
   buildInitHelper(dir);
-  const template = fs.readFileSync(path.join(__dirname, 'platformd.test.yaml'), 'utf8');
+  const template = fs.readFileSync(path.join(import.meta.dirname, 'platformd.test.yaml'), 'utf8');
   // The public port from E2E_PORT and an internal port of its own, so the
   // two TLS listeners never bind one address.
   fs.writeFileSync(path.join(dir, 'config.yaml'), renderConfig(template, pickPorts(port)));
