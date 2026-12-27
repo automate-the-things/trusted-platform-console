@@ -73,6 +73,8 @@ Open **Groups** and choose **Add Group**. Enter a name and a description. The co
 
 To change a group's name or description, choose **Edit** on its row in **Groups**, or open the group. Change the fields and choose **Save**. Save stays off until something changed, and while the name is empty. You can clear the description. Save sends only the fields you changed; the group's ID and members stay as they are. If the server refuses the change, the page shows its reason and keeps what you typed. If the server cannot change groups, Save stays off and shows the server's reason.
 
+The current server does not send a group's description when the console reads the group. A saved description therefore shows only until you reload or open the group again; after that the page shows **No description** and an empty Description field, although the server still holds it.
+
 ### Write and test a policy
 
 1. Open **Policies** and create a policy. The form builds a policy with one rule: an effect, actions and resources.

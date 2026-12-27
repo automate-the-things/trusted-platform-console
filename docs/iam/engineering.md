@@ -62,6 +62,7 @@ The SDK reports an HTTP refusal as a response with `success: false`; it does not
 - `/iam/roles` and `/iam/roles/[id]` show 0 users for each role. The edit form gets an empty permission catalogue, so it cannot add or remove permissions; it sends the existing ones again.
 - The lists on `/iam/groups` and `/iam/permissions` show 0 members when the server returned none.
 - `/iam/groups/[id]` edits only the name and description; the group ID cannot change.
+- The pinned server release leaves the description out of the group read (`getGroup`), while create and update store it and send it back. After a reload `/iam/groups/[id]` shows no description and an empty Description field, even when the group has one.
 - `/iam/policies/new` builds a policy with one rule. No page edits the rules afterwards.
 - `/iam/permissions`, `/account/security` and `/auth/login` have no navigation entry.
 
