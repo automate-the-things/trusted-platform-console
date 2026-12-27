@@ -12,10 +12,21 @@ const { toast } = vi.hoisted(() => ({ toast: vi.fn() }));
 vi.mock('@/hooks/use-toast', () => ({ useToast: () => ({ toast }) }));
 vi.mock('@/hooks', () => ({ useIDevID: () => ({}) }));
 
-vi.mock('@/components/features/devices/idevid-table', () => ({
-  IDevIDTable: ({ idevids, onIDevIDChange }: { idevids: { id: string }[]; onIDevIDChange: () => void }) => (
+vi.mock('@/components/features/devices/idevid-table', async (importOriginal) => ({
+  // The page filters with the table module's own expiry helper.
+  expiresWithin: (await importOriginal<typeof import('@/components/features/devices/idevid-table')>()).expiresWithin,
+  IDevIDTable: ({
+    idevids,
+    onIDevIDChange,
+    emptyMessage,
+  }: {
+    idevids: { id: string }[];
+    onIDevIDChange: () => void;
+    emptyMessage?: string;
+  }) => (
     <div data-testid="idevid-table">
       <span data-testid="idevid-count">{idevids.length}</span>
+      <span data-testid="idevid-empty">{idevids.length === 0 ? (emptyMessage ?? 'default-empty') : ''}</span>
       {idevids.map((i) => (
         <span key={i.id}>{i.id}</span>
       ))}
@@ -230,19 +241,24 @@ describe('IDevIDPage', () => {
     expect(screen.queryByText('Certificates Expiring Soon')).toBeNull();
   });
 
-  it('refetches when a filter changes and shows Clear filters until it is cleared', async () => {
+  it('filters the rows read without reading again, and shows Clear filters until it is cleared', async () => {
     await renderLoaded();
     expect(screen.queryByText('Clear filters')).toBeNull();
     const before = listCalls();
+    const expiringBefore = fetchMock.mock.calls.length - before;
 
     fireEvent.change(screen.getByPlaceholderText('Search certificates...'), { target: { value: 'abc' } });
-    await waitFor(() => expect(listCalls()).toBe(before + 1));
     expect((screen.getByPlaceholderText('Search certificates...') as HTMLInputElement).value).toBe('abc');
     expect(screen.getByText('Clear filters')).toBeTruthy();
+    expect(screen.getByTestId('idevid-count').textContent).toBe('0');
 
     fireEvent.click(screen.getByText('Clear filters'));
     await waitFor(() => expect(screen.queryByText('Clear filters')).toBeNull());
     expect((screen.getByPlaceholderText('Search certificates...') as HTMLInputElement).value).toBe('');
+    expect(screen.getByTestId('idevid-count').textContent).toBe('2');
+    expect(listCalls()).toBe(before);
+    expect(fetchMock.mock.calls.length - listCalls()).toBe(expiringBefore);
+    for (const [url] of fetchMock.mock.calls) expect(url).not.toContain('?');
   });
 
   it('drops an emptied search back to no filter', async () => {
@@ -307,5 +323,115 @@ describe('IDevIDPage', () => {
     });
     await waitFor(() => expect(screen.queryByText('Issue IDevID Certificate')).toBeNull());
     await waitFor(() => expect(listCalls()).toBe(before + 1));
+  });
+});
+
+describe('IDevIDPage filters', () => {
+  const HOUR = 60 * 60 * 1000;
+  const DAY = 24 * HOUR;
+  const at = (ms: number) => new Date(Date.now() + ms).toISOString();
+  const rows = () => [
+    { id: 'row-gw', deviceName: 'Gateway', subject: 'gw-1', serialNumber: 'AA01', status: 'active', expiresAt: at(HOUR) },
+    { id: 'row-sn', deviceName: 'Sensor', subject: 'sn-2', serialNumber: 'BB02', status: 'revoked', expiresAt: at(20 * DAY) },
+    { id: 'row-cam', deviceName: 'Camera', subject: 'cam-3', serialNumber: 'CC03', status: 'expired', expiresAt: at(-DAY) },
+    { id: 'row-hub', deviceName: 'Hub', subject: 'hub-4', serialNumber: 'DD04', status: 'active', expiresAt: at(60 * DAY) },
+  ];
+  const all = ['row-gw', 'row-sn', 'row-cam', 'row-hub'];
+
+  function expectRows(ids: string[]) {
+    expect(screen.getByTestId('idevid-count').textContent).toBe(String(ids.length));
+    for (const id of all) {
+      if (ids.includes(id)) expect(screen.getByText(id)).toBeTruthy();
+      else expect(screen.queryByText(id)).toBeNull();
+    }
+  }
+
+  function search(value: string) {
+    fireEvent.change(screen.getByPlaceholderText('Search certificates...'), { target: { value } });
+  }
+
+  function select(index: 0 | 1, value: string) {
+    fireEvent.change(screen.getAllByTestId('select')[index], { target: { value } });
+  }
+
+  beforeEach(() => {
+    listReply = { ok: true, body: { idevids: rows() } };
+  });
+
+  it('shows every row read with no filter', async () => {
+    await renderLoaded();
+    expectRows(all);
+  });
+
+  it('searches the device name, subject and serial number, ignoring case', async () => {
+    await renderLoaded();
+    search('GATE');
+    expectRows(['row-gw']);
+    search('sn-');
+    expectRows(['row-sn']);
+    search('cc03');
+    expectRows(['row-cam']);
+    search('  ');
+    expectRows(all);
+  });
+
+  it('keeps the rows of the chosen status', async () => {
+    await renderLoaded();
+    select(0, 'revoked');
+    expectRows(['row-sn']);
+    select(0, 'expired');
+    expectRows(['row-cam']);
+    select(0, 'active');
+    expectRows(['row-gw', 'row-hub']);
+    select(0, 'all');
+    expectRows(all);
+  });
+
+  it('keeps the rows that expire within the chosen days and have not expired', async () => {
+    await renderLoaded();
+    select(1, '7');
+    expectRows(['row-gw']);
+    select(1, '30');
+    expectRows(['row-gw', 'row-sn']);
+    select(1, '90');
+    expectRows(['row-gw', 'row-sn', 'row-hub']);
+    select(1, 'all');
+    expectRows(all);
+  });
+
+  it('applies every filter that is set', async () => {
+    await renderLoaded();
+    select(0, 'active');
+    select(1, '30');
+    expectRows(['row-gw']);
+    search('hub');
+    expectRows([]);
+  });
+
+  it('says that no certificate matches when a filter leaves no row', async () => {
+    await renderLoaded();
+    expect(screen.getByTestId('idevid-empty').textContent).toBe('');
+    select(0, 'pending');
+    expectRows([]);
+    expect(screen.getByTestId('idevid-empty').textContent).toBe('No IDevID certificate matches the filters');
+  });
+
+  it('keeps the plain empty line when nothing was read and no filter is set', async () => {
+    listReply = { ok: true, body: {} };
+    await renderLoaded();
+    expect(screen.getByTestId('idevid-empty').textContent).toBe('default-empty');
+  });
+
+  it('keeps the filter on the rows read again after a change', async () => {
+    await renderLoaded();
+    select(0, 'revoked');
+    expectRows(['row-sn']);
+    const before = listCalls();
+    await act(async () => {
+      fireEvent.click(screen.getByText('table-refresh'));
+    });
+    await waitFor(() => expect(listCalls()).toBe(before + 1));
+    await waitFor(() => expect(screen.getByTestId('idevid-table')).toBeTruthy());
+    expectRows(['row-sn']);
   });
 });
