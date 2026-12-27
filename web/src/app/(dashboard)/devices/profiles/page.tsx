@@ -687,9 +687,9 @@ export default function DeviceProfilesPage() {
                             variant="ghost"
                             size="icon"
                             disabled={deleteProfileMutation.isLoading}
+                            aria-label={`Actions for ${profile.name}`}
                           >
                             <MoreHorizontal className="h-4 w-4" />
-                            <span className="sr-only">Actions for {profile.name}</span>
                           </Button>
                         </DropdownMenuTrigger>
                         <DropdownMenuContent align="end">

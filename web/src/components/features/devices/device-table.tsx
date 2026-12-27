@@ -275,9 +275,9 @@ export function DeviceTable({ devices, onDeviceChange, reports, reportsState = '
                         size="icon"
                         disabled={loadingId === device.id}
                         onClick={(e) => e.stopPropagation()}
+                        aria-label={`Actions for ${device.name || device.serial || device.id}`}
                       >
                         <MoreHorizontal className="h-4 w-4" />
-                        <span className="sr-only">Actions for {device.name || device.serial || device.id}</span>
                       </Button>
                     </DropdownMenuTrigger>
                     <DropdownMenuContent align="end">
