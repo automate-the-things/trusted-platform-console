@@ -1,6 +1,6 @@
 # Desktop GUI: user guide
 
-> **Status: NORMATIVE** · Scope: using the desktop GUI · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: using the desktop GUI · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 > † marks a statement that the source in this repository cannot confirm, because it depends on go-trusted-platform.
 
@@ -57,7 +57,7 @@ Only a pending invitation can be accepted. What you typed here is cleared by **R
 | Boot device | Choose the next boot device and select **Set boot device**. **Persistent** keeps the choice for later boots † |
 | Virtual media | Mount an ISO image from a URL, or unmount it |
 | Sensors, System info, Web certificate | Read the current values |
-| Provisioning | Install the host from an ISO image. A blank URL uses the server's default |
+| Provisioning | Install the host from an ISO image. A blank URL uses the server's default † |
 
 **Power On**, **Set boot device** and **Mount** act at once. The other power actions, unmounting and provisioning ask you to confirm. Provisioning reimages the host: treat the data on it as lost.
 
@@ -65,13 +65,13 @@ Only a pending invitation can be accepted. What you typed here is cleared by **R
 
 **Identity** shows whether the device has its IDevID and IAK keys, and its attributes.
 
-- **Generate IAK** creates the attestation key. It is off when the key exists.
-- **Create IAK CSR** gives a request for your certificate authority to sign. Install the signed certificate in the same view.
+- **Generate IAK** creates the attestation key. It asks you to confirm, and it is off when the key exists.
+- **Create IAK CSR** gives a request for your certificate authority to sign. Install the signed certificate in the same view with **Install IAK certificate**, which replaces the installed one and asks you to confirm.
 - **Install IDevID certificate** replaces the installed one. It asks you to confirm.
 - **Delete IAK certificate** removes the certificate. It asks you to confirm.
 - **Create LDevID** creates a local device identity.
 - **Credential activation** decrypts a challenge from a certificate authority. Paste the credential blob and the encrypted secret as base64. The view then shows the decrypted secret in base64.
-- **Flush transient contexts** frees temporary objects in the TPM. Loaded transient keys are lost.
+- **Flush transient contexts** frees temporary objects in the TPM. Loaded transient keys are lost. It asks you to confirm.
 
 ## Manage artifacts
 
@@ -93,7 +93,7 @@ To create one:
 
 The HMAC key is shown once. It disappears when you select **Done**, create another credential, open another menu item or disconnect, and this view does not show it again.
 
-For an existing credential you can show its QR code or enrollment URL, mark it used, revoke it or delete it. You can also look one up by ID or key ID, or check whether a key ID and an HMAC key are valid.
+For an existing credential you can show its QR code or enrollment URL, mark it used, revoke it or delete it. Marking it used, revoking it and deleting it ask you to confirm. You can also look one up by ID or key ID, or check whether a key ID and an HMAC key are valid.
 
 **Clean up expired** removes the expired credentials of the tenant in the **Tenant** box. With a blank tenant it does so for every tenant. It asks you to confirm.
 
