@@ -294,6 +294,27 @@ describe('IDevIDDetailPage capability gate', () => {
     expect(toast).not.toHaveBeenCalledWith(expect.objectContaining({ title: 'Success' }));
   });
 
+  it('saves no file and shows an error when the download answer says it failed without an error field', async () => {
+    const createObjectURL = vi.fn(() => 'blob:x');
+    Object.assign(window.URL, { createObjectURL, revokeObjectURL: vi.fn() });
+    service.getIDevIDCertificate.mockResolvedValue({
+      success: false,
+      data: { certificate: { pem: '-----BEGIN CERTIFICATE-----' } },
+    });
+    await renderLoaded();
+    fireEvent.click(button('Download'));
+    await waitFor(() =>
+      expect(toast).toHaveBeenCalledWith(
+        expect.objectContaining({
+          variant: 'destructive',
+          description: 'Failed to download certificate: the server refused the request',
+        }),
+      ),
+    );
+    expect(toast).not.toHaveBeenCalledWith(expect.objectContaining({ title: 'Success' }));
+    expect(createObjectURL).not.toHaveBeenCalled();
+  });
+
   it('reports a revoke as done when the server succeeds', async () => {
     service.deleteIDevIDCertificate.mockResolvedValue(done);
     await renderLoaded();

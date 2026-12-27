@@ -221,6 +221,26 @@ describe('IDevIDTable refused actions', () => {
     expect(rejections).toEqual([]);
   });
 
+  it('saves no file and shows an error when the download answer says it failed without an error field', async () => {
+    const createObjectURL = vi.fn(() => 'blob:x');
+    Object.assign(window.URL, { createObjectURL, revokeObjectURL: vi.fn() });
+    service.getIDevIDCertificate.mockResolvedValue({
+      success: false,
+      data: { certificate: { pem: '-----BEGIN CERTIFICATE-----' } },
+    });
+    render(<IDevIDTable idevids={[row()]} />);
+    fireEvent.click(screen.getByText('Download Certificate'));
+    expect(await toastsAfter()).toEqual([
+      expect.objectContaining({
+        title: 'Error',
+        description: 'Failed to download certificate: the server refused the request',
+        variant: 'destructive',
+      }),
+    ]);
+    expect(createObjectURL).not.toHaveBeenCalled();
+    expect(rejections).toEqual([]);
+  });
+
   it('shows Success for a renew and a revoke whose status says they succeeded', async () => {
     const onChange = vi.fn();
     service.deleteIDevID.mockResolvedValue(done);
