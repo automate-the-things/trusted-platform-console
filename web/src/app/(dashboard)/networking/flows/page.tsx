@@ -227,13 +227,15 @@ export default function OpenFlowsPage() {
 
   const handleDeleteFlow = async (flow: OpenFlowRule) => {
     if (!selectedBridgeId) return;
+    if (!window.confirm(`Are you sure you want to delete flow rule "${flow.name}"?`)) {
+      return;
+    }
     try {
       requireDeleted(await sdn.deleteFlow(selectedBridgeId, flow.id));
       toast({
         title: 'Flow Deleted',
         description: `Flow "${flow.name}" has been deleted`,
       });
-      refetchFlows();
     } catch (err) {
       toast({
         title: 'Error deleting flow',
@@ -241,6 +243,8 @@ export default function OpenFlowsPage() {
         variant: 'destructive',
       });
     }
+    // Read the list again whatever the outcome, as the bulk delete does.
+    refetchFlows();
   };
 
   const columns: ColumnDef<OpenFlowRule>[] = [
