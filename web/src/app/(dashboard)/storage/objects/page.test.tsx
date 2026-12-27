@@ -135,6 +135,18 @@ describe("ObjectStoragePage", () => {
     expect(screen.getByText('Browse objects in "alpha"')).toBeTruthy();
   });
 
+  it("names each object's row menu and each bucket's delete button after what they act on", async () => {
+    await renderPage();
+    for (const { key } of objects) {
+      const trigger = screen.getByRole("button", { name: `Actions for ${key}` });
+      expect(rowFor(key).contains(trigger)).toBe(true);
+    }
+    for (const { name } of buckets) {
+      const del = screen.getByRole("button", { name: `Delete bucket ${name}` });
+      expect(chipFor(name).contains(del)).toBe(true);
+    }
+  });
+
   it("marks the versioned, encrypted bucket and counts its objects", async () => {
     await renderPage();
     const alpha = within(chipFor("alpha"));

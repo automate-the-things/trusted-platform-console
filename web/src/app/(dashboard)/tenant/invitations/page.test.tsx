@@ -65,19 +65,22 @@ function useApiStub<T>(fetcher: () => Promise<{ data: T }>) {
     error: null,
   });
   const fetcherRef = React.useRef(fetcher);
-  fetcherRef.current = fetcher;
+  React.useLayoutEffect(() => {
+    fetcherRef.current = fetcher;
+  });
+  const read = React.useCallback(() => {
+    const ask = async () => fetcherRef.current();
+    return ask()
+      .then((res) => setState({ data: res.data, isLoading: false, error: null }))
+      .catch((err: unknown) => setState({ data: undefined, isLoading: false, error: err as Error }));
+  }, []);
   const refetch = React.useCallback(async () => {
     setState((s) => ({ ...s, isLoading: true, error: null }));
-    try {
-      const res = await fetcherRef.current();
-      setState({ data: res.data, isLoading: false, error: null });
-    } catch (err) {
-      setState({ data: undefined, isLoading: false, error: err as Error });
-    }
-  }, []);
+    await read();
+  }, [read]);
   React.useEffect(() => {
-    void refetch();
-  }, [refetch]);
+    void read();
+  }, [read]);
   return { ...state, refetch };
 }
 

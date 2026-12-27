@@ -3,8 +3,8 @@ import {
   createTenantOwnerSession,
   createTenantMemberSession,
 } from './fixtures/auth-setup';
-import { mockTenantApi, ApiError } from './fixtures/api-mock';
-import { STORAGE_OPS, mockCapabilities } from './fixtures/capabilities-mock';
+import { mockTenantApi, ApiError, errorEnvelope } from './fixtures/api-mock';
+import { SERVED_OPS, STORAGE_OPS, mockCapabilities } from './fixtures/capabilities-mock';
 
 /**
  * Storage E2E Tests
@@ -423,6 +423,14 @@ export function createMockBackup(overrides: Partial<BackupMetadata> = {}): Backu
 // API Mock Functions - Aligned with SDK response types
 // ============================================================================
 
+export interface KVApiRequest {
+  method: string;
+  /** Path of the request URL, as sent (percent-encoding kept) */
+  path: string;
+  search: string;
+  body: Record<string, unknown> | null;
+}
+
 export interface KVApiMockConfig {
   initialEntries?: KeyValue[];
   fetchError?: ApiError | null;
@@ -438,6 +446,8 @@ export async function mockKVApi(
   addEntry: (entry: KeyValue) => void;
   clearEntries: () => void;
   setError: (endpoint: 'fetch' | 'put' | 'delete', error: ApiError | null) => void;
+  /** Every KV API request the page sent, in order */
+  getRequests: () => KVApiRequest[];
 }> {
   // The storage pages gate on GET /api/v1/capabilities and fail closed (#2033).
   await mockCapabilities(page, STORAGE_OPS);
@@ -449,29 +459,40 @@ export async function mockKVApi(
       deleteError: config.deleteError || null,
     },
   };
+  const requests: KVApiRequest[] = [];
+  const record = (request: Request) => {
+    const url = new URL(request.url());
+    let body: Record<string, unknown> | null = null;
+    try {
+      body = request.postDataJSON();
+    } catch {
+      body = null;
+    }
+    requests.push({ method: request.method(), path: url.pathname, search: url.search, body });
+  };
 
-  // QuicBaaS KV API routes - matches /api/v1/quicbaas/kv endpoints
-  await page.route('**/api/v1/quicbaas/kv', async (route: Route, request: Request) => {
+  // QuicBaaS KV API routes - /api/v1/quicbaas/kv with or without a query
+  // (the list request carries ?limit=100&includeValues=true)
+  await page.route(/\/api\/v1\/quicbaas\/kv(\?.*)?$/, async (route: Route, request: Request) => {
+    record(request);
     // Handle GET (list) requests
     if (request.method() === 'GET') {
       if (state.config.fetchError) {
         await route.fulfill({
           status: state.config.fetchError.status,
           contentType: 'application/json',
-          body: JSON.stringify({
-            status: { success: false, message: state.config.fetchError.error, error: { code: state.config.fetchError.errorCode || 'HTTP_' + state.config.fetchError.status, message: state.config.fetchError.error } },
-            kvs: [],
-            hasMore: false,
-            timestamp: Date.now(),
-          }),
+          body: errorEnvelope(state.config.fetchError),
         });
         return;
       }
+      // The server lists only the keys under the requested prefix
+      const prefix = new URL(request.url()).searchParams.get('prefix') || '';
+      const kvs = state.entries.filter((e) => e.key.startsWith(prefix));
       const response: KVListResponse = {
         status: { success: true, message: 'OK' },
-        kvs: state.entries,
+        kvs,
         hasMore: false,
-        totalCount: state.entries.length,
+        totalCount: kvs.length,
         timestamp: Date.now(),
       };
       await route.fulfill({
@@ -487,12 +508,7 @@ export async function mockKVApi(
         await route.fulfill({
           status: state.config.putError.status,
           contentType: 'application/json',
-          body: JSON.stringify({
-            status: { success: false, message: state.config.putError.error, error: { code: state.config.putError.errorCode || 'HTTP_' + state.config.putError.status, message: state.config.putError.error } },
-            key: '',
-            version: 0,
-            timestamp: Date.now(),
-          }),
+          body: errorEnvelope(state.config.putError),
         });
         return;
       }
@@ -552,17 +568,13 @@ export async function mockKVApi(
   // Handle DELETE requests - /api/v1/quicbaas/kv/{key}
   await page.route('**/api/v1/quicbaas/kv/**', async (route: Route) => {
     const request = route.request();
+    record(request);
     if (request.method() === 'DELETE') {
       if (state.config.deleteError) {
         await route.fulfill({
           status: state.config.deleteError.status,
           contentType: 'application/json',
-          body: JSON.stringify({
-            status: { success: false, message: state.config.deleteError.error, error: { code: state.config.deleteError.errorCode || 'HTTP_' + state.config.deleteError.status, message: state.config.deleteError.error } },
-            key: '',
-            deleted: false,
-            timestamp: Date.now(),
-          }),
+          body: errorEnvelope(state.config.deleteError),
         });
         return;
       }
@@ -608,6 +620,7 @@ export async function mockKVApi(
     getEntries: () => [...state.entries],
     addEntry: (entry: KeyValue) => state.entries.unshift(entry),
     clearEntries: () => { state.entries = []; },
+    getRequests: () => [...requests],
     setError: (endpoint, error) => {
       if (endpoint === 'fetch') state.config.fetchError = error;
       else if (endpoint === 'put') state.config.putError = error;
@@ -651,15 +664,15 @@ export async function mockObjectStorageApi(
     },
   };
 
-  // List buckets - GET /api/v1/quicbaas/storage/buckets
-  await page.route('**/api/v1/quicbaas/storage/buckets', async (route: Route) => {
+  // List buckets - GET /api/v1/quicbaas/storage/buckets, with or without a query
+  await page.route(/\/api\/v1\/quicbaas\/storage\/buckets(\?.*)?$/, async (route: Route) => {
     const request = route.request();
     if (request.method() === 'GET') {
       if (state.config.listBucketsError) {
         await route.fulfill({
           status: state.config.listBucketsError.status,
           contentType: 'application/json',
-          body: JSON.stringify({ message: state.config.listBucketsError.error, code: state.config.listBucketsError.errorCode || 'HTTP_' + state.config.listBucketsError.status }),
+          body: errorEnvelope(state.config.listBucketsError),
         });
         return;
       }
@@ -681,7 +694,7 @@ export async function mockObjectStorageApi(
         await route.fulfill({
           status: state.config.createBucketError.status,
           contentType: 'application/json',
-          body: JSON.stringify({ message: state.config.createBucketError.error, code: state.config.createBucketError.errorCode || 'HTTP_' + state.config.createBucketError.status }),
+          body: errorEnvelope(state.config.createBucketError),
         });
         return;
       }
@@ -707,28 +720,22 @@ export async function mockObjectStorageApi(
     await route.continue();
   });
 
-  // Delete bucket - DELETE /api/v1/quicbaas/storage/buckets/{name}
-  await page.route('**/api/v1/quicbaas/storage/buckets/*', async (route: Route) => {
+  // Delete bucket - DELETE /api/v1/quicbaas/storage/buckets/{name}?force=...
+  await page.route(/\/api\/v1\/quicbaas\/storage\/buckets\/[^/?]+(\?.*)?$/, async (route: Route) => {
     const request = route.request();
-    const url = request.url();
-
-    // Skip if this is the objects endpoint
-    if (url.includes('/objects')) {
-      await route.continue();
-      return;
-    }
+    const url = new URL(request.url()).pathname;
 
     if (request.method() === 'DELETE') {
       if (state.config.deleteBucketError) {
         await route.fulfill({
           status: state.config.deleteBucketError.status,
           contentType: 'application/json',
-          body: JSON.stringify({ message: state.config.deleteBucketError.error, code: state.config.deleteBucketError.errorCode || 'HTTP_' + state.config.deleteBucketError.status }),
+          body: errorEnvelope(state.config.deleteBucketError),
         });
         return;
       }
-      const match = url.match(/\/buckets\/([^/?]+)$/);
-      const bucketName = match ? match[1] : null;
+      const match = url.match(/\/buckets\/([^/]+)$/);
+      const bucketName = match ? decodeURIComponent(match[1]) : null;
       if (bucketName) {
         const index = state.buckets.findIndex((b) => b.name === bucketName);
         if (index !== -1) {
@@ -750,21 +757,20 @@ export async function mockObjectStorageApi(
     await route.continue();
   });
 
-  // List objects - GET /api/v1/quicbaas/storage/buckets/{bucket}/objects
-  await page.route('**/api/v1/quicbaas/storage/buckets/*/objects', async (route: Route) => {
+  // List objects - GET /api/v1/quicbaas/storage/buckets/{bucket}/objects?maxKeys=...
+  await page.route(/\/api\/v1\/quicbaas\/storage\/buckets\/[^/?]+\/objects(\?.*)?$/, async (route: Route) => {
     const request = route.request();
     if (request.method() === 'GET') {
       if (state.config.listObjectsError) {
         await route.fulfill({
           status: state.config.listObjectsError.status,
           contentType: 'application/json',
-          body: JSON.stringify({ message: state.config.listObjectsError.error, code: state.config.listObjectsError.errorCode || 'HTTP_' + state.config.listObjectsError.status }),
+          body: errorEnvelope(state.config.listObjectsError),
         });
         return;
       }
-      const url = request.url();
-      const match = url.match(/\/buckets\/([^/]+)\/objects/);
-      const bucketName = match ? match[1] : '';
+      const match = new URL(request.url()).pathname.match(/\/buckets\/([^/]+)\/objects$/);
+      const bucketName = match ? decodeURIComponent(match[1]) : '';
       const bucketObjects = state.objects[bucketName] || [];
       const response: ListObjectsResponse = {
         objects: bucketObjects,
@@ -784,15 +790,14 @@ export async function mockObjectStorageApi(
         await route.fulfill({
           status: state.config.putObjectError.status,
           contentType: 'application/json',
-          body: JSON.stringify({ message: state.config.putObjectError.error, code: state.config.putObjectError.errorCode || 'HTTP_' + state.config.putObjectError.status }),
+          body: errorEnvelope(state.config.putObjectError),
         });
         return;
       }
       try {
         const body = request.postDataJSON();
-        const url = request.url();
-        const match = url.match(/\/buckets\/([^/]+)\/objects/);
-        const bucketName = match ? match[1] : body.bucket;
+        const match = new URL(request.url()).pathname.match(/\/buckets\/([^/]+)\/objects$/);
+        const bucketName = match ? decodeURIComponent(match[1]) : body.bucket;
         const newObject = createMockObject(bucketName, {
           key: body.key,
           contentType: body.contentType,
@@ -821,58 +826,20 @@ export async function mockObjectStorageApi(
     await route.continue();
   });
 
-  // Get object (for download) - GET /api/v1/quicbaas/storage/buckets/{bucket}/objects/{key}
-  await page.route('**/api/v1/quicbaas/storage/buckets/*/objects/**', async (route: Route) => {
+  // Get object (for download) and delete object -
+  // GET and DELETE /api/v1/quicbaas/storage/buckets/{bucket}/objects/{key},
+  // the key one encoded path segment
+  await page.route(/\/api\/v1\/quicbaas\/storage\/buckets\/[^/?]+\/objects\/[^/?]+(\?.*)?$/, async (route: Route) => {
     const request = route.request();
+    const match = new URL(request.url()).pathname.match(/\/buckets\/([^/]+)\/objects\/([^/]+)$/);
+    const bucketName = match ? decodeURIComponent(match[1]) : '';
+    const objectKey = match ? decodeURIComponent(match[2]) : '';
     if (request.method() === 'GET') {
-      const url = request.url();
-      const match = url.match(/\/buckets\/([^/]+)\/objects\/(.+)/);
-      if (match) {
-        const bucketName = match[1];
-        const objectKey = decodeURIComponent(match[2]);
-        const bucketObjects = state.objects[bucketName] || [];
-        const obj = bucketObjects.find((o) => o.key === objectKey);
-        if (obj) {
-          const response: GetObjectResponse = {
-            object: obj,
-            content: btoa('file content'),
-            timestamp: new Date().toISOString(),
-          };
-          await route.fulfill({
-            status: 200,
-            contentType: 'application/json',
-            body: JSON.stringify(response),
-          });
-          return;
-        }
-        await route.fulfill({ status: 404, body: JSON.stringify({ message: 'Object not found', code: 'HTTP_404' }) });
-        return;
-      }
-    }
-    await route.continue();
-  });
-
-  // Delete object - DELETE /api/v1/quicbaas/storage/buckets/{bucket}/objects/{key}
-  await page.route('**/api/v1/quicbaas/storage/object/delete', async (route: Route) => {
-    const request = route.request();
-    if (request.method() === 'POST') {
-      if (state.config.deleteObjectError) {
-        await route.fulfill({
-          status: state.config.deleteObjectError.status,
-          contentType: 'application/json',
-          body: JSON.stringify({ message: state.config.deleteObjectError.error, code: state.config.deleteObjectError.errorCode || 'HTTP_' + state.config.deleteObjectError.status }),
-        });
-        return;
-      }
-      try {
-        const body = request.postDataJSON();
-        const bucketObjects = state.objects[body.bucket] || [];
-        const index = bucketObjects.findIndex((o) => o.key === body.key);
-        if (index !== -1) {
-          bucketObjects.splice(index, 1);
-        }
-        const response: DeleteObjectResponse = {
-          status: { success: true, message: 'Object deleted' },
+      const obj = (state.objects[bucketName] || []).find((o) => o.key === objectKey);
+      if (obj) {
+        const response: GetObjectResponse = {
+          object: obj,
+          content: btoa('file content'),
           timestamp: new Date().toISOString(),
         };
         await route.fulfill({
@@ -880,9 +847,38 @@ export async function mockObjectStorageApi(
           contentType: 'application/json',
           body: JSON.stringify(response),
         });
-      } catch {
-        await route.fulfill({ status: 400, body: JSON.stringify({ message: 'Invalid request', code: 'HTTP_400' }) });
+        return;
       }
+      await route.fulfill({
+        status: 404,
+        contentType: 'application/json',
+        body: errorEnvelope({ error: 'Object not found', status: 404 }),
+      });
+      return;
+    }
+    if (request.method() === 'DELETE') {
+      if (state.config.deleteObjectError) {
+        await route.fulfill({
+          status: state.config.deleteObjectError.status,
+          contentType: 'application/json',
+          body: errorEnvelope(state.config.deleteObjectError),
+        });
+        return;
+      }
+      const bucketObjects = state.objects[bucketName] || [];
+      const index = bucketObjects.findIndex((o) => o.key === objectKey);
+      if (index !== -1) {
+        bucketObjects.splice(index, 1);
+      }
+      const response: DeleteObjectResponse = {
+        status: { success: true, message: 'Object deleted' },
+        timestamp: new Date().toISOString(),
+      };
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify(response),
+      });
       return;
     }
     await route.continue();
@@ -933,21 +929,16 @@ export async function mockVectorApi(
     },
   };
 
-  // List namespaces - GET /api/v1/quicbaas/vector/namespaces
-  await page.route('**/api/v1/quicbaas/vector/namespaces', async (route: Route) => {
+  // List and create namespaces - GET /api/v1/quicbaas/vector/namespaces?limit=...
+  // and POST /api/v1/quicbaas/vector/namespaces
+  await page.route(/\/api\/v1\/quicbaas\/vector\/namespaces(\?.*)?$/, async (route: Route) => {
     const request = route.request();
     if (request.method() === 'GET') {
       if (state.config.fetchError) {
         await route.fulfill({
           status: state.config.fetchError.status,
           contentType: 'application/json',
-          body: JSON.stringify({
-            status: { success: false, message: state.config.fetchError.error, error: { code: state.config.fetchError.errorCode || 'HTTP_' + state.config.fetchError.status, message: state.config.fetchError.error } },
-            namespaces: [],
-            hasMore: false,
-            totalCount: 0,
-            timestamp: Date.now(),
-          }),
+          body: errorEnvelope(state.config.fetchError),
         });
         return;
       }
@@ -965,22 +956,12 @@ export async function mockVectorApi(
       });
       return;
     }
-    await route.continue();
-  });
-
-  // Create namespace - POST /api/v1/quicbaas/vector/namespace
-  await page.route('**/api/v1/quicbaas/vector/namespace', async (route: Route) => {
-    const request = route.request();
     if (request.method() === 'POST') {
       if (state.config.createError) {
         await route.fulfill({
           status: state.config.createError.status,
           contentType: 'application/json',
-          body: JSON.stringify({
-            status: { success: false, message: state.config.createError.error, error: { code: state.config.createError.errorCode || 'HTTP_' + state.config.createError.status, message: state.config.createError.error } },
-            namespace: null,
-            timestamp: Date.now(),
-          }),
+          body: errorEnvelope(state.config.createError),
         });
         return;
       }
@@ -1011,41 +992,34 @@ export async function mockVectorApi(
     await route.continue();
   });
 
-  // Delete namespace - POST /api/v1/quicbaas/vector/namespace/delete
-  await page.route('**/api/v1/quicbaas/vector/namespace/delete', async (route: Route) => {
+  // Delete namespace - DELETE /api/v1/quicbaas/vector/namespaces/{name}?force=...
+  await page.route(/\/api\/v1\/quicbaas\/vector\/namespaces\/[^/?]+(\?.*)?$/, async (route: Route) => {
     const request = route.request();
-    if (request.method() === 'POST') {
+    if (request.method() === 'DELETE') {
       if (state.config.deleteError) {
         await route.fulfill({
           status: state.config.deleteError.status,
           contentType: 'application/json',
-          body: JSON.stringify({
-            status: { success: false, message: state.config.deleteError.error, error: { code: state.config.deleteError.errorCode || 'HTTP_' + state.config.deleteError.status, message: state.config.deleteError.error } },
-            name: '',
-            timestamp: Date.now(),
-          }),
+          body: errorEnvelope(state.config.deleteError),
         });
         return;
       }
-      try {
-        const body = request.postDataJSON();
-        const index = state.namespaces.findIndex((ns) => ns.name === body.name);
-        if (index !== -1) {
-          state.namespaces.splice(index, 1);
-        }
-        const response: DeleteNamespaceResponse = {
-          status: { success: true, message: 'OK' },
-          name: body.name,
-          timestamp: Date.now(),
-        };
-        await route.fulfill({
-          status: 200,
-          contentType: 'application/json',
-          body: JSON.stringify(response),
-        });
-      } catch {
-        await route.fulfill({ status: 400, body: JSON.stringify({ message: 'Invalid request', code: 'HTTP_400' }) });
+      const match = new URL(request.url()).pathname.match(/\/namespaces\/([^/]+)$/);
+      const name = match ? decodeURIComponent(match[1]) : '';
+      const index = state.namespaces.findIndex((ns) => ns.name === name);
+      if (index !== -1) {
+        state.namespaces.splice(index, 1);
       }
+      const response: DeleteNamespaceResponse = {
+        status: { success: true, message: 'OK' },
+        name,
+        timestamp: Date.now(),
+      };
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify(response),
+      });
       return;
     }
     await route.continue();
@@ -1059,12 +1033,7 @@ export async function mockVectorApi(
         await route.fulfill({
           status: state.config.searchError.status,
           contentType: 'application/json',
-          body: JSON.stringify({
-            status: { success: false, message: state.config.searchError.error, error: { code: state.config.searchError.errorCode || 'HTTP_' + state.config.searchError.status, message: state.config.searchError.error } },
-            results: [],
-            queryTimeMs: 0,
-            timestamp: Date.now(),
-          }),
+          body: errorEnvelope(state.config.searchError),
         });
         return;
       }
@@ -1277,12 +1246,7 @@ export async function mockBackupApi(
         await route.fulfill({
           status: state.config.listError.status,
           contentType: 'application/json',
-          body: JSON.stringify({
-            status: { success: false, message: state.config.listError.error, error: { code: state.config.listError.errorCode || 'HTTP_' + state.config.listError.status, message: state.config.listError.error } },
-            backups: [],
-            hasMore: false,
-            timestamp: Date.now(),
-          }),
+          body: errorEnvelope(state.config.listError),
         });
         return;
       }
@@ -1305,11 +1269,7 @@ export async function mockBackupApi(
         await route.fulfill({
           status: state.config.createError.status,
           contentType: 'application/json',
-          body: JSON.stringify({
-            status: { success: false, message: state.config.createError.error, error: { code: state.config.createError.errorCode || 'HTTP_' + state.config.createError.status, message: state.config.createError.error } },
-            backup: null,
-            timestamp: Date.now(),
-          }),
+          body: errorEnvelope(state.config.createError),
         });
         return;
       }
@@ -1352,13 +1312,7 @@ export async function mockBackupApi(
           await route.fulfill({
             status: state.config.restoreError.status,
             contentType: 'application/json',
-            body: JSON.stringify({
-              status: { success: false, message: state.config.restoreError.error, error: { code: state.config.restoreError.errorCode || 'HTTP_' + state.config.restoreError.status, message: state.config.restoreError.error } },
-              restoreId: '',
-              backupId: '',
-              progress: { state: 'FAILED', totalKeys: 0, restoredKeys: 0, percentComplete: 0 },
-              timestamp: Date.now(),
-            }),
+            body: errorEnvelope(state.config.restoreError),
           });
           return;
         }
@@ -1392,11 +1346,7 @@ export async function mockBackupApi(
         await route.fulfill({
           status: state.config.deleteError.status,
           contentType: 'application/json',
-          body: JSON.stringify({
-            status: { success: false, message: state.config.deleteError.error, error: { code: state.config.deleteError.errorCode || 'HTTP_' + state.config.deleteError.status, message: state.config.deleteError.error } },
-            backupId: '',
-            timestamp: Date.now(),
-          }),
+          body: errorEnvelope(state.config.deleteError),
         });
         return;
       }
@@ -1433,9 +1383,31 @@ export async function mockBackupApi(
 // Test Suites
 // ============================================================================
 
-// SKIPPED: Storage pages not yet implemented in the UI
-// These tests are ready to be enabled once the storage UI components are built
-test.describe.skip('Storage - Key-Value Store', () => {
+const KV_PATH = '/api/v1/quicbaas/kv';
+
+/** The UTF-8 bytes of a text, base64 encoded: what the page must send */
+function utf8Base64(text: string): string {
+  return Buffer.from(text, 'utf8').toString('base64');
+}
+
+/** Opens the actions menu of the table row that holds the given key */
+async function openRowActions(page: Page, key: string): Promise<void> {
+  await page.getByRole('button', { name: `Actions for ${key}`, exact: true }).click();
+}
+
+/**
+ * Offers the page what the released server serves (routes.golden), in place
+ * of the mocked server's STORAGE_OPS: the storage writes it does not serve
+ * are off. Call it after the page's mock, whose listing it overrides.
+ */
+async function offerReleasedServer(page: Page): Promise<void> {
+  await mockCapabilities(page, SERVED_OPS);
+}
+
+/** The reason a page gives for a control whose op the server does not offer */
+const NOT_OFFERED = 'not offered by this server';
+
+test.describe('Storage - Key-Value Store', () => {
   test.beforeEach(async ({ page }) => {
     await createTenantOwnerSession(page.context());
   });
@@ -1443,11 +1415,11 @@ test.describe.skip('Storage - Key-Value Store', () => {
   test.describe('KV List', () => {
     test('should display KV entries table', async ({ page }) => {
       const entries = [
-        createMockKVEntry({ key: 'config/app-settings' }),
+        createMockKVEntry({ key: 'config/app-settings', value: utf8Base64('dark-mode') }),
         createMockKVEntry({ key: 'cache/user-123' }),
       ];
 
-      await mockKVApi(page, { initialEntries: entries });
+      const mockApi = await mockKVApi(page, { initialEntries: entries });
       await mockTenantApi(page);
 
       await page.goto('/storage/kv');
@@ -1455,6 +1427,14 @@ test.describe.skip('Storage - Key-Value Store', () => {
       await expect(page.getByRole('heading', { name: /key-value store/i })).toBeVisible();
       await expect(page.getByText('config/app-settings')).toBeVisible();
       await expect(page.getByText('cache/user-123')).toBeVisible();
+      // The stored base64 is shown decoded.
+      await expect(page.getByRole('row').filter({ hasText: 'config/app-settings' })).toContainText('dark-mode');
+
+      const list = mockApi.getRequests().find((r) => r.method === 'GET' && r.path === KV_PATH);
+      expect(list).toBeDefined();
+      const params = new URLSearchParams(list!.search);
+      expect(params.get('limit')).toBe('100');
+      expect(params.get('includeValues')).toBe('true');
     });
 
     test('should display empty state when no entries', async ({ page }) => {
@@ -1474,23 +1454,31 @@ test.describe.skip('Storage - Key-Value Store', () => {
         createMockKVEntry({ key: 'config/setting-2' }),
       ];
 
-      await mockKVApi(page, { initialEntries: entries });
+      const mockApi = await mockKVApi(page, { initialEntries: entries });
       await mockTenantApi(page);
 
       await page.goto('/storage/kv');
 
       // Wait for entries to load
-      await expect(page.getByText('config/setting-1')).toBeVisible();
+      await expect(page.getByText('cache/user-1')).toBeVisible();
 
       // Enter prefix filter
       await page.fill('input[placeholder*="prefix"]', 'config/');
 
-      // Should trigger API call with prefix filter
+      // The list is fetched again with the prefix, and the server's answer is shown
+      await expect(page.getByText('cache/user-1')).toBeHidden();
       await expect(page.getByText('config/setting-1')).toBeVisible();
+      await expect(page.getByText('config/setting-2')).toBeVisible();
+      const prefixed = mockApi
+        .getRequests()
+        .filter((r) => r.method === 'GET' && r.path === KV_PATH)
+        .map((r) => new URLSearchParams(r.search).get('prefix'));
+      expect(prefixed).toContain('config/');
     });
 
     test('should show loading state', async ({ page }) => {
-      await page.route('**/api/v1/quicbaas/kv', async (route) => {
+      await mockCapabilities(page, STORAGE_OPS);
+      await page.route(/\/api\/v1\/quicbaas\/kv(\?.*)?$/, async (route) => {
         await new Promise((resolve) => setTimeout(resolve, 500));
         await route.fulfill({
           status: 200,
@@ -1507,8 +1495,9 @@ test.describe.skip('Storage - Key-Value Store', () => {
 
       await page.goto('/storage/kv');
 
-      // Table should show loading state
+      // The refresh button spins while the list loads
       await expect(page.locator('.animate-spin').first()).toBeVisible();
+      await expect(page.getByText(/no entries found/i)).toBeVisible();
     });
   });
 
@@ -1542,15 +1531,21 @@ test.describe.skip('Storage - Key-Value Store', () => {
       await page.getByRole('button', { name: /save entry/i }).click();
 
       // Should show success
-      await expect(page.getByText(/entry created|saved successfully/i)).toBeVisible();
+      await expect(page.getByText('Entry created', { exact: true })).toBeVisible();
+      await expect(page.getByText('Key "test/my-key" saved successfully')).toBeVisible();
+      await expect(page.getByRole('dialog')).toBeHidden();
+      await expect(page.getByRole('row').filter({ hasText: 'test/my-key' })).toContainText('my-value');
 
-      // Verify entry was added
-      const entries = mockApi.getEntries();
-      expect(entries.length).toBe(1);
+      // The value is sent as the base64 of its UTF-8 bytes
+      const puts = mockApi.getRequests().filter((r) => r.method === 'POST');
+      expect(puts).toHaveLength(1);
+      expect(puts[0].path).toBe(KV_PATH);
+      expect(puts[0].body).toMatchObject({ key: 'test/my-key', value: utf8Base64('my-value') });
+      expect(mockApi.getEntries()).toHaveLength(1);
     });
 
     test('should validate key is required', async ({ page }) => {
-      await mockKVApi(page, { initialEntries: [] });
+      const mockApi = await mockKVApi(page, { initialEntries: [] });
       await mockTenantApi(page);
 
       await page.goto('/storage/kv');
@@ -1561,29 +1556,71 @@ test.describe.skip('Storage - Key-Value Store', () => {
       // Try to submit without key
       await page.getByRole('button', { name: /save entry/i }).click();
 
-      // Should show validation error
+      // Should show validation error, and nothing is sent
       await expect(page.getByText(/key is required/i)).toBeVisible();
+      expect(mockApi.getRequests().filter((r) => r.method === 'POST')).toHaveLength(0);
     });
 
     test('should edit existing entry', async ({ page }) => {
-      const entries = [createMockKVEntry({ key: 'test/edit-me' })];
+      const entries = [createMockKVEntry({ key: 'test/edit-me', value: utf8Base64('old-value') })];
 
-      await mockKVApi(page, { initialEntries: entries });
+      const mockApi = await mockKVApi(page, { initialEntries: entries });
       await mockTenantApi(page);
 
       await page.goto('/storage/kv');
 
-      // Open actions menu
-      await page.locator('button').filter({ hasText: /more/i }).first().click();
-
-      // Click edit
+      await openRowActions(page, 'test/edit-me');
       await page.getByRole('menuitem', { name: /edit/i }).click();
 
-      // Dialog should show edit mode
+      // Dialog should show edit mode, with the key fixed and the value decoded
       await expect(page.getByRole('heading', { name: /edit entry/i })).toBeVisible();
-
-      // Key should be disabled in edit mode
       await expect(page.locator('input#key')).toBeDisabled();
+      await expect(page.locator('input#key')).toHaveValue('test/edit-me');
+      await expect(page.locator('textarea#value')).toHaveValue('old-value');
+
+      await page.fill('textarea#value', 'new-value');
+      await page.getByRole('button', { name: /save entry/i }).click();
+
+      await expect(page.getByText('Entry updated', { exact: true })).toBeVisible();
+      await expect(page.getByRole('dialog')).toBeHidden();
+      const row = page.getByRole('row').filter({ hasText: 'test/edit-me' });
+      await expect(row).toContainText('new-value');
+      await expect(row).toContainText('v2');
+
+      const puts = mockApi.getRequests().filter((r) => r.method === 'POST');
+      expect(puts).toHaveLength(1);
+      expect(puts[0].path).toBe(KV_PATH);
+      expect(puts[0].body).toMatchObject({ key: 'test/edit-me', value: utf8Base64('new-value') });
+    });
+
+    test('should edit an entry holding non-Latin text', async ({ page }) => {
+      const oldText = 'Grüße aus Zürich – 東京';
+      const newText = 'Привет, мир — 你好 🌍';
+      const entries = [createMockKVEntry({ key: 'i18n/greeting', value: utf8Base64(oldText) })];
+
+      const mockApi = await mockKVApi(page, { initialEntries: entries });
+      await mockTenantApi(page);
+
+      await page.goto('/storage/kv');
+
+      const row = page.getByRole('row').filter({ hasText: 'i18n/greeting' });
+      await expect(row).toContainText(oldText);
+
+      await openRowActions(page, 'i18n/greeting');
+      await page.getByRole('menuitem', { name: /edit/i }).click();
+      await expect(page.locator('textarea#value')).toHaveValue(oldText);
+
+      await page.fill('textarea#value', newText);
+      await page.getByRole('button', { name: /save entry/i }).click();
+
+      await expect(page.getByText('Entry updated', { exact: true })).toBeVisible();
+      await expect(row).toContainText(newText);
+
+      const puts = mockApi.getRequests().filter((r) => r.method === 'POST');
+      expect(puts).toHaveLength(1);
+      expect(puts[0].path).toBe(KV_PATH);
+      expect(puts[0].body).toMatchObject({ key: 'i18n/greeting', value: utf8Base64(newText) });
+      expect(Buffer.from(String(puts[0].body?.value), 'base64').toString('utf8')).toBe(newText);
     });
 
     test('should delete entry with confirmation', async ({ page }) => {
@@ -1597,22 +1634,21 @@ test.describe.skip('Storage - Key-Value Store', () => {
       // Set up dialog handler
       page.on('dialog', (dialog) => dialog.accept());
 
-      // Open actions menu
-      await page.locator('button').filter({ hasText: /more/i }).first().click();
-
-      // Click delete
+      await openRowActions(page, 'test/delete-me');
       await page.getByRole('menuitem', { name: /delete/i }).click();
 
-      // Should show success
-      await expect(page.getByText(/deleted successfully/i)).toBeVisible();
+      // Should show success, and the list is fetched again without the entry
+      await expect(page.getByText('Key "test/delete-me" deleted successfully')).toBeVisible();
+      await expect(page.getByText(/no entries found/i)).toBeVisible();
 
-      // Verify entry was removed
-      const remaining = mockApi.getEntries();
-      expect(remaining.length).toBe(0);
+      const deletes = mockApi.getRequests().filter((r) => r.method === 'DELETE');
+      expect(deletes).toHaveLength(1);
+      expect(decodeURIComponent(deletes[0].path)).toBe(`${KV_PATH}/test/delete-me`);
+      expect(mockApi.getEntries()).toHaveLength(0);
     });
 
     test('should set TTL on entry', async ({ page }) => {
-      await mockKVApi(page, { initialEntries: [] });
+      const mockApi = await mockKVApi(page, { initialEntries: [] });
       await mockTenantApi(page);
 
       await page.goto('/storage/kv');
@@ -1629,7 +1665,15 @@ test.describe.skip('Storage - Key-Value Store', () => {
       await page.getByRole('button', { name: /save entry/i }).click();
 
       // Should show success
-      await expect(page.getByText(/saved successfully/i)).toBeVisible();
+      await expect(page.getByText('Key "test/expiring-key" saved successfully')).toBeVisible();
+
+      const puts = mockApi.getRequests().filter((r) => r.method === 'POST');
+      expect(puts).toHaveLength(1);
+      expect(puts[0].body).toMatchObject({
+        key: 'test/expiring-key',
+        value: utf8Base64('temp-value'),
+        ttl: 3600,
+      });
     });
 
     test('should select value type', async ({ page }) => {
@@ -1652,18 +1696,23 @@ test.describe.skip('Storage - Key-Value Store', () => {
 
   test.describe('KV Error States', () => {
     test('should handle fetch error', async ({ page }) => {
-      await mockKVApi(page, {
-        fetchError: { error: 'Failed to fetch entries', status: 500 },
+      // A refusal the SDK does not retry: a 5xx read is retried with backoff
+      // for about 9 s before the page sees it.
+      const mockApi = await mockKVApi(page, {
+        fetchError: { error: 'Listing keys is not allowed', status: 403 },
       });
       await mockTenantApi(page);
 
       await page.goto('/storage/kv');
 
       await expect(page.getByText(/error loading entries/i)).toBeVisible();
+      await expect(page.getByText('Listing keys is not allowed').first()).toBeVisible();
+      const lists = mockApi.getRequests().filter((r) => r.method === 'GET' && r.path === KV_PATH);
+      expect(lists).toHaveLength(1);
     });
 
     test('should handle create error', async ({ page }) => {
-      await mockKVApi(page, {
+      const mockApi = await mockKVApi(page, {
         initialEntries: [],
         putError: { error: 'Key already exists', status: 409 },
       });
@@ -1677,13 +1726,52 @@ test.describe.skip('Storage - Key-Value Store', () => {
       await page.fill('textarea#value', 'value');
       await page.getByRole('button', { name: /save entry/i }).click();
 
-      await expect(page.getByText(/error saving entry/i)).toBeVisible();
+      await expect(page.getByText('Error saving entry', { exact: true })).toBeVisible();
+      await expect(page.getByText('Key already exists')).toBeVisible();
+      await expect(page.getByText('Entry created', { exact: true })).toHaveCount(0);
+      await expect(page.getByText(/saved successfully/i)).toHaveCount(0);
+      expect(mockApi.getRequests().filter((r) => r.method === 'POST')).toHaveLength(1);
+      expect(mockApi.getEntries()).toHaveLength(0);
+    });
+
+    test('should show a refused edit and keep the stored value', async ({ page }) => {
+      const oldText = 'Grüße – 東京';
+      const newText = 'Привет 🌍';
+      const entries = [createMockKVEntry({ key: 'i18n/locked', value: utf8Base64(oldText) })];
+
+      const mockApi = await mockKVApi(page, {
+        initialEntries: entries,
+        putError: { error: 'Version conflict', status: 409 },
+      });
+      await mockTenantApi(page);
+
+      await page.goto('/storage/kv');
+
+      await openRowActions(page, 'i18n/locked');
+      await page.getByRole('menuitem', { name: /edit/i }).click();
+      await page.fill('textarea#value', newText);
+      await page.getByRole('button', { name: /save entry/i }).click();
+
+      await expect(page.getByText('Error saving entry', { exact: true })).toBeVisible();
+      await expect(page.getByText('Version conflict')).toBeVisible();
+      await expect(page.getByText('Entry updated', { exact: true })).toHaveCount(0);
+      await expect(page.getByText(/saved successfully/i)).toHaveCount(0);
+
+      // The dialog stays open with the typed value, and the row is unchanged
+      await expect(page.getByRole('heading', { name: /edit entry/i })).toBeVisible();
+      await expect(page.locator('textarea#value')).toHaveValue(newText);
+      await expect(page.getByRole('button', { name: /save entry/i })).toBeEnabled();
+
+      const puts = mockApi.getRequests().filter((r) => r.method === 'POST');
+      expect(puts).toHaveLength(1);
+      expect(puts[0].body).toMatchObject({ key: 'i18n/locked', value: utf8Base64(newText) });
+      expect(mockApi.getEntries()[0].value).toBe(utf8Base64(oldText));
     });
 
     test('should handle delete error', async ({ page }) => {
       const entries = [createMockKVEntry({ key: 'test/protected-key' })];
 
-      await mockKVApi(page, {
+      const mockApi = await mockKVApi(page, {
         initialEntries: entries,
         deleteError: { error: 'Cannot delete protected key', status: 403 },
       });
@@ -1693,19 +1781,26 @@ test.describe.skip('Storage - Key-Value Store', () => {
 
       page.on('dialog', (dialog) => dialog.accept());
 
-      await page.locator('button').filter({ hasText: /more/i }).first().click();
+      await openRowActions(page, 'test/protected-key');
       await page.getByRole('menuitem', { name: /delete/i }).click();
 
-      await expect(page.getByText(/error deleting entry/i)).toBeVisible();
+      await expect(page.getByText('Error deleting entry', { exact: true })).toBeVisible();
+      await expect(page.getByText(/deleted successfully/i)).toHaveCount(0);
+      await expect(page.getByText('test/protected-key')).toBeVisible();
+      expect(mockApi.getRequests().filter((r) => r.method === 'DELETE')).toHaveLength(1);
+      expect(mockApi.getEntries()).toHaveLength(1);
     });
   });
 });
 
-// SKIPPED: Storage pages not yet implemented in the UI
-test.describe.skip('Storage - Object Storage', () => {
+test.describe('Storage - Object Storage', () => {
   test.beforeEach(async ({ page }) => {
     await createTenantOwnerSession(page.context());
   });
+
+  /** The chip of a bucket in the bucket list: the element around its delete button */
+  const bucketChip = (page: Page, name: string) =>
+    page.getByRole('button', { name: `Delete bucket ${name}`, exact: true }).locator('..');
 
   test.describe('Buckets', () => {
     test('should display buckets list', async ({ page }) => {
@@ -1719,9 +1814,9 @@ test.describe.skip('Storage - Object Storage', () => {
 
       await page.goto('/storage/objects');
 
-      await expect(page.getByRole('heading', { name: /object storage/i })).toBeVisible();
-      await expect(page.getByText('production-assets')).toBeVisible();
-      await expect(page.getByText('backup-data')).toBeVisible();
+      await expect(page.getByRole('heading', { name: 'Object Storage', exact: true })).toBeVisible();
+      await expect(bucketChip(page, 'production-assets')).toContainText('production-assets');
+      await expect(bucketChip(page, 'backup-data')).toContainText('backup-data');
     });
 
     test('should create new bucket', async ({ page }) => {
@@ -1730,53 +1825,51 @@ test.describe.skip('Storage - Object Storage', () => {
 
       await page.goto('/storage/objects');
 
-      // Open create bucket dialog
-      await page.getByRole('button', { name: /create bucket/i }).click();
+      await page.getByRole('button', { name: 'Create Bucket', exact: true }).click();
+      const dialog = page.getByRole('dialog');
+      await dialog.locator('input#bucketName').fill('my-new-bucket');
+      await dialog.locator('input#region').fill('us-west-2');
+      await dialog.getByRole('button', { name: 'Create Bucket', exact: true }).click();
 
-      // Fill form
-      await page.fill('input#bucketName', 'my-new-bucket');
-      await page.fill('input#region', 'us-west-2');
-
-      // Submit
-      await page.getByRole('button', { name: /create bucket/i }).last().click();
-
-      // Should show success
-      await expect(page.getByText(/bucket created/i)).toBeVisible();
-
-      // Verify bucket was added
-      const buckets = mockApi.getBuckets();
-      expect(buckets.length).toBe(1);
+      await expect(page.getByText('Bucket created', { exact: true })).toBeVisible();
+      await expect(dialog).toBeHidden();
+      await expect(bucketChip(page, 'my-new-bucket')).toBeVisible();
+      expect(mockApi.getBuckets().map((b) => [b.name, b.region])).toEqual([['my-new-bucket', 'us-west-2']]);
     });
 
     test('should validate bucket name is required', async ({ page }) => {
-      await mockObjectStorageApi(page, { initialBuckets: [] });
+      const mockApi = await mockObjectStorageApi(page, { initialBuckets: [] });
       await mockTenantApi(page);
 
       await page.goto('/storage/objects');
 
-      await page.getByRole('button', { name: /create bucket/i }).click();
-      await page.getByRole('button', { name: /create bucket/i }).last().click();
+      await page.getByRole('button', { name: 'Create Bucket', exact: true }).click();
+      await page.getByRole('dialog').getByRole('button', { name: 'Create Bucket', exact: true }).click();
 
-      await expect(page.getByText(/bucket name is required/i)).toBeVisible();
+      await expect(page.getByText('Bucket name is required', { exact: true })).toBeVisible();
+      await expect(page.getByRole('dialog')).toBeVisible();
+      expect(mockApi.getBuckets()).toHaveLength(0);
     });
 
     test('should delete bucket with confirmation', async ({ page }) => {
-      const buckets = [createMockBucket({ name: 'delete-me-bucket' })];
+      const buckets = [createMockBucket({ name: 'delete-me-bucket' }), createMockBucket({ name: 'keep-me-bucket' })];
 
       const mockApi = await mockObjectStorageApi(page, { initialBuckets: buckets });
       await mockTenantApi(page);
 
       await page.goto('/storage/objects');
 
-      page.on('dialog', (dialog) => dialog.accept());
+      const confirms: string[] = [];
+      page.on('dialog', (dialog) => {
+        confirms.push(dialog.message());
+        void dialog.accept();
+      });
 
-      // Click delete button on bucket
-      await page.locator('button').filter({ has: page.locator('svg.text-destructive') }).first().click();
+      await page.getByRole('button', { name: 'Delete bucket delete-me-bucket', exact: true }).click();
 
-      await expect(page.getByText(/bucket deleted/i)).toBeVisible();
-
-      const remaining = mockApi.getBuckets();
-      expect(remaining.length).toBe(0);
+      await expect(page.getByText('Bucket deleted', { exact: true })).toBeVisible();
+      expect(confirms).toEqual(['Delete bucket "delete-me-bucket"? This action cannot be undone.']);
+      expect(mockApi.getBuckets().map((b) => b.name)).toEqual(['keep-me-bucket']);
     });
 
     test('should select bucket to view objects', async ({ page }) => {
@@ -1784,17 +1877,25 @@ test.describe.skip('Storage - Object Storage', () => {
         createMockBucket({ name: 'bucket-1' }),
         createMockBucket({ name: 'bucket-2' }),
       ];
+      const objects: Record<string, StoredObject[]> = {
+        'bucket-1': [createMockObject('bucket-1', { key: 'first.txt' })],
+        'bucket-2': [createMockObject('bucket-2', { key: 'second.txt' })],
+      };
 
-      await mockObjectStorageApi(page, { initialBuckets: buckets });
+      await mockObjectStorageApi(page, { initialBuckets: buckets, initialObjects: objects });
       await mockTenantApi(page);
 
       await page.goto('/storage/objects');
 
-      // Click on bucket to select it
-      await page.getByText('bucket-2').click();
+      // The first bucket is selected on load
+      await expect(page.getByText('Browse objects in "bucket-1"', { exact: true })).toBeVisible();
+      await expect(page.getByRole('cell', { name: 'first.txt', exact: true })).toBeVisible();
 
-      // Should show selected bucket in description
-      await expect(page.getByText(/bucket-2/i)).toBeVisible();
+      await bucketChip(page, 'bucket-2').getByText('bucket-2', { exact: true }).click();
+
+      await expect(page.getByText('Browse objects in "bucket-2"', { exact: true })).toBeVisible();
+      await expect(page.getByRole('cell', { name: 'second.txt', exact: true })).toBeVisible();
+      await expect(page.getByRole('cell', { name: 'first.txt', exact: true })).toHaveCount(0);
     });
   });
 
@@ -1813,9 +1914,9 @@ test.describe.skip('Storage - Object Storage', () => {
 
       await page.goto('/storage/objects');
 
-      // Wait for bucket to be auto-selected
-      await expect(page.getByText('file1.txt')).toBeVisible();
-      await expect(page.getByText('folder/file2.pdf')).toBeVisible();
+      // The only bucket is selected on load
+      await expect(page.getByRole('cell', { name: 'file1.txt', exact: true })).toBeVisible();
+      await expect(page.getByRole('cell', { name: 'folder/file2.pdf', exact: true })).toBeVisible();
     });
 
     test('should show empty state when bucket has no objects', async ({ page }) => {
@@ -1826,7 +1927,8 @@ test.describe.skip('Storage - Object Storage', () => {
 
       await page.goto('/storage/objects');
 
-      await expect(page.getByText(/no objects found/i)).toBeVisible();
+      await expect(page.getByText('No objects found in this bucket', { exact: true })).toBeVisible();
+      await expect(page.getByRole('button', { name: 'Upload your first object', exact: true })).toBeVisible();
     });
 
     test('should open upload dialog', async ({ page }) => {
@@ -1837,16 +1939,19 @@ test.describe.skip('Storage - Object Storage', () => {
 
       await page.goto('/storage/objects');
 
-      await page.getByRole('button', { name: /upload object/i }).click();
+      await page.getByRole('button', { name: 'Upload Object', exact: true }).click();
 
       await expect(page.getByRole('dialog')).toBeVisible();
-      await expect(page.getByRole('heading', { name: /upload object/i })).toBeVisible();
+      await expect(page.getByRole('heading', { name: 'Upload Object', exact: true })).toBeVisible();
     });
 
     test('should delete object with confirmation', async ({ page }) => {
       const buckets = [createMockBucket({ name: 'my-bucket' })];
       const objects: Record<string, StoredObject[]> = {
-        'my-bucket': [createMockObject('my-bucket', { key: 'delete-me.txt' })],
+        'my-bucket': [
+          createMockObject('my-bucket', { key: 'keep-me.txt' }),
+          createMockObject('my-bucket', { key: 'delete-me.txt' }),
+        ],
       };
 
       const mockApi = await mockObjectStorageApi(page, { initialBuckets: buckets, initialObjects: objects });
@@ -1854,16 +1959,18 @@ test.describe.skip('Storage - Object Storage', () => {
 
       await page.goto('/storage/objects');
 
-      page.on('dialog', (dialog) => dialog.accept());
+      const confirms: string[] = [];
+      page.on('dialog', (dialog) => {
+        confirms.push(dialog.message());
+        void dialog.accept();
+      });
 
-      // Open actions menu
-      await page.locator('button').filter({ hasText: /more/i }).first().click();
-      await page.getByRole('menuitem', { name: /delete/i }).click();
+      await openRowActions(page, 'delete-me.txt');
+      await page.getByRole('menuitem', { name: 'Delete', exact: true }).click();
 
-      await expect(page.getByText(/object deleted/i)).toBeVisible();
-
-      const remaining = mockApi.getObjects('my-bucket');
-      expect(remaining.length).toBe(0);
+      await expect(page.getByText('Object deleted', { exact: true })).toBeVisible();
+      expect(confirms).toEqual(['Delete object "delete-me.txt"? This action cannot be undone.']);
+      expect(mockApi.getObjects('my-bucket').map((o) => o.key)).toEqual(['keep-me.txt']);
     });
 
     test('should download object', async ({ page }) => {
@@ -1877,28 +1984,32 @@ test.describe.skip('Storage - Object Storage', () => {
 
       await page.goto('/storage/objects');
 
-      // Open actions menu
-      await page.locator('button').filter({ hasText: /more/i }).first().click();
-      await page.getByRole('menuitem', { name: /download/i }).click();
+      const download = page.waitForEvent('download');
+      await openRowActions(page, 'download-me.txt');
+      await page.getByRole('menuitem', { name: 'Download', exact: true }).click();
 
-      await expect(page.getByText(/download started/i)).toBeVisible();
+      await expect(page.getByText('Download started', { exact: true })).toBeVisible();
+      expect((await download).suggestedFilename()).toBe('download-me.txt');
     });
   });
 
   test.describe('Object Storage Error States', () => {
     test('should handle list buckets error', async ({ page }) => {
+      // A refusal the SDK does not retry: a 5xx read is retried with backoff
+      // for about 9 s before the page sees it.
       await mockObjectStorageApi(page, {
-        listBucketsError: { error: 'Failed to list buckets', status: 500 },
+        listBucketsError: { error: 'Listing buckets is not allowed', status: 403 },
       });
       await mockTenantApi(page);
 
       await page.goto('/storage/objects');
 
-      await expect(page.getByText(/error loading buckets/i)).toBeVisible();
+      await expect(page.getByText('Error loading buckets', { exact: true })).toBeVisible();
+      await expect(page.getByText('Listing buckets is not allowed').first()).toBeVisible();
     });
 
     test('should handle create bucket error', async ({ page }) => {
-      await mockObjectStorageApi(page, {
+      const mockApi = await mockObjectStorageApi(page, {
         initialBuckets: [],
         createBucketError: { error: 'Bucket name already exists', status: 409 },
       });
@@ -1906,17 +2017,21 @@ test.describe.skip('Storage - Object Storage', () => {
 
       await page.goto('/storage/objects');
 
-      await page.getByRole('button', { name: /create bucket/i }).click();
-      await page.fill('input#bucketName', 'existing-bucket');
-      await page.getByRole('button', { name: /create bucket/i }).last().click();
+      await page.getByRole('button', { name: 'Create Bucket', exact: true }).click();
+      const dialog = page.getByRole('dialog');
+      await dialog.locator('input#bucketName').fill('existing-bucket');
+      await dialog.getByRole('button', { name: 'Create Bucket', exact: true }).click();
 
-      await expect(page.getByText(/error creating bucket/i)).toBeVisible();
+      await expect(page.getByText('Error creating bucket', { exact: true })).toBeVisible();
+      await expect(page.getByText('Bucket name already exists', { exact: true })).toBeVisible();
+      await expect(page.getByText('Bucket created', { exact: true })).toHaveCount(0);
+      await expect(dialog).toBeVisible();
+      expect(mockApi.getBuckets()).toHaveLength(0);
     });
   });
 });
 
-// SKIPPED: Storage pages not yet implemented in the UI
-test.describe.skip('Storage - Vector Database', () => {
+test.describe('Storage - Vector Database', () => {
   test.beforeEach(async ({ page }) => {
     await createTenantOwnerSession(page.context());
   });
@@ -1933,9 +2048,9 @@ test.describe.skip('Storage - Vector Database', () => {
 
       await page.goto('/storage/vector');
 
-      await expect(page.getByRole('heading', { name: /vector database/i })).toBeVisible();
-      await expect(page.getByText('documents')).toBeVisible();
-      await expect(page.getByText('images')).toBeVisible();
+      await expect(page.getByRole('heading', { name: 'Vector Database', exact: true })).toBeVisible();
+      await expect(page.getByRole('cell', { name: 'documents', exact: true })).toBeVisible();
+      await expect(page.getByRole('cell', { name: 'images', exact: true })).toBeVisible();
     });
 
     test('should display empty state when no collections', async ({ page }) => {
@@ -1944,8 +2059,8 @@ test.describe.skip('Storage - Vector Database', () => {
 
       await page.goto('/storage/vector');
 
-      await expect(page.getByText(/no collections found/i)).toBeVisible();
-      await expect(page.getByRole('button', { name: /create your first collection/i })).toBeVisible();
+      await expect(page.getByText('No collections found', { exact: true })).toBeVisible();
+      await expect(page.getByRole('button', { name: 'Create your first collection', exact: true })).toBeVisible();
     });
 
     test('should create new collection', async ({ page }) => {
@@ -1954,136 +2069,94 @@ test.describe.skip('Storage - Vector Database', () => {
 
       await page.goto('/storage/vector');
 
-      // Open dialog
-      await page.getByRole('button', { name: /create collection/i }).click();
+      await page.getByRole('button', { name: 'Create Collection', exact: true }).click();
+      const dialog = page.getByRole('dialog');
+      await dialog.locator('input#name').fill('my-embeddings');
 
-      // Fill form
-      await page.fill('input#name', 'my-embeddings');
+      await dialog.getByRole('combobox').filter({ hasText: '384 (MiniLM)' }).click();
+      await page.getByRole('option', { name: '768 (BERT)', exact: true }).click();
+      await dialog.getByRole('combobox').filter({ hasText: 'Cosine' }).click();
+      await page.getByRole('option', { name: 'Euclidean', exact: true }).click();
 
-      // Select dimensions
-      await page.locator('[role="combobox"]').filter({ hasText: /384/i }).click();
-      await page.getByRole('option', { name: /768/i }).click();
+      await dialog.getByRole('button', { name: 'Create Collection', exact: true }).click();
 
-      // Select metric
-      await page.locator('[role="combobox"]').filter({ hasText: /cosine/i }).click();
-      await page.getByRole('option', { name: /euclidean/i }).click();
-
-      // Submit
-      await page.getByRole('button', { name: /create collection/i }).last().click();
-
-      await expect(page.getByText(/collection created/i)).toBeVisible();
-
-      const namespaces = mockApi.getNamespaces();
-      expect(namespaces.length).toBe(1);
+      await expect(page.getByText('Collection created', { exact: true })).toBeVisible();
+      await expect(page.getByRole('cell', { name: 'my-embeddings', exact: true })).toBeVisible();
+      expect(mockApi.getNamespaces().map((ns) => [ns.name, ns.dimension, ns.metric])).toEqual([
+        ['my-embeddings', 768, 'EUCLIDEAN'],
+      ]);
     });
 
     test('should validate collection name is required', async ({ page }) => {
-      await mockVectorApi(page, { initialNamespaces: [] });
+      const mockApi = await mockVectorApi(page, { initialNamespaces: [] });
       await mockTenantApi(page);
 
       await page.goto('/storage/vector');
 
-      await page.getByRole('button', { name: /create collection/i }).click();
-      await page.getByRole('button', { name: /create collection/i }).last().click();
+      await page.getByRole('button', { name: 'Create Collection', exact: true }).click();
+      await page.getByRole('dialog').getByRole('button', { name: 'Create Collection', exact: true }).click();
 
-      await expect(page.getByText(/collection name is required/i)).toBeVisible();
+      await expect(page.getByText('Collection name is required', { exact: true })).toBeVisible();
+      await expect(page.getByRole('dialog')).toBeVisible();
+      expect(mockApi.getNamespaces()).toHaveLength(0);
     });
 
-    test('should delete collection with confirmation', async ({ page }) => {
+    test('should hold search and delete of a collection off while the server does not offer them', async ({ page }) => {
+      // docs/SPEC.md: vector search and collection delete stay disabled until
+      // the server offers them.
       const namespaces = [createMockVectorNamespace({ name: 'delete-me' })];
 
       const mockApi = await mockVectorApi(page, { initialNamespaces: namespaces });
+      await offerReleasedServer(page);
       await mockTenantApi(page);
 
       await page.goto('/storage/vector');
 
-      page.on('dialog', (dialog) => dialog.accept());
-
-      await page.locator('button').filter({ hasText: /more/i }).first().click();
-      await page.getByRole('menuitem', { name: /delete/i }).click();
-
-      await expect(page.getByText(/collection deleted/i)).toBeVisible();
-
-      const remaining = mockApi.getNamespaces();
-      expect(remaining.length).toBe(0);
+      await openRowActions(page, 'delete-me');
+      for (const name of ['Search Vectors', 'Delete']) {
+        const item = page.getByRole('menuitem', { name, exact: true });
+        await expect(item).toHaveAttribute('aria-disabled', 'true');
+        await expect(item).toHaveAttribute('title', NOT_OFFERED);
+      }
+      expect(mockApi.getNamespaces().map((ns) => ns.name)).toEqual(['delete-me']);
     });
   });
 
   test.describe('Vector Search', () => {
-    test('should open search dialog', async ({ page }) => {
+    test('should hold the search dialog off while the server does not offer search', async ({ page }) => {
       const namespaces = [createMockVectorNamespace({ name: 'searchable' })];
 
       await mockVectorApi(page, { initialNamespaces: namespaces });
+      await offerReleasedServer(page);
       await mockTenantApi(page);
 
       await page.goto('/storage/vector');
 
-      await page.getByRole('button', { name: /search vectors/i }).click();
-
-      await expect(page.getByRole('dialog')).toBeVisible();
-      await expect(page.getByRole('heading', { name: /similarity search/i })).toBeVisible();
-    });
-
-    test('should perform vector search', async ({ page }) => {
-      const namespaces = [createMockVectorNamespace({ name: 'searchable' })];
-
-      await mockVectorApi(page, { initialNamespaces: namespaces });
-      await mockTenantApi(page);
-
-      await page.goto('/storage/vector');
-
-      // Open search from collection actions
-      await page.locator('button').filter({ hasText: /more/i }).first().click();
-      await page.getByRole('menuitem', { name: /search vectors/i }).click();
-
-      // Enter vector
-      await page.fill('textarea#vector', '[0.1, 0.2, 0.3]');
-
-      // Search
-      await page.getByRole('button', { name: /^search$/i }).click();
-
-      // Should show results
-      await expect(page.getByText(/search completed/i)).toBeVisible();
-      await expect(page.getByText(/results/i)).toBeVisible();
-    });
-
-    test('should validate vector format', async ({ page }) => {
-      const namespaces = [createMockVectorNamespace({ name: 'searchable' })];
-
-      await mockVectorApi(page, { initialNamespaces: namespaces });
-      await mockTenantApi(page);
-
-      await page.goto('/storage/vector');
-
-      await page.getByRole('button', { name: /search vectors/i }).click();
-
-      // Select collection
-      await page.locator('[role="combobox"]').first().click();
-      await page.getByRole('option', { name: /searchable/i }).click();
-
-      // Enter invalid vector
-      await page.fill('textarea#vector', 'not a valid vector');
-
-      await page.getByRole('button', { name: /^search$/i }).click();
-
-      await expect(page.getByText(/vector must be a valid json array/i)).toBeVisible();
+      await expect(page.getByRole('cell', { name: 'searchable', exact: true })).toBeVisible();
+      const search = page.getByRole('button', { name: 'Search Vectors', exact: true });
+      await expect(search).toBeDisabled();
+      await expect(search).toHaveAttribute('title', NOT_OFFERED);
+      await expect(page.getByRole('dialog')).toHaveCount(0);
     });
   });
 
   test.describe('Vector Database Error States', () => {
     test('should handle fetch error', async ({ page }) => {
+      // A refusal the SDK does not retry: a 5xx read is retried with backoff
+      // for about 9 s before the page sees it.
       await mockVectorApi(page, {
-        fetchError: { error: 'Failed to fetch collections', status: 500 },
+        fetchError: { error: 'Listing collections is not allowed', status: 403 },
       });
       await mockTenantApi(page);
 
       await page.goto('/storage/vector');
 
-      await expect(page.getByText(/error loading collections/i)).toBeVisible();
+      await expect(page.getByText('Error loading collections', { exact: true })).toBeVisible();
+      await expect(page.getByText('Listing collections is not allowed').first()).toBeVisible();
     });
 
     test('should handle create error', async ({ page }) => {
-      await mockVectorApi(page, {
+      const mockApi = await mockVectorApi(page, {
         initialNamespaces: [],
         createError: { error: 'Collection already exists', status: 409 },
       });
@@ -2091,161 +2164,49 @@ test.describe.skip('Storage - Vector Database', () => {
 
       await page.goto('/storage/vector');
 
-      await page.getByRole('button', { name: /create collection/i }).click();
-      await page.fill('input#name', 'existing-collection');
-      await page.getByRole('button', { name: /create collection/i }).last().click();
+      await page.getByRole('button', { name: 'Create Collection', exact: true }).click();
+      const dialog = page.getByRole('dialog');
+      await dialog.locator('input#name').fill('existing-collection');
+      await dialog.getByRole('button', { name: 'Create Collection', exact: true }).click();
 
-      await expect(page.getByText(/error creating collection/i)).toBeVisible();
+      await expect(page.getByText('Error creating collection', { exact: true })).toBeVisible();
+      await expect(page.getByText('Collection already exists', { exact: true })).toBeVisible();
+      await expect(page.getByText('Collection created', { exact: true })).toHaveCount(0);
+      await expect(dialog).toBeVisible();
+      expect(mockApi.getNamespaces()).toHaveLength(0);
     });
   });
 });
 
-// SKIPPED: Storage pages not yet implemented in the UI
-test.describe.skip('Storage - Time Series', () => {
+test.describe('Storage - Time Series', () => {
   test.beforeEach(async ({ page }) => {
     await createTenantOwnerSession(page.context());
   });
 
-  test.describe('Metrics List', () => {
-    test('should show that metrics are not listed', async ({ page }) => {
-      await mockTimeSeriesApi(page);
-      await mockTenantApi(page);
+  test('should show that time series are not enabled while the server does not offer them', async ({ page }) => {
+    // docs/SPEC.md: time series stay disabled until the server offers them.
+    await mockTimeSeriesApi(page);
+    await offerReleasedServer(page);
+    await mockTenantApi(page);
 
-      await page.goto('/storage/timeseries');
+    await page.goto('/storage/timeseries');
 
-      await expect(page.getByRole('heading', { name: /time series database/i })).toBeVisible();
-      // The service has no list operation (#2033): no sample metrics, an empty state
-      await expect(page.getByText('Metrics are not listed')).toBeVisible();
-      await expect(page.getByText('cpu.usage')).toHaveCount(0);
-      await expect(page.getByText('memory.used')).toHaveCount(0);
-    });
-
-    test('should offer no Create Metric button', async ({ page }) => {
-      await mockTimeSeriesApi(page);
-      await mockTenantApi(page);
-
-      await page.goto('/storage/timeseries');
-
-      await expect(page.getByRole('button', { name: /query data/i })).toBeVisible();
-      await expect(page.getByRole('button', { name: /create metric/i })).toHaveCount(0);
-    });
-
-    test('should display statistics cards', async ({ page }) => {
-      await mockTimeSeriesApi(page);
-      await mockTenantApi(page);
-
-      await page.goto('/storage/timeseries');
-
-      await expect(page.getByText('Total Metrics')).toBeVisible();
-      await expect(page.getByRole('heading', { name: 'Counters' })).toBeVisible();
-      await expect(page.getByRole('heading', { name: 'Gauges' })).toBeVisible();
-    });
-  });
-
-  test.describe('Time Series Query', () => {
-    test('should open query dialog', async ({ page }) => {
-      await mockTimeSeriesApi(page);
-      await mockTenantApi(page);
-
-      await page.goto('/storage/timeseries');
-
-      await page.getByRole('button', { name: /query data/i }).click();
-
-      await expect(page.getByRole('dialog')).toBeVisible();
-      await expect(page.getByRole('heading', { name: /query time series data/i })).toBeVisible();
-    });
-
-    test('should query with time range', async ({ page }) => {
-      await mockTimeSeriesApi(page);
-      await mockTenantApi(page);
-
-      await page.goto('/storage/timeseries');
-
-      await page.getByRole('button', { name: /query data/i }).click();
-
-      // Fill metric name
-      await page.fill('input#queryMetric', 'cpu.usage');
-
-      // Run query
-      await page.getByRole('button', { name: /run query/i }).click();
-
-      // Should show results
-      await expect(page.getByText(/completed/i)).toBeVisible();
-    });
-
-    test('should select aggregation function', async ({ page }) => {
-      await mockTimeSeriesApi(page);
-      await mockTenantApi(page);
-
-      await page.goto('/storage/timeseries');
-
-      await page.getByRole('button', { name: /query data/i }).click();
-
-      // Select aggregation
-      await page.locator('[role="combobox"]').filter({ hasText: /average/i }).click();
-      await page.getByRole('option', { name: /sum/i }).click();
-
-      // Select time bucket
-      await page.locator('[role="combobox"]').filter({ hasText: /hour/i }).click();
-      await page.getByRole('option', { name: /day/i }).click();
-    });
-
-    test('should query from metric row action', async ({ page }) => {
-      await mockTimeSeriesApi(page);
-      await mockTenantApi(page);
-
-      await page.goto('/storage/timeseries');
-
-      // Open actions menu
-      await page.locator('button').filter({ hasText: /more/i }).first().click();
-      await page.getByRole('menuitem', { name: /query data/i }).click();
-
-      // Dialog should open with metric pre-filled
-      await expect(page.getByRole('dialog')).toBeVisible();
-    });
-  });
-
-  test.describe('Time Series Delete', () => {
-    test('should delete metric data with confirmation', async ({ page }) => {
-      await mockTimeSeriesApi(page);
-      await mockTenantApi(page);
-
-      await page.goto('/storage/timeseries');
-
-      page.on('dialog', (dialog) => dialog.accept());
-
-      // Open actions menu
-      await page.locator('button').filter({ hasText: /more/i }).first().click();
-      await page.getByRole('menuitem', { name: /delete data/i }).click();
-
-      await expect(page.getByText(/data deleted/i)).toBeVisible();
-    });
-  });
-
-  test.describe('Time Series Error States', () => {
-    test('should handle query error', async ({ page }) => {
-      await mockTimeSeriesApi(page, {
-        queryError: { error: 'Query timeout', status: 504 },
-        aggregateError: { error: 'Query timeout', status: 504 },
-      });
-      await mockTenantApi(page);
-
-      await page.goto('/storage/timeseries');
-
-      await page.getByRole('button', { name: /query data/i }).click();
-      await page.fill('input#queryMetric', 'cpu.usage');
-      await page.getByRole('button', { name: /run query/i }).click();
-
-      await expect(page.getByText(/failed/i)).toBeVisible();
-    });
+    const notEnabled = page.getByTestId('timeseries-not-enabled');
+    await expect(notEnabled.getByText('Time series queries is not enabled on this server', { exact: true })).toBeVisible();
+    await expect(notEnabled.getByText(NOT_OFFERED, { exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: /query data/i })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: /create metric/i })).toHaveCount(0);
   });
 });
 
-// SKIPPED: Storage pages not yet implemented in the UI
-test.describe.skip('Storage - Backup Management', () => {
+test.describe('Storage - Backup Management', () => {
   test.beforeEach(async ({ page }) => {
     await createTenantOwnerSession(page.context());
   });
+
+  function backupRow(page: Page, name: string) {
+    return page.getByRole('row').filter({ has: page.getByRole('button', { name: `Actions for ${name}`, exact: true }) });
+  }
 
   test.describe('Backup List', () => {
     test('should display backups list', async ({ page }) => {
@@ -2260,8 +2221,8 @@ test.describe.skip('Storage - Backup Management', () => {
       await page.goto('/storage/backup');
 
       await expect(page.getByRole('heading', { name: /backup & restore/i })).toBeVisible();
-      await expect(page.getByText('Daily Backup')).toBeVisible();
-      await expect(page.getByText('Weekly Backup')).toBeVisible();
+      await expect(page.getByRole('cell', { name: 'Daily Backup', exact: true })).toBeVisible();
+      await expect(page.getByRole('cell', { name: 'Weekly Backup', exact: true })).toBeVisible();
     });
 
     test('should display empty state when no backups', async ({ page }) => {
@@ -2270,15 +2231,15 @@ test.describe.skip('Storage - Backup Management', () => {
 
       await page.goto('/storage/backup');
 
-      await expect(page.getByText(/no backups found/i)).toBeVisible();
+      await expect(page.getByText('No backups found', { exact: true })).toBeVisible();
       await expect(page.getByRole('button', { name: /create your first backup/i })).toBeVisible();
     });
 
     test('should display backup status badges', async ({ page }) => {
       const backups = [
-        createMockBackup({ name: 'Completed', state: 'COMPLETED' }),
-        createMockBackup({ name: 'Running', state: 'IN_PROGRESS' }),
-        createMockBackup({ name: 'Failed', state: 'FAILED' }),
+        createMockBackup({ name: 'Nightly', state: 'COMPLETED' }),
+        createMockBackup({ name: 'Hourly', state: 'IN_PROGRESS' }),
+        createMockBackup({ name: 'Broken', state: 'FAILED' }),
       ];
 
       await mockBackupApi(page, { initialBackups: backups });
@@ -2286,16 +2247,16 @@ test.describe.skip('Storage - Backup Management', () => {
 
       await page.goto('/storage/backup');
 
-      await expect(page.getByText('completed').first()).toBeVisible();
-      await expect(page.getByText('running').first()).toBeVisible();
-      await expect(page.getByText('failed').first()).toBeVisible();
+      await expect(backupRow(page, 'Nightly').getByText('completed', { exact: true })).toBeVisible();
+      await expect(backupRow(page, 'Hourly').getByText('running', { exact: true })).toBeVisible();
+      await expect(backupRow(page, 'Broken').getByText('failed', { exact: true })).toBeVisible();
     });
 
     test('should display backup type badges', async ({ page }) => {
       const backups = [
-        createMockBackup({ name: 'Full', type: 'FULL' }),
-        createMockBackup({ name: 'Incremental', type: 'INCREMENTAL' }),
-        createMockBackup({ name: 'Differential', type: 'DIFFERENTIAL' }),
+        createMockBackup({ name: 'Monday', type: 'FULL' }),
+        createMockBackup({ name: 'Tuesday', type: 'INCREMENTAL' }),
+        createMockBackup({ name: 'Wednesday', type: 'DIFFERENTIAL' }),
       ];
 
       await mockBackupApi(page, { initialBackups: backups });
@@ -2303,9 +2264,9 @@ test.describe.skip('Storage - Backup Management', () => {
 
       await page.goto('/storage/backup');
 
-      await expect(page.getByText('full').first()).toBeVisible();
-      await expect(page.getByText('incremental').first()).toBeVisible();
-      await expect(page.getByText('differential').first()).toBeVisible();
+      await expect(backupRow(page, 'Monday').getByText('full', { exact: true })).toBeVisible();
+      await expect(backupRow(page, 'Tuesday').getByText('incremental', { exact: true })).toBeVisible();
+      await expect(backupRow(page, 'Wednesday').getByText('differential', { exact: true })).toBeVisible();
     });
 
     test('should display statistics cards', async ({ page }) => {
@@ -2321,10 +2282,10 @@ test.describe.skip('Storage - Backup Management', () => {
 
       await page.goto('/storage/backup');
 
-      await expect(page.getByText('Total Backups')).toBeVisible();
-      await expect(page.getByText('Completed')).toBeVisible();
-      await expect(page.getByText('Failed')).toBeVisible();
-      await expect(page.getByText('In Progress')).toBeVisible();
+      await expect(page.getByText('Total Backups', { exact: true })).toBeVisible();
+      await expect(page.getByText('Completed', { exact: true })).toBeVisible();
+      await expect(page.getByText('Failed', { exact: true })).toBeVisible();
+      await expect(page.getByText('In Progress', { exact: true })).toBeVisible();
     });
   });
 
@@ -2335,7 +2296,7 @@ test.describe.skip('Storage - Backup Management', () => {
 
       await page.goto('/storage/backup');
 
-      await page.getByRole('button', { name: /create backup/i }).click();
+      await page.getByRole('button', { name: 'Create Backup', exact: true }).click();
 
       await expect(page.getByRole('dialog')).toBeVisible();
       await expect(page.getByRole('heading', { name: /create new backup/i })).toBeVisible();
@@ -2347,130 +2308,94 @@ test.describe.skip('Storage - Backup Management', () => {
 
       await page.goto('/storage/backup');
 
-      // Open dialog
-      await page.getByRole('button', { name: /create backup/i }).click();
+      await page.getByRole('button', { name: 'Create Backup', exact: true }).click();
+      const dialog = page.getByRole('dialog');
 
-      // Fill form
-      await page.fill('input#backupName', 'My Test Backup');
-      await page.fill('input#backupDescription', 'Test backup description');
+      await dialog.locator('input#backupName').fill('My Test Backup');
+      await dialog.locator('input#backupDescription').fill('Test backup description');
 
-      // Select type
-      await page.locator('[role="combobox"]').filter({ hasText: /full/i }).click();
-      await page.getByRole('option', { name: /incremental/i }).click();
+      await dialog.getByRole('combobox').filter({ hasText: 'Full' }).click();
+      await page.getByRole('option', { name: 'Incremental', exact: true }).click();
 
-      // Submit
-      await page.getByRole('button', { name: /start backup/i }).click();
+      await dialog.getByRole('button', { name: /start backup/i }).click();
 
-      await expect(page.getByText(/backup started/i)).toBeVisible();
+      await expect(page.getByText('Backup started', { exact: true })).toBeVisible();
+      await expect(dialog).toBeHidden();
 
       const backups = mockApi.getBackups();
-      expect(backups.length).toBe(1);
+      expect(backups.map((b) => [b.name, b.type])).toEqual([['My Test Backup', 'INCREMENTAL']]);
     });
 
     test('should validate backup name is required', async ({ page }) => {
-      await mockBackupApi(page, { initialBackups: [] });
+      const mockApi = await mockBackupApi(page, { initialBackups: [] });
       await mockTenantApi(page);
 
       await page.goto('/storage/backup');
 
-      await page.getByRole('button', { name: /create backup/i }).click();
-      await page.getByRole('button', { name: /start backup/i }).click();
+      await page.getByRole('button', { name: 'Create Backup', exact: true }).click();
+      await page.getByRole('dialog').getByRole('button', { name: /start backup/i }).click();
 
-      await expect(page.getByText(/backup name is required/i)).toBeVisible();
+      await expect(page.getByText('Backup name is required', { exact: true })).toBeVisible();
+      await expect(page.getByRole('dialog')).toBeVisible();
+      expect(mockApi.getBackups()).toHaveLength(0);
     });
   });
 
-  test.describe('Restore Backup', () => {
-    test('should open restore dialog for completed backup', async ({ page }) => {
+  test.describe('Restore and Delete Backup', () => {
+    test('should hold restore and delete off while the server does not offer them', async ({ page }) => {
+      // docs/SPEC.md: backup restore and delete stay disabled until the server offers them.
       const backups = [createMockBackup({ name: 'Restorable', state: 'COMPLETED' })];
 
-      await mockBackupApi(page, { initialBackups: backups });
+      const mockApi = await mockBackupApi(page, { initialBackups: backups });
+      await offerReleasedServer(page);
       await mockTenantApi(page);
 
       await page.goto('/storage/backup');
 
-      // Open actions menu
-      await page.locator('button').filter({ hasText: /more/i }).first().click();
-      await page.getByRole('menuitem', { name: /restore/i }).click();
+      await openRowActions(page, 'Restorable');
 
-      await expect(page.getByRole('dialog')).toBeVisible();
-      await expect(page.getByRole('heading', { name: /restore backup/i })).toBeVisible();
-    });
+      const restoreItem = page.getByRole('menuitem', { name: 'Restore', exact: true });
+      await expect(restoreItem).toHaveAttribute('aria-disabled', 'true');
+      await expect(restoreItem).toHaveAttribute('title', NOT_OFFERED);
+      const deleteItem = page.getByRole('menuitem', { name: 'Delete', exact: true });
+      await expect(deleteItem).toHaveAttribute('aria-disabled', 'true');
+      await expect(deleteItem).toHaveAttribute('title', NOT_OFFERED);
 
-    test('should restore from backup', async ({ page }) => {
-      const backups = [createMockBackup({ name: 'Restorable', state: 'COMPLETED' })];
-
-      await mockBackupApi(page, { initialBackups: backups });
-      await mockTenantApi(page);
-
-      await page.goto('/storage/backup');
-
-      // Open actions menu and restore
-      await page.locator('button').filter({ hasText: /more/i }).first().click();
-      await page.getByRole('menuitem', { name: /restore/i }).click();
-
-      // Optionally enter target prefix
-      await page.fill('input#restoreDestination', 'restored/');
-
-      // Submit
-      await page.getByRole('button', { name: /start restore/i }).click();
-
-      await expect(page.getByText(/restore started/i)).toBeVisible();
+      expect(mockApi.getBackups()).toHaveLength(1);
     });
 
     test('should disable restore for non-completed backups', async ({ page }) => {
-      const backups = [createMockBackup({ name: 'In Progress', state: 'IN_PROGRESS' })];
+      const backups = [createMockBackup({ name: 'Still Running', state: 'IN_PROGRESS' })];
 
       await mockBackupApi(page, { initialBackups: backups });
       await mockTenantApi(page);
 
       await page.goto('/storage/backup');
 
-      // Open actions menu
-      await page.locator('button').filter({ hasText: /more/i }).first().click();
+      await openRowActions(page, 'Still Running');
 
-      // Restore should be disabled
-      const restoreItem = page.getByRole('menuitem', { name: /restore/i });
+      const restoreItem = page.getByRole('menuitem', { name: 'Restore', exact: true });
       await expect(restoreItem).toHaveAttribute('aria-disabled', 'true');
-    });
-  });
-
-  test.describe('Delete Backup', () => {
-    test('should delete backup with confirmation', async ({ page }) => {
-      const backups = [createMockBackup({ name: 'Delete Me' })];
-
-      const mockApi = await mockBackupApi(page, { initialBackups: backups });
-      await mockTenantApi(page);
-
-      await page.goto('/storage/backup');
-
-      page.on('dialog', (dialog) => dialog.accept());
-
-      // Open actions menu
-      await page.locator('button').filter({ hasText: /more/i }).first().click();
-      await page.getByRole('menuitem', { name: /delete/i }).click();
-
-      await expect(page.getByText(/backup deleted/i)).toBeVisible();
-
-      const remaining = mockApi.getBackups();
-      expect(remaining.length).toBe(0);
     });
   });
 
   test.describe('Backup Error States', () => {
     test('should handle list error', async ({ page }) => {
+      // 403: the SDK does not retry it, so the page reports it at once.
       await mockBackupApi(page, {
-        listError: { error: 'Failed to list backups', status: 500 },
+        listError: { error: 'Listing backups is not allowed', status: 403 },
       });
       await mockTenantApi(page);
 
       await page.goto('/storage/backup');
 
-      await expect(page.getByText(/error loading backups/i)).toBeVisible();
+      const toast = page.getByRole('region', { name: 'Notifications' });
+      await expect(toast.getByText('Error loading backups', { exact: true })).toBeVisible();
+      await expect(toast.getByText('Listing backups is not allowed', { exact: true })).toBeVisible();
     });
 
     test('should handle create error', async ({ page }) => {
-      await mockBackupApi(page, {
+      const mockApi = await mockBackupApi(page, {
         initialBackups: [],
         createError: { error: 'Storage limit exceeded', status: 507 },
       });
@@ -2478,29 +2403,14 @@ test.describe.skip('Storage - Backup Management', () => {
 
       await page.goto('/storage/backup');
 
-      await page.getByRole('button', { name: /create backup/i }).click();
-      await page.fill('input#backupName', 'Test Backup');
-      await page.getByRole('button', { name: /start backup/i }).click();
+      await page.getByRole('button', { name: 'Create Backup', exact: true }).click();
+      await page.getByRole('dialog').locator('input#backupName').fill('Test Backup');
+      await page.getByRole('dialog').getByRole('button', { name: /start backup/i }).click();
 
-      await expect(page.getByText(/error creating backup/i)).toBeVisible();
-    });
-
-    test('should handle restore error', async ({ page }) => {
-      const backups = [createMockBackup({ name: 'Restorable', state: 'COMPLETED' })];
-
-      await mockBackupApi(page, {
-        initialBackups: backups,
-        restoreError: { error: 'Target location not writable', status: 403 },
-      });
-      await mockTenantApi(page);
-
-      await page.goto('/storage/backup');
-
-      await page.locator('button').filter({ hasText: /more/i }).first().click();
-      await page.getByRole('menuitem', { name: /restore/i }).click();
-      await page.getByRole('button', { name: /start restore/i }).click();
-
-      await expect(page.getByText(/error restoring backup/i)).toBeVisible();
+      await expect(page.getByText('Error creating backup', { exact: true })).toBeVisible();
+      await expect(page.getByText('Storage limit exceeded', { exact: true })).toBeVisible();
+      await expect(page.getByText('Backup started', { exact: true })).toHaveCount(0);
+      expect(mockApi.getBackups()).toHaveLength(0);
     });
   });
 
@@ -2511,17 +2421,14 @@ test.describe.skip('Storage - Backup Management', () => {
 
       await page.goto('/storage/backup');
 
-      // Click schedules tab
       await page.getByRole('tab', { name: /schedules/i }).click();
 
-      // Should show coming soon message
-      await expect(page.getByText(/coming soon/i)).toBeVisible();
+      await expect(page.getByRole('heading', { name: 'Coming Soon' })).toBeVisible();
     });
   });
 });
 
-// SKIPPED: Storage pages not yet implemented in the UI
-test.describe.skip('Storage - Access Control', () => {
+test.describe('Storage - Access Control', () => {
   test('should allow tenant members to view storage pages', async ({ page }) => {
     await createTenantMemberSession(page.context());
 

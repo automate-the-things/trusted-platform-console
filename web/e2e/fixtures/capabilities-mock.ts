@@ -1,26 +1,51 @@
-import type { Page, Route } from '@playwright/test';
+import fs from 'fs';
+import path from 'path';
+import type { BrowserContext, Page, Route } from '@playwright/test';
+
+/**
+ * Every route the server of the pinned release serves, one `METHOD /path`
+ * per line of routes.golden (the copy src/test/fixtures/server-routes holds
+ * and `make check-standalone` keeps equal to the release's).
+ */
+export const SERVED_OPS: readonly string[] = fs
+  .readFileSync(path.join(__dirname, '..', '..', 'src', 'test', 'fixtures', 'server-routes', 'routes.golden'), 'utf8')
+  .split('\n')
+  .map((l) => l.trim())
+  .filter((l) => l !== '');
+
+function listing(route: Route, ops: readonly string[]): Promise<void> {
+  return route.fulfill({
+    status: 200,
+    contentType: 'application/json',
+    body: JSON.stringify({
+      capabilities: ops.map((op) => ({ op, kind: 'route', enabled: true })),
+      total: ops.length,
+      enabled: ops.length,
+    }),
+  });
+}
+
+/**
+ * Answers GET /api/v1/capabilities, for every page of a signed-in context,
+ * with what the released server offers: SERVED_OPS. The session fixtures
+ * call it, since the server lists capabilities only to an authenticated
+ * caller. A spec's mockCapabilities on the page takes precedence.
+ */
+export async function offerServedCapabilities(context: BrowserContext): Promise<void> {
+  await context.route('**/api/v1/capabilities*', (route: Route) => listing(route, SERVED_OPS));
+}
 
 /**
  * Routes GET /api/v1/capabilities to a listing that offers exactly `ops`.
  *
  * The dashboard pages gate their reads and controls on the server's
- * capabilities and fail closed (#2033): a mocked spec that does not answer
- * the capabilities request sees every gated page in its "not enabled on this
- * server" state. Each op is the `routes.golden` form the page gates on,
- * `METHOD /api/v1/path` with the mux variable names.
+ * capabilities and fail closed (#2033): a page that reads no capabilities
+ * shows its "not enabled on this server" state. Each op is the
+ * `routes.golden` form the page gates on, `METHOD /api/v1/path` with the mux
+ * variable names. It overrides offerServedCapabilities for this page.
  */
 export async function mockCapabilities(page: Page, ops: readonly string[]): Promise<void> {
-  await page.route('**/api/v1/capabilities*', (route: Route) =>
-    route.fulfill({
-      status: 200,
-      contentType: 'application/json',
-      body: JSON.stringify({
-        capabilities: ops.map((op) => ({ op, kind: 'route', enabled: true })),
-        total: ops.length,
-        enabled: ops.length,
-      }),
-    })
-  );
+  await page.route('**/api/v1/capabilities*', (route: Route) => listing(route, ops));
 }
 
 /** Every op the CA pages (certificates, bundle, CRL, EAB) gate on. */

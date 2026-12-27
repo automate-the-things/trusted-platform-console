@@ -4,12 +4,8 @@ import { describe, expect, it } from 'vitest'
 import { webPath } from './web-path'
 
 // webPath confines a test's read to web/ at run time, so a read through a
-// variable cannot leave web/ unlisted by scripts/web-test-read-paths.sh
-// (review round 4). The parent part is spelled D so the scanner does not see
-// it in this file.
+// variable cannot leave web/.
 describe('webPath', () => {
-  const D = '.'.repeat(2)
-
   it('resolves a canonical path under the working directory', () => {
     const p = webPath('src/lib/web-path.ts')
     expect(path.isAbsolute(p)).toBe(true)
@@ -17,7 +13,7 @@ describe('webPath', () => {
   })
 
   it('throws on a path that leaves web/ through parent parts', () => {
-    expect(() => webPath('src/' + D + '/' + D + '/docs/x')).toThrow(Error)
+    expect(() => webPath('src/../../docs/x')).toThrow(Error)
   })
 
   it('throws on an absolute path', () => {
@@ -25,7 +21,7 @@ describe('webPath', () => {
   })
 
   it('throws on the parent directory alone', () => {
-    expect(() => webPath(D)).toThrow(Error)
+    expect(() => webPath('..')).toThrow(Error)
   })
 
   it('throws on the working directory itself', () => {

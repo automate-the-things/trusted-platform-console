@@ -211,18 +211,18 @@ export default function ObjectStoragePage() {
   }, [bucketsResponse]);
 
   // Auto-select first bucket when buckets are loaded
-  React.useEffect(() => {
-    if (buckets.length > 0 && !selectedBucket) {
-      setSelectedBucket(buckets[0].name);
-    }
-  }, [buckets, selectedBucket]);
+  if (buckets.length > 0 && !selectedBucket) {
+    setSelectedBucket(buckets[0].name);
+  }
 
   // Update upload form bucket when selected bucket changes
-  React.useEffect(() => {
+  const [formBucketFor, setFormBucketFor] = React.useState(selectedBucket);
+  if (formBucketFor !== selectedBucket) {
+    setFormBucketFor(selectedBucket);
     if (selectedBucket) {
       setUploadFormData((prev) => ({ ...prev, bucket: selectedBucket }));
     }
-  }, [selectedBucket]);
+  }
 
   // Fetch objects for selected bucket
   const {
@@ -612,7 +612,11 @@ export default function ObjectStoragePage() {
       cell: ({ row }) => (
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
-            <Button variant="ghost" size="icon">
+            <Button
+              variant="ghost"
+              size="icon"
+              aria-label={`Actions for ${row.original.key}`}
+            >
               <MoreHorizontal className="h-4 w-4" />
             </Button>
           </DropdownMenuTrigger>
@@ -1004,6 +1008,7 @@ export default function ObjectStoragePage() {
                       variant="ghost"
                       size="icon"
                       className="h-6 w-6 ml-1"
+                      aria-label={`Delete bucket ${bucket.name}`}
                       onClick={(e) => {
                         e.stopPropagation();
                         handleDeleteBucket(bucket);
