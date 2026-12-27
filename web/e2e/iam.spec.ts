@@ -296,6 +296,11 @@ function resetIAMIdCounters(): void {
 
 export interface ExtendedIAMApiMockConfig {
   initialUsers?: IAMUser[];
+  /**
+   * The most users the user list sends per page, whatever the console asks
+   * for, as a server that caps its pages does. Unset: the page size asked.
+   */
+  userPageLimit?: number;
   initialRoles?: IAMRole[];
   initialGroups?: IAMGroup[];
   initialPermissions?: Permission[];
@@ -446,8 +451,9 @@ export async function mockExtendedIAMApi(
 
   // ========== Users API ==========
 
-  // Create and list users: POST and GET /api/v1/iam/tenants/{tenantId}/users
-  await page.route('**/api/v1/iam/tenants/*/users', async (route: Route, request: Request) => {
+  // Create and list users: POST and GET /api/v1/iam/tenants/{tenantId}/users,
+  // with or without the page and limit query the SDK sends.
+  await page.route(/\/api\/v1\/iam\/tenants\/[^/]+\/users\/?(\?.*)?$/, async (route: Route, request: Request) => {
     const method = request.method();
 
     if (method === 'POST') {
@@ -482,14 +488,20 @@ export async function mockExtendedIAMApi(
         return;
       }
 
+      // Page as the server does: `page` (from 1) and `limit` select the
+      // slice; total and pagination describe the whole list.
+      const query = new URL(request.url()).searchParams;
+      const pageNumber = Math.max(1, Number(query.get('page') ?? '1') || 1);
+      const asked = Number(query.get('limit') ?? '') || state.users.length || 1;
+      const pageSize = Math.min(asked, state.config.userPageLimit ?? asked);
       const response: ListIAMUsersResponse = {
-        users: state.users,
+        users: state.users.slice((pageNumber - 1) * pageSize, pageNumber * pageSize),
         total: state.users.length,
         timestamp: new Date().toISOString(),
         pagination: {
-          page: 1,
-          pageSize: 50,
-          totalPages: Math.ceil(state.users.length / 50) || 1,
+          page: pageNumber,
+          pageSize,
+          totalPages: Math.ceil(state.users.length / pageSize) || 1,
           totalItems: state.users.length,
         },
       };
@@ -1684,7 +1696,15 @@ test.describe('IAM Management', () => {
         createMockIAMRole({ id: 'role-3', name: 'Viewer', description: 'Read-only access', permissions: ['read'] }),
       ];
 
-      await mockExtendedIAMApi(page, { initialRoles: roles });
+      // The users hold role IDs. The server sends two users a page, so the
+      // second Admin is on page 2; alice holds two roles.
+      const users = [
+        createMockIAMUser({ id: 'user-1', name: 'alice', email: 'alice@example.com', roles: ['role-1', 'role-2'] }),
+        createMockIAMUser({ id: 'user-2', name: 'bob', email: 'bob@example.com', roles: ['role-3'] }),
+        createMockIAMUser({ id: 'user-3', name: 'carol', email: 'carol@example.com', roles: ['role-1'] }),
+      ];
+
+      await mockExtendedIAMApi(page, { initialRoles: roles, initialUsers: users, userPageLimit: 2 });
       await mockTenantApi(page);
 
       await page.goto('/iam/roles');
@@ -1696,6 +1716,14 @@ test.describe('IAM Management', () => {
       await expect(page.getByText('Admin').first()).toBeVisible();
       await expect(page.getByText('Developer').first()).toBeVisible();
       await expect(page.getByText('Viewer').first()).toBeVisible();
+
+      // Columns: select, name, description, users, permissions, actions.
+      const usersCell = (name: string) => page.getByRole('row', { name: new RegExp(name) }).getByRole('cell').nth(3);
+      await expect(usersCell('Admin')).toHaveText('2');
+      await expect(usersCell('Developer')).toHaveText('1');
+      await expect(usersCell('Viewer')).toHaveText('1');
+      // alice holds two roles and counts once.
+      await expect(page.getByTestId('users-with-a-role')).toHaveText('3');
     });
 
     // Add Role opens the create page; Create Role sends the role and returns
@@ -1752,7 +1780,15 @@ test.describe('IAM Management', () => {
         }),
       ];
 
-      const mockApi = await mockExtendedIAMApi(page, { initialRoles: roles });
+      // Two users hold the role; the server sends two users a page, so the
+      // second is on page 2.
+      const users = [
+        createMockIAMUser({ id: 'user-1', name: 'alice', email: 'alice@example.com', roles: ['role-1'] }),
+        createMockIAMUser({ id: 'user-2', name: 'bob', email: 'bob@example.com', roles: [] }),
+        createMockIAMUser({ id: 'user-3', name: 'carol', email: 'carol@example.com', roles: ['role-1'] }),
+      ];
+
+      const mockApi = await mockExtendedIAMApi(page, { initialRoles: roles, initialUsers: users, userPageLimit: 2 });
       await mockTenantApi(page);
 
       const puts: unknown[] = [];
@@ -1773,6 +1809,15 @@ test.describe('IAM Management', () => {
       // the client reads the real ID from the URL.
       await openDetailPage(page, '/iam/roles', 'role-1');
       await expect(page.getByText('Before edit', { exact: true })).toBeVisible();
+
+      // The role's users, from both pages of the user list.
+      await expect(page.getByTestId('role-user-count')).toHaveText('2');
+      await page.getByRole('tab', { name: 'Users (2)' }).click();
+      const roleUsers = page.getByTestId('role-users');
+      await expect(roleUsers.getByText('alice@example.com', { exact: true })).toBeVisible();
+      await expect(roleUsers.getByText('carol@example.com', { exact: true })).toBeVisible();
+      await expect(roleUsers.getByText('bob@example.com', { exact: true })).toHaveCount(0);
+      await page.getByRole('tab', { name: 'Permissions' }).click();
 
       await page.getByRole('button', { name: 'Edit Role' }).click();
       const description = page.getByLabel('Description');

@@ -98,7 +98,8 @@ Open `/iam/permissions`, enter a user ID, a resource and an action, and choose *
 | What you see | What it means |
 |---|---|
 | **Disable** is greyed out for a user | The server keeps no user status. Every user is shown as active |
-| A role shows 0 users | The console does not read this count |
+| A role's user count shows **Unknown** | The console could not read all users: your account may not list users, or the server refused a page of the list. Hover over **Unknown** for the reason. The role itself still works |
+| A role's user count shows **…** | The console is still reading the users |
 | A user's activity log or direct permissions are empty | The console does not read them |
 | A group shows "members unavailable" | The server did not return the members. The group may still have some |
 | A group shows 0 members in a list | The list also shows 0 when the server returned no members. Open the group to check |
