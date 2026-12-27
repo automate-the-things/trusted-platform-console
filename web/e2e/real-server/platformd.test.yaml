@@ -122,7 +122,7 @@ tpm:
 # =============================================================================
 
 certificate-authority:
-  platform-ca: 1
+  selected-ca: 1
   auto-import-issuing-ca: true
   system-cert-pool: false
   default-validity: 365
