@@ -108,7 +108,8 @@ export async function serveAllPlaceholderPages(target: Page | BrowserContext): P
 /**
  * Opens the detail page `route/{id}` of a dynamic route the way the
  * production server serves it: the page exported for `__placeholder__`,
- * under the real id's URL.
+ * under the real id's URL, and returns once the page has asked the API for
+ * that id and had its answer.
  *
  * The Next dev server refuses to render an id that generateStaticParams does
  * not list, so this loads the placeholder page and, once the app has
@@ -116,6 +117,11 @@ export async function serveAllPlaceholderPages(target: Page | BrowserContext): P
  * app router follows. `hydrated` is a locator the placeholder page shows once
  * it renders, when the page has one; the network going idle is awaited in
  * any case.
+ *
+ * The placeholder page resolves an empty id and can already show its "not
+ * found" or error state before the URL moves. Waiting for the API request
+ * whose path holds `id` as a segment makes a caller's assertion describe the
+ * page's answer for that id: if the page never asks for it, this times out.
  */
 export async function openDetailPage(
   page: Page,
@@ -136,8 +142,25 @@ export async function openDetailPage(
       !/\[native code\]/.test(Function.prototype.toString.call(window.history.pushState))
   );
   await page.waitForLoadState('networkidle');
+  const answered = page.waitForResponse((response) => asksFor(response.url(), String(id)));
   await page.evaluate(
     (url) => window.history.pushState(null, '', url),
     `${base}/${encodeURIComponent(String(id))}/`
   );
+  await answered;
+}
+
+/** Whether `url` is an API request whose path holds `id` as one segment. */
+export function asksFor(url: string, id: string): boolean {
+  const { pathname } = new URL(url);
+  if (!pathname.startsWith('/api/')) return false;
+  return pathname
+    .split('/')
+    .some((segment) => {
+      try {
+        return decodeURIComponent(segment) === id;
+      } catch {
+        return false;
+      }
+    });
 }
