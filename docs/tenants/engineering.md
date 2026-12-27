@@ -40,7 +40,7 @@ Two older pages, `/admin/tenant` and `/admin/invitations`, call `/api/v1/tenant`
 - `/tenant/members` asks for 100 users and shows the first role of each. `MemberRoleEditor` knows only owner, admin, member and viewer. It fails to render for any other first role.
 - The invitation dialog promises an email; nothing in the console sends one. `/tenant/members` shows the token after creation, `/tenant/invitations` does not.
 - `/tenant/quotas` always shows a disk limit of 0 and cannot set it.
-- `/admin/tenant` links to `/admin/members`, which has no page.
+- `/admin/tenant` shows a "View Members" card marked "Coming Soon". It opens nothing: there is no members page for administrators.
 
 ## Tests
 

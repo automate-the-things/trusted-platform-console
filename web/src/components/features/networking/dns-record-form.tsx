@@ -1,6 +1,5 @@
 'use client';
 
-import { useEffect } from 'react';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import * as z from 'zod';
@@ -36,17 +35,60 @@ import { toRecordType } from "@/utils/dns-record-type";
 import type { DNSRecord } from '@/types/infrastructure';
 import type { DNSRecord as SDKDNSRecord } from 'trusted-platform-sdk';
 
-const formSchema = z.object({
-  name: z.string().min(1, 'Name is required'),
-  type: z.enum(['A', 'AAAA', 'CNAME', 'MX', 'TXT', 'NS', 'SRV'] as const),
-  value: z.string().min(1, 'Value is required'),
-  ttl: z.number().min(60).max(86400),
-  priority: z.number().min(0).optional(),
-  weight: z.number().min(0).optional(),
-  port: z.number().min(1).max(65535).optional(),
-});
+const FORM_TYPES = ['A', 'AAAA', 'CNAME', 'MX', 'TXT', 'NS', 'SRV'] as const;
+
+const formSchema = z
+  .object({
+    name: z.string().min(1, 'Name is required'),
+    type: z.enum(FORM_TYPES),
+    value: z.string().min(1, 'Value is required'),
+    ttl: z.number().min(60).max(86400),
+    priority: z.number().min(0).optional(),
+    weight: z.number().min(0).optional(),
+    port: z.number().optional(),
+  })
+  // Only an SRV record has a port, and only then is its field on the form.
+  .superRefine(({ type, port }, ctx) => {
+    if (type === 'SRV' && (port === undefined || port < 1 || port > 65535)) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['port'],
+        message: 'An SRV record needs a port from 1 to 65535',
+      });
+    }
+  });
 
 type FormValues = z.infer<typeof formSchema>;
+
+/** A record whose type the form has fields for. */
+type FormRecord = DNSRecord & { type: FormValues['type'] };
+
+/** Whether the form can edit the record: it has no fields for PTR and SOA. */
+export function isFormRecord(record: DNSRecord): record is FormRecord {
+  return FORM_TYPES.some((type) => type === record.type);
+}
+
+const EMPTY_VALUES: FormValues = {
+  name: '',
+  type: 'A',
+  value: '',
+  ttl: 3600,
+  priority: undefined,
+  weight: undefined,
+  port: undefined,
+};
+
+function recordValues(record: FormRecord): FormValues {
+  return {
+    name: record.name,
+    type: record.type,
+    value: record.value,
+    ttl: record.ttl,
+    priority: record.priority,
+    weight: record.weight,
+    port: record.port,
+  };
+}
 
 interface DNSRecordFormProps {
   zoneName: string;
@@ -66,19 +108,7 @@ export function DNSRecordForm({
   const { toast } = useToast();
   const dns = useDNS();
   const isEdit = !!record;
-
-  const form = useForm<FormValues>({
-    resolver: zodResolver(formSchema),
-    defaultValues: {
-      name: '',
-      type: 'A',
-      value: '',
-      ttl: 3600,
-      priority: undefined,
-      weight: undefined,
-      port: undefined,
-    },
-  });
+  const formRecord = record && isFormRecord(record) ? record : undefined;
 
   const createMutation = useMutation(
     (values: FormValues) => dns.addRecord({
@@ -107,7 +137,6 @@ export function DNSRecordForm({
           title: 'Success',
           description: 'DNS record created successfully',
         });
-        form.reset();
         onOpenChange(false);
         onSuccess();
       },
@@ -170,7 +199,6 @@ export function DNSRecordForm({
           title: 'Success',
           description: 'DNS record updated successfully',
         });
-        form.reset();
         onOpenChange(false);
         onSuccess();
       },
@@ -184,22 +212,6 @@ export function DNSRecordForm({
     }
   );
 
-  const selectedType = form.watch('type');
-
-  useEffect(() => {
-    if (record && record.type !== 'PTR' && record.type !== 'SOA') {
-      form.reset({
-        name: record.name,
-        type: record.type as 'A' | 'AAAA' | 'CNAME' | 'MX' | 'TXT' | 'NS' | 'SRV',
-        value: record.value,
-        ttl: record.ttl,
-        priority: record.priority,
-        weight: record.weight,
-        port: record.port,
-      });
-    }
-  }, [record, form]);
-
   const onSubmit = (values: FormValues) => {
     if (isEdit && record) {
       updateMutation.mutate(values);
@@ -210,11 +222,8 @@ export function DNSRecordForm({
 
   const isLoading = createMutation.isLoading || updateMutation.isLoading;
 
-  const showPriority = ['MX', 'SRV'].includes(selectedType);
-  const showSRVFields = selectedType === 'SRV';
-
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open && (!isEdit || !!formRecord)} onOpenChange={onOpenChange}>
       <DialogContent>
         <DialogHeader>
           <DialogTitle>{isEdit ? 'Edit' : 'Add'} DNS Record</DialogTitle>
@@ -222,162 +231,192 @@ export function DNSRecordForm({
             {isEdit ? 'Update the' : 'Create a new'} DNS record for {zoneName}
           </DialogDescription>
         </DialogHeader>
-        <Form {...form}>
-          <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-4">
-            <FormField
-              control={form.control}
-              name="name"
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel>Name</FormLabel>
-                  <FormControl>
-                    <Input placeholder="www" {...field} />
-                  </FormControl>
-                  <FormDescription>
-                    Record name (use @ for root domain)
-                  </FormDescription>
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
-
-            <FormField
-              control={form.control}
-              name="type"
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel>Type</FormLabel>
-                  <Select
-                    onValueChange={field.onChange}
-                    defaultValue={field.value}
-                    disabled={isEdit}
-                  >
-                    <FormControl>
-                      <SelectTrigger>
-                        <SelectValue placeholder="Select record type" />
-                      </SelectTrigger>
-                    </FormControl>
-                    <SelectContent>
-                      <SelectItem value="A">A</SelectItem>
-                      <SelectItem value="AAAA">AAAA</SelectItem>
-                      <SelectItem value="CNAME">CNAME</SelectItem>
-                      <SelectItem value="MX">MX</SelectItem>
-                      <SelectItem value="TXT">TXT</SelectItem>
-                      <SelectItem value="NS">NS</SelectItem>
-                      <SelectItem value="SRV">SRV</SelectItem>
-                    </SelectContent>
-                  </Select>
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
-
-            <FormField
-              control={form.control}
-              name="value"
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel>Value</FormLabel>
-                  <FormControl>
-                    <Input
-                      placeholder={
-                        selectedType === 'A'
-                          ? '192.0.2.1'
-                          : selectedType === 'AAAA'
-                            ? '2001:db8::1'
-                            : selectedType === 'CNAME'
-                              ? 'example.com'
-                              : selectedType === 'MX'
-                                ? 'mail.example.com'
-                                : 'Record value'
-                      }
-                      {...field}
-                    />
-                  </FormControl>
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
-
-            <FormField
-              control={form.control}
-              name="ttl"
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel>TTL (seconds)</FormLabel>
-                  <FormControl>
-                    <Input type="number" min={60} max={86400} {...numberFieldProps(field)} />
-                  </FormControl>
-                  <FormDescription>Time to live (60-86400)</FormDescription>
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
-
-            {showPriority && (
-              <FormField
-                control={form.control}
-                name="priority"
-                render={({ field }) => (
-                  <FormItem>
-                    <FormLabel>Priority</FormLabel>
-                    <FormControl>
-                      <Input type="number" min={0} {...numberFieldProps(field)} />
-                    </FormControl>
-                    <FormMessage />
-                  </FormItem>
-                )}
-              />
-            )}
-
-            {showSRVFields && (
-              <div className="grid grid-cols-2 gap-4">
-                <FormField
-                  control={form.control}
-                  name="weight"
-                  render={({ field }) => (
-                    <FormItem>
-                      <FormLabel>Weight</FormLabel>
-                      <FormControl>
-                        <Input type="number" min={0} {...numberFieldProps(field)} />
-                      </FormControl>
-                      <FormMessage />
-                    </FormItem>
-                  )}
-                />
-
-                <FormField
-                  control={form.control}
-                  name="port"
-                  render={({ field }) => (
-                    <FormItem>
-                      <FormLabel>Port</FormLabel>
-                      <FormControl>
-                        <Input type="number" min={1} max={65535} {...numberFieldProps(field)} />
-                      </FormControl>
-                      <FormMessage />
-                    </FormItem>
-                  )}
-                />
-              </div>
-            )}
-
-            <DialogFooter>
-              <Button
-                type="button"
-                variant="outline"
-                onClick={() => onOpenChange(false)}
-                disabled={isLoading}
-              >
-                Cancel
-              </Button>
-              <Button type="submit" disabled={isLoading}>
-                {isLoading ? 'Saving...' : isEdit ? 'Update' : 'Create'}
-              </Button>
-            </DialogFooter>
-          </form>
-        </Form>
+        {/* The key gives every opening, and every record, its own fields. */}
+        <DNSRecordFields
+          key={`${open}:${formRecord?.id ?? ''}`}
+          record={formRecord}
+          isLoading={isLoading}
+          onSubmit={onSubmit}
+          onCancel={() => onOpenChange(false)}
+        />
       </DialogContent>
     </Dialog>
+  );
+}
+
+interface DNSRecordFieldsProps {
+  record: FormRecord | undefined;
+  isLoading: boolean;
+  onSubmit: (values: FormValues) => void;
+  onCancel: () => void;
+}
+
+function DNSRecordFields({ record, isLoading, onSubmit, onCancel }: DNSRecordFieldsProps) {
+  const isEdit = !!record;
+  const form = useForm<FormValues>({
+    resolver: zodResolver(formSchema),
+    defaultValues: record ? recordValues(record) : EMPTY_VALUES,
+  });
+
+  const selectedType = form.watch('type');
+  const showPriority = ['MX', 'SRV'].includes(selectedType);
+  const showSRVFields = selectedType === 'SRV';
+
+  return (
+    <Form {...form}>
+      <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-4">
+        <FormField
+          control={form.control}
+          name="name"
+          render={({ field }) => (
+            <FormItem>
+              <FormLabel>Name</FormLabel>
+              <FormControl>
+                <Input placeholder="www" {...field} />
+              </FormControl>
+              <FormDescription>
+                Record name (use @ for root domain)
+              </FormDescription>
+              <FormMessage />
+            </FormItem>
+          )}
+        />
+
+        <FormField
+          control={form.control}
+          name="type"
+          render={({ field }) => (
+            <FormItem>
+              <FormLabel>Type</FormLabel>
+              <Select
+                onValueChange={field.onChange}
+                defaultValue={field.value}
+                disabled={isEdit}
+              >
+                <FormControl>
+                  <SelectTrigger>
+                    <SelectValue placeholder="Select record type" />
+                  </SelectTrigger>
+                </FormControl>
+                <SelectContent>
+                  <SelectItem value="A">A</SelectItem>
+                  <SelectItem value="AAAA">AAAA</SelectItem>
+                  <SelectItem value="CNAME">CNAME</SelectItem>
+                  <SelectItem value="MX">MX</SelectItem>
+                  <SelectItem value="TXT">TXT</SelectItem>
+                  <SelectItem value="NS">NS</SelectItem>
+                  <SelectItem value="SRV">SRV</SelectItem>
+                </SelectContent>
+              </Select>
+              <FormMessage />
+            </FormItem>
+          )}
+        />
+
+        <FormField
+          control={form.control}
+          name="value"
+          render={({ field }) => (
+            <FormItem>
+              <FormLabel>Value</FormLabel>
+              <FormControl>
+                <Input
+                  placeholder={
+                    selectedType === 'A'
+                      ? '192.0.2.1'
+                      : selectedType === 'AAAA'
+                        ? '2001:db8::1'
+                        : selectedType === 'CNAME'
+                          ? 'example.com'
+                          : selectedType === 'MX'
+                            ? 'mail.example.com'
+                            : 'Record value'
+                  }
+                  {...field}
+                />
+              </FormControl>
+              <FormMessage />
+            </FormItem>
+          )}
+        />
+
+        <FormField
+          control={form.control}
+          name="ttl"
+          render={({ field }) => (
+            <FormItem>
+              <FormLabel>TTL (seconds)</FormLabel>
+              <FormControl>
+                <Input type="number" min={60} max={86400} {...numberFieldProps(field)} />
+              </FormControl>
+              <FormDescription>Time to live (60-86400)</FormDescription>
+              <FormMessage />
+            </FormItem>
+          )}
+        />
+
+        {showPriority && (
+          <FormField
+            control={form.control}
+            name="priority"
+            render={({ field }) => (
+              <FormItem>
+                <FormLabel>Priority</FormLabel>
+                <FormControl>
+                  <Input type="number" min={0} {...numberFieldProps(field)} />
+                </FormControl>
+                <FormMessage />
+              </FormItem>
+            )}
+          />
+        )}
+
+        {showSRVFields && (
+          <div className="grid grid-cols-2 gap-4">
+            <FormField
+              control={form.control}
+              name="weight"
+              render={({ field }) => (
+                <FormItem>
+                  <FormLabel>Weight</FormLabel>
+                  <FormControl>
+                    <Input type="number" min={0} {...numberFieldProps(field)} />
+                  </FormControl>
+                  <FormMessage />
+                </FormItem>
+              )}
+            />
+
+            <FormField
+              control={form.control}
+              name="port"
+              render={({ field }) => (
+                <FormItem>
+                  <FormLabel>Port</FormLabel>
+                  <FormControl>
+                    <Input type="number" min={1} max={65535} {...numberFieldProps(field)} />
+                  </FormControl>
+                  <FormMessage />
+                </FormItem>
+              )}
+            />
+          </div>
+        )}
+
+        <DialogFooter>
+          <Button
+            type="button"
+            variant="outline"
+            onClick={onCancel}
+            disabled={isLoading}
+          >
+            Cancel
+          </Button>
+          <Button type="submit" disabled={isLoading}>
+            {isLoading ? 'Saving...' : isEdit ? 'Update' : 'Create'}
+          </Button>
+        </DialogFooter>
+      </form>
+    </Form>
   );
 }

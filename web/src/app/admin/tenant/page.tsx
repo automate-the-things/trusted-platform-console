@@ -2,7 +2,7 @@
 
 import { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
-import { getUserFromToken } from "@/utils/jwt";
+import { getUserFromToken, type User } from "@/utils/jwt";
 import { getBaseUrl } from "@/utils/getBaseUrl";
 import { getCookie } from "@/utils/cookie";
 import styles from "./TenantPage.module.css";
@@ -12,6 +12,50 @@ interface TenantInfo {
   id: string;
   name?: string;
   member_count: number;
+}
+
+interface LoadedTenant {
+  info: TenantInfo | null;
+  error: string | null;
+}
+
+// Reads the signed-in user's workspace; a user without one has none to show.
+async function loadTenant(user: User): Promise<LoadedTenant> {
+  if (!user.tenantId) {
+    // No tenant - show empty state
+    return { info: null, error: null };
+  }
+  try {
+    const baseUrl = getBaseUrl();
+    const jwt = getCookie("jwt");
+
+    const response = await fetch(`${baseUrl}/api/v1/tenant`, {
+      headers: {
+        Authorization: `Bearer ${jwt}`,
+      },
+    });
+
+    if (!response.ok) {
+      throw new Error("Failed to fetch tenant information");
+    }
+
+    const data = await response.json();
+    return {
+      info: {
+        id: user.tenantId,
+        name: data.name,
+        member_count: data.member_count || 0,
+      },
+      error: null,
+    };
+  } catch (error) {
+    return {
+      // If API fails, at least show tenant ID
+      info: { id: user.tenantId, member_count: 0 },
+      error:
+        error instanceof Error ? error.message : "Failed to fetch tenant info",
+    };
+  }
 }
 
 export default function TenantPage() {
@@ -28,53 +72,13 @@ export default function TenantPage() {
       return;
     }
 
-    setIsTenantOwner(user.isTenantOwner);
-    if (user.tenantId) {
-      fetchTenantInfo(user.tenantId);
-    } else {
-      // No tenant - show empty state
-      setTenantInfo(null);
+    void loadTenant(user).then((loaded) => {
+      setIsTenantOwner(user.isTenantOwner);
+      setTenantInfo(loaded.info);
+      setError(loaded.error);
       setLoading(false);
-    }
+    });
   }, [router]);
-
-  const fetchTenantInfo = async (tenantId: string) => {
-    try {
-      const baseUrl = getBaseUrl();
-      const jwt = getCookie("jwt");
-
-      const response = await fetch(`${baseUrl}/api/v1/tenant`, {
-        headers: {
-          Authorization: `Bearer ${jwt}`,
-        },
-      });
-
-      if (!response.ok) {
-        throw new Error("Failed to fetch tenant information");
-      }
-
-      const data = await response.json();
-      setTenantInfo({
-        id: tenantId,
-        name: data.name,
-        member_count: data.member_count || 0,
-      });
-    } catch (error) {
-      setError(
-        error instanceof Error ? error.message : "Failed to fetch tenant info"
-      );
-      // If API fails, at least show tenant ID
-      const user = getUserFromToken();
-      if (user && user.tenantId) {
-        setTenantInfo({
-          id: user.tenantId,
-          member_count: 0,
-        });
-      }
-    } finally {
-      setLoading(false);
-    }
-  };
 
   const handleLogout = useLogout();
 
@@ -139,7 +143,7 @@ export default function TenantPage() {
             </div>
           )}
 
-          <div className={styles.actionCard} onClick={() => router.push("/admin/members")}>
+          <div className={styles.actionCard} style={{ cursor: "default" }}>
             <div className={styles.actionIcon}>👥</div>
             <div className={styles.actionTitle}>View Members</div>
             <div className={styles.actionDescription}>

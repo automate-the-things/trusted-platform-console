@@ -67,12 +67,12 @@ function CapabilitiesProbe() {
   return <span data-testid="capabilities-probe">{loading ? 'loading' : 'answered'}</span>;
 }
 
-async function renderTable(onRefresh: () => void, onEdit: (r: DNSRecord) => void) {
+async function renderTable(onRefresh: () => void, onEdit: (r: DNSRecord) => void, records = [record]) {
   render(
     withControlPlane(
       <>
         <CapabilitiesProbe />
-        <DNSRecordTable zoneName="example.com" records={[record]} onRefresh={onRefresh} onEdit={onEdit} />
+        <DNSRecordTable zoneName="example.com" records={records} onRefresh={onRefresh} onEdit={onEdit} />
       </>,
     ),
   );
@@ -159,6 +159,19 @@ describe('DNSRecordTable', () => {
     fireEvent.click(edit);
 
     expect(onEdit).toHaveBeenCalledWith(record);
+  });
+
+  it.each(['PTR', 'SOA'] as const)('offers Delete but not Edit for a %s record and says why', async (type) => {
+    const sent = stubControlPlane({ [CAPS_PATH]: caps() });
+    const onEdit = vi.fn();
+    await renderTable(vi.fn(), onEdit, [{ ...record, id: `${type}-www`, type }]);
+
+    openMenu();
+    expect(screen.queryByText('Edit')).toBeNull();
+    expect(screen.getByText(`${type} records cannot be edited here`)).toBeTruthy();
+    expect(menuItem('Delete').getAttribute('data-capability-enabled')).toBe('true');
+    expect(onEdit).not.toHaveBeenCalled();
+    expect(sent.some((r) => r.method === 'PUT')).toBe(false);
   });
 
   it('withholds Edit and Delete with the reason when their ops are off', async () => {

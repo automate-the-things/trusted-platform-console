@@ -70,6 +70,9 @@ export function DNSZoneTable({ zones, onRefresh }: DNSZoneTableProps) {
   );
 
   const handleDelete = (name: string) => {
+    if (!window.confirm(`Delete zone ${name}?`)) {
+      return;
+    }
     deleteMutation.mutate(name);
   };
 
@@ -118,6 +121,7 @@ export function DNSZoneTable({ zones, onRefresh }: DNSZoneTableProps) {
                       <Button
                         variant="ghost"
                         size="icon"
+                        aria-label={`Actions for ${zone.name}`}
                         disabled={deleteMutation.isLoading}
                       >
                         <MoreHorizontal className="h-4 w-4" />
@@ -134,7 +138,7 @@ export function DNSZoneTable({ zones, onRefresh }: DNSZoneTableProps) {
                       </DropdownMenuItem>
                       <DropdownMenuSeparator />
                       <DropdownMenuItem
-                        onClick={() => handleDelete(zone.name)}
+                        onSelect={() => handleDelete(zone.name)}
                         className="text-destructive"
                       >
                         <Trash2 className="mr-2 h-4 w-4" />

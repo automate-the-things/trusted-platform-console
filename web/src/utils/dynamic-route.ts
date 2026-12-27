@@ -19,6 +19,16 @@
 
 const PLACEHOLDER = "__placeholder__";
 
+// A segment with a malformed escape cannot be decoded: it is returned as it
+// stands in the address.
+function decodeSegment(segment: string): string {
+  try {
+    return decodeURIComponent(segment);
+  } catch {
+    return segment;
+  }
+}
+
 export function resolveDynamicId(
   params: Record<string, string | string[] | undefined> | null | undefined,
   pathname: string | null | undefined,
@@ -33,7 +43,7 @@ export function resolveDynamicId(
   const segments = (pathname || "").split("/").filter(Boolean);
   const idx = segments.indexOf(parentSegment);
   if (idx >= 0 && segments.length > idx + 1) {
-    const fromUrl = decodeURIComponent(segments[idx + 1]);
+    const fromUrl = decodeSegment(segments[idx + 1]);
     if (fromUrl && fromUrl !== PLACEHOLDER) {
       return fromUrl;
     }
