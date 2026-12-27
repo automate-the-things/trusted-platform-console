@@ -3,7 +3,7 @@ import {
   createTenantOwnerSession,
   createTenantMemberSession,
 } from './fixtures/auth-setup';
-import { mockTenantApi, ApiError } from './fixtures/api-mock';
+import { mockTenantApi, ApiError, errorEnvelope } from './fixtures/api-mock';
 import { STORAGE_OPS, mockCapabilities } from './fixtures/capabilities-mock';
 
 /**
@@ -423,6 +423,14 @@ export function createMockBackup(overrides: Partial<BackupMetadata> = {}): Backu
 // API Mock Functions - Aligned with SDK response types
 // ============================================================================
 
+export interface KVApiRequest {
+  method: string;
+  /** Path of the request URL, as sent (percent-encoding kept) */
+  path: string;
+  search: string;
+  body: Record<string, unknown> | null;
+}
+
 export interface KVApiMockConfig {
   initialEntries?: KeyValue[];
   fetchError?: ApiError | null;
@@ -438,6 +446,8 @@ export async function mockKVApi(
   addEntry: (entry: KeyValue) => void;
   clearEntries: () => void;
   setError: (endpoint: 'fetch' | 'put' | 'delete', error: ApiError | null) => void;
+  /** Every KV API request the page sent, in order */
+  getRequests: () => KVApiRequest[];
 }> {
   // The storage pages gate on GET /api/v1/capabilities and fail closed (#2033).
   await mockCapabilities(page, STORAGE_OPS);
@@ -449,29 +459,40 @@ export async function mockKVApi(
       deleteError: config.deleteError || null,
     },
   };
+  const requests: KVApiRequest[] = [];
+  const record = (request: Request) => {
+    const url = new URL(request.url());
+    let body: Record<string, unknown> | null = null;
+    try {
+      body = request.postDataJSON();
+    } catch {
+      body = null;
+    }
+    requests.push({ method: request.method(), path: url.pathname, search: url.search, body });
+  };
 
-  // QuicBaaS KV API routes - matches /api/v1/quicbaas/kv endpoints
-  await page.route('**/api/v1/quicbaas/kv', async (route: Route, request: Request) => {
+  // QuicBaaS KV API routes - /api/v1/quicbaas/kv with or without a query
+  // (the list request carries ?limit=100&includeValues=true)
+  await page.route(/\/api\/v1\/quicbaas\/kv(\?.*)?$/, async (route: Route, request: Request) => {
+    record(request);
     // Handle GET (list) requests
     if (request.method() === 'GET') {
       if (state.config.fetchError) {
         await route.fulfill({
           status: state.config.fetchError.status,
           contentType: 'application/json',
-          body: JSON.stringify({
-            status: { success: false, message: state.config.fetchError.error, error: { code: state.config.fetchError.errorCode || 'HTTP_' + state.config.fetchError.status, message: state.config.fetchError.error } },
-            kvs: [],
-            hasMore: false,
-            timestamp: Date.now(),
-          }),
+          body: errorEnvelope(state.config.fetchError),
         });
         return;
       }
+      // The server lists only the keys under the requested prefix
+      const prefix = new URL(request.url()).searchParams.get('prefix') || '';
+      const kvs = state.entries.filter((e) => e.key.startsWith(prefix));
       const response: KVListResponse = {
         status: { success: true, message: 'OK' },
-        kvs: state.entries,
+        kvs,
         hasMore: false,
-        totalCount: state.entries.length,
+        totalCount: kvs.length,
         timestamp: Date.now(),
       };
       await route.fulfill({
@@ -487,12 +508,7 @@ export async function mockKVApi(
         await route.fulfill({
           status: state.config.putError.status,
           contentType: 'application/json',
-          body: JSON.stringify({
-            status: { success: false, message: state.config.putError.error, error: { code: state.config.putError.errorCode || 'HTTP_' + state.config.putError.status, message: state.config.putError.error } },
-            key: '',
-            version: 0,
-            timestamp: Date.now(),
-          }),
+          body: errorEnvelope(state.config.putError),
         });
         return;
       }
@@ -552,17 +568,13 @@ export async function mockKVApi(
   // Handle DELETE requests - /api/v1/quicbaas/kv/{key}
   await page.route('**/api/v1/quicbaas/kv/**', async (route: Route) => {
     const request = route.request();
+    record(request);
     if (request.method() === 'DELETE') {
       if (state.config.deleteError) {
         await route.fulfill({
           status: state.config.deleteError.status,
           contentType: 'application/json',
-          body: JSON.stringify({
-            status: { success: false, message: state.config.deleteError.error, error: { code: state.config.deleteError.errorCode || 'HTTP_' + state.config.deleteError.status, message: state.config.deleteError.error } },
-            key: '',
-            deleted: false,
-            timestamp: Date.now(),
-          }),
+          body: errorEnvelope(state.config.deleteError),
         });
         return;
       }
@@ -608,6 +620,7 @@ export async function mockKVApi(
     getEntries: () => [...state.entries],
     addEntry: (entry: KeyValue) => state.entries.unshift(entry),
     clearEntries: () => { state.entries = []; },
+    getRequests: () => [...requests],
     setError: (endpoint, error) => {
       if (endpoint === 'fetch') state.config.fetchError = error;
       else if (endpoint === 'put') state.config.putError = error;
@@ -1433,9 +1446,20 @@ export async function mockBackupApi(
 // Test Suites
 // ============================================================================
 
-// SKIPPED: Storage pages not yet implemented in the UI
-// These tests are ready to be enabled once the storage UI components are built
-test.describe.skip('Storage - Key-Value Store', () => {
+const KV_PATH = '/api/v1/quicbaas/kv';
+
+/** The UTF-8 bytes of a text, base64 encoded: what the page must send */
+function utf8Base64(text: string): string {
+  return Buffer.from(text, 'utf8').toString('base64');
+}
+
+/** Opens the actions menu of the table row that holds the given key */
+async function openRowActions(page: Page, key: string): Promise<void> {
+  // The trigger is an icon-only button, the last button of the row.
+  await page.getByRole('row').filter({ hasText: key }).getByRole('button').last().click();
+}
+
+test.describe('Storage - Key-Value Store', () => {
   test.beforeEach(async ({ page }) => {
     await createTenantOwnerSession(page.context());
   });
@@ -1443,11 +1467,11 @@ test.describe.skip('Storage - Key-Value Store', () => {
   test.describe('KV List', () => {
     test('should display KV entries table', async ({ page }) => {
       const entries = [
-        createMockKVEntry({ key: 'config/app-settings' }),
+        createMockKVEntry({ key: 'config/app-settings', value: utf8Base64('dark-mode') }),
         createMockKVEntry({ key: 'cache/user-123' }),
       ];
 
-      await mockKVApi(page, { initialEntries: entries });
+      const mockApi = await mockKVApi(page, { initialEntries: entries });
       await mockTenantApi(page);
 
       await page.goto('/storage/kv');
@@ -1455,6 +1479,14 @@ test.describe.skip('Storage - Key-Value Store', () => {
       await expect(page.getByRole('heading', { name: /key-value store/i })).toBeVisible();
       await expect(page.getByText('config/app-settings')).toBeVisible();
       await expect(page.getByText('cache/user-123')).toBeVisible();
+      // The stored base64 is shown decoded.
+      await expect(page.getByRole('row').filter({ hasText: 'config/app-settings' })).toContainText('dark-mode');
+
+      const list = mockApi.getRequests().find((r) => r.method === 'GET' && r.path === KV_PATH);
+      expect(list).toBeDefined();
+      const params = new URLSearchParams(list!.search);
+      expect(params.get('limit')).toBe('100');
+      expect(params.get('includeValues')).toBe('true');
     });
 
     test('should display empty state when no entries', async ({ page }) => {
@@ -1474,23 +1506,31 @@ test.describe.skip('Storage - Key-Value Store', () => {
         createMockKVEntry({ key: 'config/setting-2' }),
       ];
 
-      await mockKVApi(page, { initialEntries: entries });
+      const mockApi = await mockKVApi(page, { initialEntries: entries });
       await mockTenantApi(page);
 
       await page.goto('/storage/kv');
 
       // Wait for entries to load
-      await expect(page.getByText('config/setting-1')).toBeVisible();
+      await expect(page.getByText('cache/user-1')).toBeVisible();
 
       // Enter prefix filter
       await page.fill('input[placeholder*="prefix"]', 'config/');
 
-      // Should trigger API call with prefix filter
+      // The list is fetched again with the prefix, and the server's answer is shown
+      await expect(page.getByText('cache/user-1')).toBeHidden();
       await expect(page.getByText('config/setting-1')).toBeVisible();
+      await expect(page.getByText('config/setting-2')).toBeVisible();
+      const prefixed = mockApi
+        .getRequests()
+        .filter((r) => r.method === 'GET' && r.path === KV_PATH)
+        .map((r) => new URLSearchParams(r.search).get('prefix'));
+      expect(prefixed).toContain('config/');
     });
 
     test('should show loading state', async ({ page }) => {
-      await page.route('**/api/v1/quicbaas/kv', async (route) => {
+      await mockCapabilities(page, STORAGE_OPS);
+      await page.route(/\/api\/v1\/quicbaas\/kv(\?.*)?$/, async (route) => {
         await new Promise((resolve) => setTimeout(resolve, 500));
         await route.fulfill({
           status: 200,
@@ -1507,8 +1547,9 @@ test.describe.skip('Storage - Key-Value Store', () => {
 
       await page.goto('/storage/kv');
 
-      // Table should show loading state
+      // The refresh button spins while the list loads
       await expect(page.locator('.animate-spin').first()).toBeVisible();
+      await expect(page.getByText(/no entries found/i)).toBeVisible();
     });
   });
 
@@ -1542,15 +1583,21 @@ test.describe.skip('Storage - Key-Value Store', () => {
       await page.getByRole('button', { name: /save entry/i }).click();
 
       // Should show success
-      await expect(page.getByText(/entry created|saved successfully/i)).toBeVisible();
+      await expect(page.getByText('Entry created', { exact: true })).toBeVisible();
+      await expect(page.getByText('Key "test/my-key" saved successfully')).toBeVisible();
+      await expect(page.getByRole('dialog')).toBeHidden();
+      await expect(page.getByRole('row').filter({ hasText: 'test/my-key' })).toContainText('my-value');
 
-      // Verify entry was added
-      const entries = mockApi.getEntries();
-      expect(entries.length).toBe(1);
+      // The value is sent as the base64 of its UTF-8 bytes
+      const puts = mockApi.getRequests().filter((r) => r.method === 'POST');
+      expect(puts).toHaveLength(1);
+      expect(puts[0].path).toBe(KV_PATH);
+      expect(puts[0].body).toMatchObject({ key: 'test/my-key', value: utf8Base64('my-value') });
+      expect(mockApi.getEntries()).toHaveLength(1);
     });
 
     test('should validate key is required', async ({ page }) => {
-      await mockKVApi(page, { initialEntries: [] });
+      const mockApi = await mockKVApi(page, { initialEntries: [] });
       await mockTenantApi(page);
 
       await page.goto('/storage/kv');
@@ -1561,29 +1608,71 @@ test.describe.skip('Storage - Key-Value Store', () => {
       // Try to submit without key
       await page.getByRole('button', { name: /save entry/i }).click();
 
-      // Should show validation error
+      // Should show validation error, and nothing is sent
       await expect(page.getByText(/key is required/i)).toBeVisible();
+      expect(mockApi.getRequests().filter((r) => r.method === 'POST')).toHaveLength(0);
     });
 
     test('should edit existing entry', async ({ page }) => {
-      const entries = [createMockKVEntry({ key: 'test/edit-me' })];
+      const entries = [createMockKVEntry({ key: 'test/edit-me', value: utf8Base64('old-value') })];
 
-      await mockKVApi(page, { initialEntries: entries });
+      const mockApi = await mockKVApi(page, { initialEntries: entries });
       await mockTenantApi(page);
 
       await page.goto('/storage/kv');
 
-      // Open actions menu
-      await page.locator('button').filter({ hasText: /more/i }).first().click();
-
-      // Click edit
+      await openRowActions(page, 'test/edit-me');
       await page.getByRole('menuitem', { name: /edit/i }).click();
 
-      // Dialog should show edit mode
+      // Dialog should show edit mode, with the key fixed and the value decoded
       await expect(page.getByRole('heading', { name: /edit entry/i })).toBeVisible();
-
-      // Key should be disabled in edit mode
       await expect(page.locator('input#key')).toBeDisabled();
+      await expect(page.locator('input#key')).toHaveValue('test/edit-me');
+      await expect(page.locator('textarea#value')).toHaveValue('old-value');
+
+      await page.fill('textarea#value', 'new-value');
+      await page.getByRole('button', { name: /save entry/i }).click();
+
+      await expect(page.getByText('Entry updated', { exact: true })).toBeVisible();
+      await expect(page.getByRole('dialog')).toBeHidden();
+      const row = page.getByRole('row').filter({ hasText: 'test/edit-me' });
+      await expect(row).toContainText('new-value');
+      await expect(row).toContainText('v2');
+
+      const puts = mockApi.getRequests().filter((r) => r.method === 'POST');
+      expect(puts).toHaveLength(1);
+      expect(puts[0].path).toBe(KV_PATH);
+      expect(puts[0].body).toMatchObject({ key: 'test/edit-me', value: utf8Base64('new-value') });
+    });
+
+    test('should edit an entry holding non-Latin text', async ({ page }) => {
+      const oldText = 'Grüße aus Zürich – 東京';
+      const newText = 'Привет, мир — 你好 🌍';
+      const entries = [createMockKVEntry({ key: 'i18n/greeting', value: utf8Base64(oldText) })];
+
+      const mockApi = await mockKVApi(page, { initialEntries: entries });
+      await mockTenantApi(page);
+
+      await page.goto('/storage/kv');
+
+      const row = page.getByRole('row').filter({ hasText: 'i18n/greeting' });
+      await expect(row).toContainText(oldText);
+
+      await openRowActions(page, 'i18n/greeting');
+      await page.getByRole('menuitem', { name: /edit/i }).click();
+      await expect(page.locator('textarea#value')).toHaveValue(oldText);
+
+      await page.fill('textarea#value', newText);
+      await page.getByRole('button', { name: /save entry/i }).click();
+
+      await expect(page.getByText('Entry updated', { exact: true })).toBeVisible();
+      await expect(row).toContainText(newText);
+
+      const puts = mockApi.getRequests().filter((r) => r.method === 'POST');
+      expect(puts).toHaveLength(1);
+      expect(puts[0].path).toBe(KV_PATH);
+      expect(puts[0].body).toMatchObject({ key: 'i18n/greeting', value: utf8Base64(newText) });
+      expect(Buffer.from(String(puts[0].body?.value), 'base64').toString('utf8')).toBe(newText);
     });
 
     test('should delete entry with confirmation', async ({ page }) => {
@@ -1597,22 +1686,21 @@ test.describe.skip('Storage - Key-Value Store', () => {
       // Set up dialog handler
       page.on('dialog', (dialog) => dialog.accept());
 
-      // Open actions menu
-      await page.locator('button').filter({ hasText: /more/i }).first().click();
-
-      // Click delete
+      await openRowActions(page, 'test/delete-me');
       await page.getByRole('menuitem', { name: /delete/i }).click();
 
-      // Should show success
-      await expect(page.getByText(/deleted successfully/i)).toBeVisible();
+      // Should show success, and the list is fetched again without the entry
+      await expect(page.getByText('Key "test/delete-me" deleted successfully')).toBeVisible();
+      await expect(page.getByText(/no entries found/i)).toBeVisible();
 
-      // Verify entry was removed
-      const remaining = mockApi.getEntries();
-      expect(remaining.length).toBe(0);
+      const deletes = mockApi.getRequests().filter((r) => r.method === 'DELETE');
+      expect(deletes).toHaveLength(1);
+      expect(decodeURIComponent(deletes[0].path)).toBe(`${KV_PATH}/test/delete-me`);
+      expect(mockApi.getEntries()).toHaveLength(0);
     });
 
     test('should set TTL on entry', async ({ page }) => {
-      await mockKVApi(page, { initialEntries: [] });
+      const mockApi = await mockKVApi(page, { initialEntries: [] });
       await mockTenantApi(page);
 
       await page.goto('/storage/kv');
@@ -1629,7 +1717,15 @@ test.describe.skip('Storage - Key-Value Store', () => {
       await page.getByRole('button', { name: /save entry/i }).click();
 
       // Should show success
-      await expect(page.getByText(/saved successfully/i)).toBeVisible();
+      await expect(page.getByText('Key "test/expiring-key" saved successfully')).toBeVisible();
+
+      const puts = mockApi.getRequests().filter((r) => r.method === 'POST');
+      expect(puts).toHaveLength(1);
+      expect(puts[0].body).toMatchObject({
+        key: 'test/expiring-key',
+        value: utf8Base64('temp-value'),
+        ttl: 3600,
+      });
     });
 
     test('should select value type', async ({ page }) => {
@@ -1663,7 +1759,7 @@ test.describe.skip('Storage - Key-Value Store', () => {
     });
 
     test('should handle create error', async ({ page }) => {
-      await mockKVApi(page, {
+      const mockApi = await mockKVApi(page, {
         initialEntries: [],
         putError: { error: 'Key already exists', status: 409 },
       });
@@ -1677,13 +1773,52 @@ test.describe.skip('Storage - Key-Value Store', () => {
       await page.fill('textarea#value', 'value');
       await page.getByRole('button', { name: /save entry/i }).click();
 
-      await expect(page.getByText(/error saving entry/i)).toBeVisible();
+      await expect(page.getByText('Error saving entry', { exact: true })).toBeVisible();
+      await expect(page.getByText('Key already exists')).toBeVisible();
+      await expect(page.getByText('Entry created', { exact: true })).toHaveCount(0);
+      await expect(page.getByText(/saved successfully/i)).toHaveCount(0);
+      expect(mockApi.getRequests().filter((r) => r.method === 'POST')).toHaveLength(1);
+      expect(mockApi.getEntries()).toHaveLength(0);
+    });
+
+    test('should show a refused edit and keep the stored value', async ({ page }) => {
+      const oldText = 'Grüße – 東京';
+      const newText = 'Привет 🌍';
+      const entries = [createMockKVEntry({ key: 'i18n/locked', value: utf8Base64(oldText) })];
+
+      const mockApi = await mockKVApi(page, {
+        initialEntries: entries,
+        putError: { error: 'Version conflict', status: 409 },
+      });
+      await mockTenantApi(page);
+
+      await page.goto('/storage/kv');
+
+      await openRowActions(page, 'i18n/locked');
+      await page.getByRole('menuitem', { name: /edit/i }).click();
+      await page.fill('textarea#value', newText);
+      await page.getByRole('button', { name: /save entry/i }).click();
+
+      await expect(page.getByText('Error saving entry', { exact: true })).toBeVisible();
+      await expect(page.getByText('Version conflict')).toBeVisible();
+      await expect(page.getByText('Entry updated', { exact: true })).toHaveCount(0);
+      await expect(page.getByText(/saved successfully/i)).toHaveCount(0);
+
+      // The dialog stays open with the typed value, and the row is unchanged
+      await expect(page.getByRole('heading', { name: /edit entry/i })).toBeVisible();
+      await expect(page.locator('textarea#value')).toHaveValue(newText);
+      await expect(page.getByRole('button', { name: /save entry/i })).toBeEnabled();
+
+      const puts = mockApi.getRequests().filter((r) => r.method === 'POST');
+      expect(puts).toHaveLength(1);
+      expect(puts[0].body).toMatchObject({ key: 'i18n/locked', value: utf8Base64(newText) });
+      expect(mockApi.getEntries()[0].value).toBe(utf8Base64(oldText));
     });
 
     test('should handle delete error', async ({ page }) => {
       const entries = [createMockKVEntry({ key: 'test/protected-key' })];
 
-      await mockKVApi(page, {
+      const mockApi = await mockKVApi(page, {
         initialEntries: entries,
         deleteError: { error: 'Cannot delete protected key', status: 403 },
       });
@@ -1693,10 +1828,14 @@ test.describe.skip('Storage - Key-Value Store', () => {
 
       page.on('dialog', (dialog) => dialog.accept());
 
-      await page.locator('button').filter({ hasText: /more/i }).first().click();
+      await openRowActions(page, 'test/protected-key');
       await page.getByRole('menuitem', { name: /delete/i }).click();
 
-      await expect(page.getByText(/error deleting entry/i)).toBeVisible();
+      await expect(page.getByText('Error deleting entry', { exact: true })).toBeVisible();
+      await expect(page.getByText(/deleted successfully/i)).toHaveCount(0);
+      await expect(page.getByText('test/protected-key')).toBeVisible();
+      expect(mockApi.getRequests().filter((r) => r.method === 'DELETE')).toHaveLength(1);
+      expect(mockApi.getEntries()).toHaveLength(1);
     });
   });
 });
