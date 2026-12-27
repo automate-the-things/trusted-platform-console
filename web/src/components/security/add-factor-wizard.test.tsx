@@ -210,4 +210,16 @@ describe('AddFactorWizard mTLS generate', () => {
     expect(onAdded).not.toHaveBeenCalled();
     expect(step()).toBe('3');
   });
+
+  // A success with an empty body carries no certificate: the wizard says so
+  // and does not show the parser's message.
+  it('reports an empty success as no certificate', async () => {
+    stubIssue(() => Promise.resolve(new Response(null, { status: 201 })));
+    openGenerate();
+    fireEvent.click(screen.getByRole('button', { name: /Generate certificate/ }));
+
+    expect(await screen.findByText('The platform CA returned no certificate.')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Download private key' })).toBeNull();
+    expect(screen.getByRole('button', { name: /Generate certificate/ }).hasAttribute('disabled')).toBe(false);
+  });
 });

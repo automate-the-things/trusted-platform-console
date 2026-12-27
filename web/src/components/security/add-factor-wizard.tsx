@@ -296,7 +296,9 @@ function StepMTLS({
         throw new Error(body.error || `Certificate request failed: HTTP ${resp.status}`);
       }
 
-      const { cert_pem } = (await resp.json()) as { cert_pem?: string };
+      // An empty or unreadable success carries no certificate either.
+      const issued = (await resp.json().catch(() => null)) as { cert_pem?: string } | null;
+      const cert_pem = issued?.cert_pem;
       if (!cert_pem) throw new Error("The platform CA returned no certificate.");
       if (mounted.current) onGenerated(cert_pem, keyPEM);
     } catch (err) {
