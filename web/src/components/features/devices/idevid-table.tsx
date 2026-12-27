@@ -64,9 +64,11 @@ export function isExpiringSoon(expiresAt: string | undefined, now: number = Date
 interface IDevIDTableProps {
   idevids: IDevID[];
   onIDevIDChange?: () => void;
+  /** The line an empty table shows; a filtered list says that none matches. */
+  emptyMessage?: string;
 }
 
-export function IDevIDTable({ idevids, onIDevIDChange }: IDevIDTableProps) {
+export function IDevIDTable({ idevids, onIDevIDChange, emptyMessage }: IDevIDTableProps) {
   const router = useRouter();
   const { toast } = useToast();
   const idevid = useIDevID();
@@ -239,7 +241,7 @@ export function IDevIDTable({ idevids, onIDevIDChange }: IDevIDTableProps) {
           {idevids.length === 0 ? (
             <TableRow>
               <TableCell colSpan={7} className="text-center text-muted-foreground">
-                No IDevID certificates found
+                {emptyMessage ?? 'No IDevID certificates found'}
               </TableCell>
             </TableRow>
           ) : (

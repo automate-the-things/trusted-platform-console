@@ -97,6 +97,7 @@ The gate of `/devices/bmc` is `GET /bmc/{profileID:[0-9]+}/system-info`. The cal
 
 - `/devices` reads one page of 100 devices and filters it in the browser. `/devices/vtpm` reads 100 bundles.
 - Three places navigate to `/devices/profiles/<id>`: the profile list, the create-profile page and the session page. No such route exists.
+- `/devices/idevid` filters the rows it read in the browser: `GET /idevid` takes no filter, and a filter change reads nothing again.
 - `/devices/idevid/[id]` ignores the ID and reads the node's own identity. Its **Verify Chain** button calls no SDK method.
 - `createBundle` receives only the VM name, as `hostname`. The other form fields are not sent.
 - The bundle list sets every state to `active`, so **Resume** never appears.

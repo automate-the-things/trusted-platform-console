@@ -5,7 +5,7 @@
  * Display all IDevID certificates with filtering and management capabilities
  */
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import Link from 'next/link';
 import { Plus, Filter, AlertCircle, Fingerprint, KeyRound } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -26,7 +26,7 @@ import {
 } from '@/components/ui/select';
 import { Input } from '@/components/ui/input';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
-import { IDevIDTable } from '@/components/features/devices/idevid-table';
+import { IDevIDTable, expiresWithin } from '@/components/features/devices/idevid-table';
 import { IDevIDForm } from '@/components/features/devices/idevid-form';
 import { Gated } from '@/components/features/capabilities/gated';
 import { NotEnabled } from '@/components/features/capabilities/not-enabled';
@@ -66,6 +66,30 @@ function idevidsFromReply(body: unknown): IDevID[] {
   ];
 }
 
+// The server route takes no filter, so the filters apply to the rows that were
+// read. A row matches every filter that is set: the search looks in the
+// device name, subject and serial number; a status filter wants that status;
+// an expiry filter wants a certificate that has not expired and expires
+// within that many days.
+function filterIDevIDs(rows: IDevID[], filters: IDevIDFilters, now = Date.now()): IDevID[] {
+  const search = filters.search?.trim().toLowerCase();
+  return rows.filter((row) => {
+    if (filters.status && row.status !== filters.status) return false;
+    if (filters.expiringDays !== undefined && !expiresWithin(row.expiresAt, filters.expiringDays, now)) {
+      return false;
+    }
+    if (search) {
+      const fields = [row.deviceName, row.subject, row.serialNumber];
+      if (!fields.some((field) => field?.toLowerCase().includes(search))) return false;
+    }
+    return true;
+  });
+}
+
+function hasFilter(filters: IDevIDFilters): boolean {
+  return Boolean(filters.status || filters.search || filters.expiringDays !== undefined);
+}
+
 export default function IDevIDPage() {
   const { toast } = useToast();
   const idevid = useIDevID();
@@ -79,13 +103,15 @@ export default function IDevIDPage() {
   const listCap = capability('GET /api/v1/idevid');
   const listEnabled = !capsLoading && listCap.enabled;
 
-  // A new filter, or the list turning on, starts a read: loading from the
-  // render that changes them.
-  const [readFor, setReadFor] = useState({ filters, listEnabled });
-  if (readFor.filters !== filters || readFor.listEnabled !== listEnabled) {
-    setReadFor({ filters, listEnabled });
+  // The list turning on starts a read: loading from the render that changes
+  // it. A filter change does not read again: it filters the rows read.
+  const [readFor, setReadFor] = useState(listEnabled);
+  if (readFor !== listEnabled) {
+    setReadFor(listEnabled);
     if (listEnabled) setIsLoading(true);
   }
+  const shown = useMemo(() => filterIDevIDs(idevids, filters), [idevids, filters]);
+  const filtered = hasFilter(filters);
 
   // The reads set state only in their promise callbacks, once they answer.
   const readIDevIDs = () => {
@@ -138,7 +164,7 @@ export default function IDevIDPage() {
     readIDevIDs();
     fetchExpiringCertificates();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [filters, listEnabled]);
+  }, [listEnabled]);
 
   const handleSuccess = () => {
     setIsDialogOpen(false);
@@ -251,7 +277,7 @@ export default function IDevIDPage() {
               <SelectItem value="90">Expiring in 90 days</SelectItem>
             </SelectContent>
           </Select>
-          {(filters.status || filters.search || filters.expiringDays) && (
+          {filtered && (
             <Button
               variant="ghost"
               onClick={() => setFilters({})}
@@ -272,7 +298,13 @@ export default function IDevIDPage() {
           </div>
         </div>
       ) : (
-        <IDevIDTable idevids={idevids} onIDevIDChange={fetchIDevIDs} />
+        <IDevIDTable
+          idevids={shown}
+          onIDevIDChange={fetchIDevIDs}
+          emptyMessage={
+            filtered ? 'No IDevID certificate matches the filters' : undefined
+          }
+        />
       )}
     </div>
   );

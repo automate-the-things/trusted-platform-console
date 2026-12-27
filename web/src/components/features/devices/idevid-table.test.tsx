@@ -96,6 +96,14 @@ describe('IDevIDTable', () => {
     expect(screen.getByLabelText('Expiring soon')).toBeTruthy();
   });
 
+  it('shows the empty line it is given, and its own without one', () => {
+    render(<IDevIDTable idevids={[]} emptyMessage="No IDevID certificate matches the filters" />);
+    expect(screen.getByText('No IDevID certificate matches the filters')).toBeTruthy();
+    cleanup();
+    render(<IDevIDTable idevids={[]} />);
+    expect(screen.getByText('No IDevID certificates found')).toBeTruthy();
+  });
+
   it('does not mark a row far from expiry', () => {
     render(<IDevIDTable idevids={[row()]} />);
     expect(screen.queryByLabelText('Expiring soon')).toBeNull();
