@@ -295,9 +295,9 @@ export function IDevIDTable({ idevids, onIDevIDChange, emptyMessage }: IDevIDTab
                         variant="ghost"
                         size="icon"
                         disabled={loadingId === idevid.id}
+                        aria-label={`Actions for ${idevid.deviceName || idevid.serialNumber}`}
                       >
                         <MoreHorizontal className="h-4 w-4" />
-                        <span className="sr-only">Actions for {idevid.deviceName || idevid.serialNumber}</span>
                       </Button>
                     </DropdownMenuTrigger>
                     <DropdownMenuContent align="end">
