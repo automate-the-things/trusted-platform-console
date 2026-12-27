@@ -1748,14 +1748,19 @@ test.describe('Storage - Key-Value Store', () => {
 
   test.describe('KV Error States', () => {
     test('should handle fetch error', async ({ page }) => {
-      await mockKVApi(page, {
-        fetchError: { error: 'Failed to fetch entries', status: 500 },
+      // A refusal the SDK does not retry: a 5xx read is retried with backoff
+      // for about 9 s before the page sees it.
+      const mockApi = await mockKVApi(page, {
+        fetchError: { error: 'Listing keys is not allowed', status: 403 },
       });
       await mockTenantApi(page);
 
       await page.goto('/storage/kv');
 
       await expect(page.getByText(/error loading entries/i)).toBeVisible();
+      await expect(page.getByText('Listing keys is not allowed').first()).toBeVisible();
+      const lists = mockApi.getRequests().filter((r) => r.method === 'GET' && r.path === KV_PATH);
+      expect(lists).toHaveLength(1);
     });
 
     test('should handle create error', async ({ page }) => {
