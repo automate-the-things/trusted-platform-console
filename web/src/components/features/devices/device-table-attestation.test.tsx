@@ -3,7 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { DeviceReport } from 'trusted-platform-sdk';
 
-import { stubControlPlane, withControlPlane } from '@/test/control-plane-fetch';
+import { ok, stubControlPlane, withControlPlane } from '@/test/control-plane-fetch';
 import type { Answer } from '@/test/control-plane-fetch';
 import type { Device, TPMInfo } from '@/types/device';
 import { DeviceTable } from './device-table';
@@ -180,7 +180,15 @@ describe('DeviceTable Attestation column', () => {
   });
 
   it('Refresh attestation from the row menu enqueues and re-reads the fleet', async () => {
-    const sent = stubControlPlane({ 'POST /api/v1/attestation/reports/7/refresh': accepted });
+    // #14: the item follows the server's capability for the refresh op.
+    const sent = stubControlPlane({
+      'GET /api/v1/capabilities': ok({
+        capabilities: [{ op: 'POST /api/v1/attestation/reports/{device_id}/refresh', kind: 'route', enabled: true }],
+        total: 1,
+        enabled: 1,
+      }),
+      'POST /api/v1/attestation/reports/7/refresh': accepted,
+    });
     const onDeviceChange = vi.fn();
     render(
       withControlPlane(
@@ -193,6 +201,9 @@ describe('DeviceTable Attestation column', () => {
       )
     );
 
+    await waitFor(() =>
+      expect(screen.getByRole('menuitem', { name: 'Refresh attestation' }).getAttribute('aria-disabled')).not.toBe('true')
+    );
     await act(async () => {
       fireEvent.click(screen.getByRole('menuitem', { name: 'Refresh attestation' }));
     });
