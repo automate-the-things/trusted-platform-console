@@ -187,6 +187,24 @@ describe('DeviceLookupPage', () => {
     expect(sent.some((r) => r.method === 'GET' && r.path === '/api/v1/device/profiles/find-config')).toBe(true);
   });
 
+  it('keeps the serial search usable when only the profile search is offered, and sends only that read', async () => {
+    const sent = stubControlPlane({
+      [CAPS_PATH]: caps([DEVICE_SERIAL]),
+      ['GET /api/v1/devices/serial/SN1']: ok(device),
+      ['GET /api/v1/device/profiles/serial/SN1']: ok(profile),
+    });
+    renderPage();
+
+    fireEvent.change(inputOf('Serial number'), { target: { value: 'SN1' } });
+    await waitEnabled('Find by serial');
+    expect((screen.getByRole('button', { name: 'Find by serial' }) as HTMLButtonElement).disabled).toBe(false);
+    await click('Find by serial');
+
+    expect((await screen.findByTestId('serial-profile-name')).textContent).toBe('worker-profile');
+    expect(sent.some((r) => r.path === '/api/v1/device/profiles/serial/SN1')).toBe(true);
+    expect(sent.some((r) => r.path === '/api/v1/devices/serial/SN1')).toBe(false);
+  });
+
   it('withholds the controls and reads the server does not offer', async () => {
     const sent = stubControlPlane({
       [CAPS_PATH]: caps(OPS),
