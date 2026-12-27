@@ -2,7 +2,7 @@
 // it fetches; Renew follows POST /api/v1/idevid/generate and DELETE
 // /api/v1/idevid, Revoke DELETE /api/v1/idevid/certificate and Download
 // GET /api/v1/idevid/certificate. Verify Chain requests no route.
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const caps = vi.hoisted(() => ({ capability: vi.fn(), loading: false }));
@@ -97,6 +97,7 @@ describe('IDevIDDetailPage capability gate', () => {
     caps.capability.mockReset();
     caps.capability.mockImplementation(() => ({ enabled: true }));
     for (const fn of Object.values(service)) fn.mockReset();
+    toast.mockReset();
     service.getIDevIDInfo.mockResolvedValue({ data: detail });
     vi.spyOn(window, 'confirm').mockReturnValue(true);
   });
@@ -223,5 +224,70 @@ describe('IDevIDDetailPage capability gate', () => {
       expect(b.disabled).toBe(false);
       expect(b.hasAttribute('title')).toBe(false);
     }
+  });
+
+  const done = { success: true, data: { status: { success: true, message: 'ok' } } };
+
+  it('reports a renew the generate step refuses as a failure', async () => {
+    service.deleteIDevID.mockResolvedValue(done);
+    service.generateIDevID.mockResolvedValue({ success: false, error: { message: 'generate refused' } });
+    await renderLoaded();
+    fireEvent.click(button('Renew'));
+    await waitFor(() =>
+      expect(toast).toHaveBeenCalledWith(
+        expect.objectContaining({ variant: 'destructive', description: 'generate refused' }),
+      ),
+    );
+    expect(toast).not.toHaveBeenCalledWith(expect.objectContaining({ title: 'Success' }));
+  });
+
+  it('reports a renew the delete step refuses as a failure and generates nothing', async () => {
+    service.deleteIDevID.mockResolvedValue({ success: false, error: { message: 'delete refused' } });
+    await renderLoaded();
+    fireEvent.click(button('Renew'));
+    await waitFor(() =>
+      expect(toast).toHaveBeenCalledWith(
+        expect.objectContaining({ variant: 'destructive', description: 'delete refused' }),
+      ),
+    );
+    expect(service.generateIDevID).not.toHaveBeenCalled();
+  });
+
+  it('reports a renew as done only when both steps succeed', async () => {
+    service.deleteIDevID.mockResolvedValue(done);
+    service.generateIDevID.mockResolvedValue(done);
+    await renderLoaded();
+    fireEvent.click(button('Renew'));
+    await waitFor(() =>
+      expect(toast).toHaveBeenCalledWith(
+        expect.objectContaining({ title: 'Success', description: 'Certificate renewed successfully' }),
+      ),
+    );
+  });
+
+  it('reports a revoke the server refuses as a failure', async () => {
+    service.deleteIDevIDCertificate.mockResolvedValue({
+      success: true,
+      data: { status: { success: false, message: 'no certificate installed' } },
+    });
+    await renderLoaded();
+    fireEvent.click(button('Revoke'));
+    await waitFor(() =>
+      expect(toast).toHaveBeenCalledWith(
+        expect.objectContaining({ variant: 'destructive', description: 'no certificate installed' }),
+      ),
+    );
+    expect(toast).not.toHaveBeenCalledWith(expect.objectContaining({ title: 'Success' }));
+  });
+
+  it('reports a revoke as done when the server succeeds', async () => {
+    service.deleteIDevIDCertificate.mockResolvedValue(done);
+    await renderLoaded();
+    fireEvent.click(button('Revoke'));
+    await waitFor(() =>
+      expect(toast).toHaveBeenCalledWith(
+        expect.objectContaining({ title: 'Success', description: 'Certificate revoked successfully' }),
+      ),
+    );
   });
 });

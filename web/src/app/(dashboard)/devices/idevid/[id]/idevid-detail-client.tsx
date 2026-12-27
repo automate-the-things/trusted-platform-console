@@ -45,6 +45,25 @@ function certificateStatus(expiresAt?: string): 'active' | 'expired' | undefined
   return t < Date.now() ? 'expired' : 'active';
 }
 
+// An answer the server refused: the SDK's error, or the operation status the
+// server reports as failed. Nothing for an answer that succeeded.
+interface IDevIDAnswer {
+  success?: boolean;
+  error?: { message?: string };
+  data?: { status?: { success?: boolean; message?: string; error?: { message?: string } } };
+}
+
+function refusalOf(response: IDevIDAnswer, fallback: string): Error | undefined {
+  if (response.error || response.success === false) {
+    return new Error(response.error?.message || fallback);
+  }
+  const status = response.data?.status;
+  if (!status?.success) {
+    return new Error(status?.error?.message || status?.message || fallback);
+  }
+  return undefined;
+}
+
 export default function IDevIDDetailPage() {
   const params = useParams();
   const pathname = usePathname();
@@ -91,7 +110,7 @@ export default function IDevIDDetailPage() {
         if (response.data?.keyInfo) {
           setIDevID(response.data.keyInfo);
         } else {
-          throw new Error('Failed to fetch certificate');
+          throw new Error(response.error?.message || 'Failed to fetch certificate');
         }
       })
       .catch((error: unknown) => {
@@ -120,11 +139,12 @@ export default function IDevIDDetailPage() {
 
   const renewMutation = useMutation(
     async (_: void) => {
-      const deleteResponse = await idevidService.deleteIDevID();
-      if (!deleteResponse.data?.status.success) {
-        throw new Error(deleteResponse.data?.status.message || 'Failed to delete IDevID');
-      }
-      return await idevidService.generateIDevID();
+      const deleteRefusal = refusalOf(await idevidService.deleteIDevID(), 'Failed to delete IDevID');
+      if (deleteRefusal) throw deleteRefusal;
+      const generateResponse = await idevidService.generateIDevID();
+      const generateRefusal = refusalOf(generateResponse, 'Failed to generate IDevID');
+      if (generateRefusal) throw generateRefusal;
+      return generateResponse;
     },
     {
       onSuccess: () => {
@@ -146,7 +166,10 @@ export default function IDevIDDetailPage() {
 
   const revokeMutation = useMutation(
     async (_: void) => {
-      return await idevidService.deleteIDevIDCertificate();
+      const response = await idevidService.deleteIDevIDCertificate();
+      const refusal = refusalOf(response, 'Failed to revoke certificate');
+      if (refusal) throw refusal;
+      return response;
     },
     {
       onSuccess: () => {
