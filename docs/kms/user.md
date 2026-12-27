@@ -1,6 +1,6 @@
 # Key management: user guide
 
-> **Status: NORMATIVE** · Scope: the key management pages of the web console · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: the key management pages of the web console · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
 Use these pages to create keys on the server, and to encrypt, decrypt, sign and verify small pieces of data with them.
@@ -14,7 +14,7 @@ Use these pages to create keys on the server, and to encrypt, decrypt, sign and 
 
 1. Open **Security > Key Management** (`/kms`).
 2. Choose **Generate Key**, enter a name and keep the default algorithm, AES-256. The others are RSA-2048, RSA-4096, ECDSA P-256 and ECDSA P-384.
-3. Open the key from the table.
+3. Open the key from the table with **View Details**.
 4. On the **Encrypt/Decrypt** tab, enter some text and encrypt it. Then decrypt the result to check it.
 
 ## Common tasks
@@ -45,6 +45,9 @@ Choose **Delete Key** in the key list, or **Delete** on the page of an active ke
 |---|---|
 | **Rotate** says that it is not supported | You are on the key's own page. Rotate from the list |
 | The rotation count is 0, or there is no usage history | The key's page does not read these values |
-| A key's creation time is the current time | The server sent no creation time |
+| A key's creation time is the current time | The server sent no creation time, or the zero time |
+| "Keys are not enabled on this server" on the list, or "Key details is not enabled on this server" on a key's page | The server does not offer the key list or the key read. The card gives the server's reason |
+| A key shows as disabled in the list but as active on its own page | The list treats only an enabled key as active. The key's page treats every status except disabled as active |
+| A key shows AES-256 in the list but another algorithm on its own page | The list labels an algorithm it does not know as AES-256. The key's page shows the real algorithm |
 | The page says "Key disabled successfully" after a delete | The console asked the server to delete the key, not to disable it |
 | **Key Encryption** (`/kms/encrypt`) says "Coming Soon" | That page does nothing. Open the key itself to encrypt |
