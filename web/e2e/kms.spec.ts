@@ -4,6 +4,7 @@ import {
   createTenantMemberSession,
 } from './fixtures/auth-setup';
 import { mockTenantApi, ApiError } from './fixtures/api-mock';
+import { openDetailPage } from './fixtures/static-export';
 
 /**
  * KMS (Key Management System) E2E Tests
@@ -841,7 +842,7 @@ test.describe('KMS (Key Management System)', () => {
 
       // Check if navigation happened, if not navigate directly
       if (!page.url().includes('/kms/test-key')) {
-        await page.goto('/kms/test-key');
+        await openDetailPage(page, '/kms', 'test-key');
         await page.waitForLoadState('domcontentloaded');
       }
 
@@ -877,7 +878,7 @@ test.describe('KMS (Key Management System)', () => {
       await mockKmsApi(page, { initialKeys: [key], keyMetadata: metadata });
       await mockTenantApi(page);
 
-      await page.goto('/kms/production-encryption-key');
+      await openDetailPage(page, '/kms', 'production-encryption-key');
 
       // Verify key name in header
       await expect(page.getByRole('heading', { name: /production-encryption-key/i })).toBeVisible();
@@ -893,7 +894,7 @@ test.describe('KMS (Key Management System)', () => {
       });
       await mockTenantApi(page);
 
-      await page.goto('/kms/nonexistent-key');
+      await openDetailPage(page, '/kms', 'nonexistent-key');
 
       // Should show error or not found message
       await expect(page.getByText(/key not found|error loading key/i).first()).toBeVisible();
@@ -918,7 +919,7 @@ test.describe('KMS (Key Management System)', () => {
       await mockKmsApi(page, { initialKeys: [key], keyMetadata: metadata });
       await mockTenantApi(page);
 
-      await page.goto(`/kms/${keyId}`);
+      await openDetailPage(page, '/kms', keyId);
 
       // Wait for page to load - page header shows the key name
       await expect(page.getByRole('heading', { name: /nav-test-key/i })).toBeVisible();
@@ -1081,7 +1082,7 @@ test.describe('KMS (Key Management System)', () => {
       page.on('dialog', (dialog) => dialog.accept());
 
       // Navigate to the key details page
-      await page.goto(`/kms/${keyId}`);
+      await openDetailPage(page, '/kms', keyId);
 
       // Wait for page to load - verify the key name in heading
       await expect(page.getByRole('heading', { name: new RegExp(keyId, 'i') })).toBeVisible({ timeout: 15000 });
@@ -1152,7 +1153,7 @@ test.describe('KMS (Key Management System)', () => {
       });
       await mockTenantApi(page);
 
-      await page.goto('/kms/key-1');
+      await openDetailPage(page, '/kms', 'key-1');
 
       // Should display error
       await expect(page.getByText(/error loading key/i)).toBeVisible();
@@ -1271,7 +1272,7 @@ test.describe('KMS (Key Management System)', () => {
       await mockKmsApi(page, { initialKeys: [key] });
       await mockTenantApi(page);
 
-      await page.goto('/kms/disable-from-details');
+      await openDetailPage(page, '/kms', 'disable-from-details');
 
       // Set up dialog handler for confirmation
       page.on('dialog', (dialog) => dialog.accept());
@@ -1289,7 +1290,7 @@ test.describe('KMS (Key Management System)', () => {
       await mockKmsApi(page, { initialKeys: [key] });
       await mockTenantApi(page);
 
-      await page.goto('/kms/delete-from-details');
+      await openDetailPage(page, '/kms', 'delete-from-details');
 
       // Wait for page to load
       await expect(page.getByRole('heading', { name: /delete-from-details/i })).toBeVisible();
