@@ -20,22 +20,143 @@ function unitsOn() {
   return units.trim().split(/\s+/).filter(Boolean);
 }
 
-function fileDeps(dir) {
-  const pkg = JSON.parse(readFileSync(path.join(root, dir, 'package.json'), 'utf8'));
-  const deps = { ...pkg.dependencies, ...pkg.devDependencies, ...pkg.optionalDependencies };
-  return Object.entries(deps)
-    .filter(([, spec]) => typeof spec === 'string' && spec.startsWith('file:'))
-    .map(([name, spec]) => `${name}@${spec}`);
+function tracked(...paths) {
+  return run('git', ['ls-files', '--', ...paths]).split('\n').filter(Boolean);
+}
+
+const read = (file) => readFileSync(path.join(root, file), 'utf8');
+
+// A dependency spec npm takes from the disk: file:, link: or a bare path.
+const localSpec = /^(?:file|link|portal):|^(?:\.{1,2}|~)?\//;
+
+// The local specs of a package.json, or of one entry of a lock file.
+function localDeps(pkg) {
+  const found = [];
+  const walk = (specs) => {
+    for (const [name, spec] of Object.entries(specs ?? {})) {
+      if (spec && typeof spec === 'object') walk(spec);
+      else if (typeof spec === 'string' && localSpec.test(spec)) found.push(`${name}@${spec}`);
+    }
+  };
+  for (const kind of ['dependencies', 'devDependencies', 'optionalDependencies', 'peerDependencies', 'overrides']) {
+    walk(pkg[kind]);
+  }
+  return found;
+}
+
+// The packages a lock file takes from the disk.
+function localLocked(lock) {
+  return Object.entries(lock.packages ?? {}).flatMap(([at, entry]) => {
+    const found = localDeps(entry);
+    if (at !== '' && !at.startsWith('node_modules/')) found.push(at);
+    if (entry.link || (entry.resolved && !/^https?:/.test(entry.resolved))) found.push(`${at} -> ${entry.resolved}`);
+    return found;
+  });
+}
+
+// The repository paths a relative path from the directory `from` names
+// outside the unit `dir`; none when it stays inside the unit.
+function outside(dir, from, relative) {
+  const target = path.posix.join(from, relative);
+  return target === dir || target.startsWith(`${dir}/`) ? [] : [target];
+}
+
+// The paths outside the unit that a configuration file at the unit's root
+// names, in a string or in the arguments of path.join and path.resolve, and
+// that the repository does not hold. Comments do not count.
+function missingConfigPaths(dir, text) {
+  const literal = /\/\*[\s\S]*?\*\/|\/\/[^\n]*|(['"`])((?:\\.|(?!\1)[^\\])*)\1/g;
+  const code = text.replace(literal, (m, quote) => (quote ? m : ''));
+  const strings = (s) => [...s.matchAll(literal)].map((m) => m[2]);
+  const joined = [...code.matchAll(/\b(?:join|resolve)\(([^()]*)\)/g)]
+    .map((m) => path.posix.join(...strings(m[1])));
+  const named = [...strings(code), ...joined].filter((p) => /^\.{1,2}(?:\/|$)/.test(p));
+  return [...new Set(named.flatMap((p) => outside(dir, dir, p)))]
+    .filter((p) => p.startsWith('..') || tracked(p).length === 0);
+}
+
+// The imports of a source file that leave the unit.
+function importsOutside(dir, file, text) {
+  const specifier = /(?:\b(?:from|import|require)|\.(?:mock|doMock|unmock|importActual|importMock))\s*\(?\s*(['"`])([^'"`\n]+)\1/g;
+  return [...text.matchAll(specifier)].map((m) => m[2]).flatMap((spec) => {
+    if (/^(?:file:|\/)/.test(spec)) return [spec];
+    return /^\.{1,2}(?:\/|$)/.test(spec) ? outside(dir, path.posix.dirname(file), spec) : [];
+  });
 }
 
 test('the Makefile builds at least one unit', () => {
   assert.notDeepEqual(unitsOn(), []);
 });
 
-test('no unit that runs has a file: dependency (gui-projects.md §3)', () => {
+test('no unit that runs has a dependency on a local path (gui-projects.md §3)', () => {
   for (const dir of unitsOn()) {
-    assert.deepEqual(fileDeps(dir), [], `${dir}/package.json`);
+    assert.deepEqual(localDeps(JSON.parse(read(`${dir}/package.json`))), [], `${dir}/package.json`);
+    assert.deepEqual(localLocked(JSON.parse(read(`${dir}/package-lock.json`))), [], `${dir}/package-lock.json`);
   }
+});
+
+test('no build or test configuration names a path the repository does not hold', () => {
+  for (const dir of unitsOn()) {
+    const configs = tracked(dir).filter((f) => path.posix.dirname(f) === dir
+      && /^(?:.*\.config\.[cm]?[jt]s|tsconfig.*\.json)$/.test(path.posix.basename(f)));
+    assert.notDeepEqual(configs, [], dir);
+    for (const f of configs) assert.deepEqual(missingConfigPaths(dir, read(f)), [], f);
+  }
+});
+
+test('no source file imports from outside its unit', () => {
+  for (const dir of unitsOn()) {
+    const sources = tracked(dir).filter((f) => /\.(?:[cm]?[jt]sx?|svelte|css)$/.test(f));
+    assert.notDeepEqual(sources, [], dir);
+    for (const f of sources) assert.deepEqual(importsOutside(dir, f, read(f)), [], f);
+  }
+});
+
+// One fixture per kind of path: each check above must report it.
+test('the checks report each kind of local path', async (t) => {
+  const sdk = 'trusted-platform-sdk';
+  const url = 'https://github.com/o/r/releases/download/v1.0.0/sdk-1.0.0.tgz';
+  for (const spec of ['file:../sdk/javascript', 'link:../sdk/javascript', '../sdk/javascript', './sdk', '/opt/sdk', '~/sdk']) {
+    await t.test(`package.json: ${spec}`, () => {
+      assert.deepEqual(localDeps({ dependencies: { [sdk]: spec } }), [`${sdk}@${spec}`]);
+      assert.deepEqual(localDeps({ overrides: { a: { [sdk]: spec } } }), [`${sdk}@${spec}`]);
+    });
+  }
+  await t.test('package-lock.json: the root entry', () => {
+    assert.deepEqual(localLocked({ packages: { '': { dependencies: { [sdk]: 'file:../sdk/javascript' } } } }),
+      [`${sdk}@file:../sdk/javascript`]);
+  });
+  await t.test('package-lock.json: a linked package', () => {
+    assert.deepEqual(localLocked({ packages: { [`node_modules/${sdk}`]: { resolved: '../sdk/javascript', link: true } } }),
+      [`node_modules/${sdk} -> ../sdk/javascript`]);
+  });
+  await t.test('package-lock.json: a package outside node_modules', () => {
+    assert.deepEqual(localLocked({ packages: { '../sdk/javascript': { version: '0.1.0' } } }), ['../sdk/javascript']);
+  });
+  await t.test('next.config.mjs: an alias', () => {
+    assert.deepEqual(missingConfigPaths('web', 'const sdkPath = path.resolve(__dirname, "../sdk/javascript");'),
+      ['sdk/javascript']);
+  });
+  await t.test('vitest.config.ts: an alias in path segments', () => {
+    assert.deepEqual(missingConfigPaths('web', "alias: { sdk: path.resolve(__dirname, '..', 'sdk', 'javascript') }"),
+      ['sdk/javascript']);
+  });
+  await t.test('a configuration path outside the repository', () => {
+    assert.deepEqual(missingConfigPaths('web', "testDir: '../../go-trusted-platform/web'"), ['../go-trusted-platform/web']);
+  });
+  for (const code of ["import { a } from '../../sdk/javascript/src';", "import '../../sdk/javascript/src';",
+    "await import('../../sdk/javascript/src');", "vi.mock('../../sdk/javascript/src');"]) {
+    await t.test(`a source import: ${code}`, () => {
+      assert.deepEqual(importsOutside('web', 'web/src/a.ts', code), ['sdk/javascript/src']);
+    });
+  }
+  await t.test('what is allowed is not reported', () => {
+    const pinned = { dependencies: { [sdk]: url, a: '^1.0.0' }, overrides: { [sdk]: `$${sdk}` } };
+    assert.deepEqual(localDeps(pinned), []);
+    assert.deepEqual(localLocked({ packages: { '': pinned, [`node_modules/${sdk}`]: { resolved: url } } }), []);
+    assert.deepEqual(missingConfigPaths('web', "// '../sdk/javascript'\na: './src', b: '../test/integration/web'"), []);
+    assert.deepEqual(importsOutside('web', 'web/src/a/b.ts', "import x from '../c'; import y from '@/d';"), []);
+  });
 });
 
 // .gitignore is the one list of build output; these are paths the units and
@@ -45,6 +166,7 @@ const buildOutput = [
   'cmd/platformctl/frontend/dist/index.html',
   'web/.next/x',
   'web/out/index.html',
+  'web/dist/index.html',
   'playwright-report/index.html',
   'test-results/x',
   'build/trusted-platform-console-desktop-0.0.0.tar.gz',
@@ -59,6 +181,6 @@ test('.gitignore covers the build output', () => {
 });
 
 test('no build output is committed', () => {
-  const tracked = run('git', ['ls-files', '-ci', '--exclude-standard']).split('\n').filter(Boolean);
-  assert.deepEqual(tracked, []);
+  const committed = run('git', ['ls-files', '-ci', '--exclude-standard']).split('\n').filter(Boolean);
+  assert.deepEqual(committed, []);
 });
