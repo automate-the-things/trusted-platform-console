@@ -1263,7 +1263,7 @@ test.describe('KMS (Key Management System)', () => {
       await createTenantOwnerSession(page.context());
     });
 
-    test('should disable key from details page', async ({ page }) => {
+    test('deletes the key from the details page after the confirmation', async ({ page }) => {
       const key = createMockKeyHandle({
         keyId: 'disable-from-details',
         status: 'ENABLED',
@@ -1273,15 +1273,25 @@ test.describe('KMS (Key Management System)', () => {
       await mockTenantApi(page);
 
       await openDetailPage(page, '/kms', 'disable-from-details');
+      await expect(page.getByRole('heading', { level: 1, name: 'disable-from-details' })).toBeVisible();
 
-      // Set up dialog handler for confirmation
-      page.on('dialog', (dialog) => dialog.accept());
+      // The page has no separate Disable: its key control is Delete, which
+      // asks for confirmation and sends DELETE /api/v1/kms/keys/{name}.
+      await expect(page.getByRole('button', { name: 'Disable' })).toHaveCount(0);
+      const confirmations: string[] = [];
+      page.on('dialog', (dialog) => {
+        confirmations.push(dialog.message());
+        void dialog.accept();
+      });
+      const deleted = page.waitForRequest(
+        (r) => r.method() === 'DELETE' && r.url().includes('/api/v1/kms/keys/disable-from-details')
+      );
 
-      // Click disable button
-      await page.getByRole('button', { name: /disable/i }).click();
+      await page.getByRole('button', { name: 'Delete' }).click();
 
-      // Should show success message
-      await expect(page.getByText(/disabled|success/i).first()).toBeVisible();
+      await deleted;
+      expect(confirmations).toEqual(['Delete key "disable-from-details"? This cannot be undone.']);
+      await expect(page.getByText('Key deleted successfully')).toBeVisible();
     });
 
     test('should delete key from details page', async ({ page }) => {
