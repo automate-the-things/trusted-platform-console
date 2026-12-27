@@ -1,6 +1,7 @@
 // #2033: the group detail page reads the capability gate. The group is not
 // fetched when its GET op is off or the capabilities are still loading, and
-// Delete follows the DELETE op.
+// Delete follows the DELETE op. #11: the group Save follows the PUT op and
+// a 501/503 answer to it; either way it is held off with the reason.
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import GroupDetailClient from './group-detail-client';
@@ -33,7 +34,7 @@ vi.mock('@/hooks/use-capabilities', () => ({
 
 const h = vi.hoisted(() => ({
   toast: vi.fn(),
-  iam: { getGroup: vi.fn(), deleteGroup: vi.fn() },
+  iam: { getGroup: vi.fn(), deleteGroup: vi.fn(), updateGroup: vi.fn() },
 }));
 vi.mock('@/hooks', () => ({
   useIAM: () => h.iam,
@@ -61,6 +62,7 @@ vi.mock('@/hooks', () => ({
 
 const getOp = 'GET /api/v1/iam/tenants/{tenant}/groups/{id}';
 const deleteOp = 'DELETE /api/v1/iam/tenants/{tenant}/groups/{id}';
+const updateOp = 'PUT /api/v1/iam/tenants/{tenant}/groups/{id}';
 const reason = 'not-configured: iam';
 
 function offOnly(off: string) {
@@ -80,6 +82,7 @@ describe('GroupDetailClient capability gate', () => {
     caps.capability.mockImplementation(() => ({ enabled: true }));
     h.iam.getGroup.mockReset();
     h.iam.deleteGroup.mockReset();
+    h.iam.updateGroup.mockReset();
     router.push.mockReset();
     vi.spyOn(window, 'confirm').mockReturnValue(true);
   });
@@ -129,5 +132,45 @@ describe('GroupDetailClient capability gate', () => {
     const del = button('Delete');
     expect(del.disabled).toBe(false);
     expect(del.hasAttribute('title')).toBe(false);
+  });
+
+  it('A8: holds Save off with the reason and sends nothing while the update op is off', () => {
+    offOnly(updateOp);
+    render(<GroupDetailClient />);
+
+    fireEvent.change(screen.getByLabelText('Group name'), { target: { value: 'operators' } });
+    const save = button('Save');
+    expect(save.disabled).toBe(true);
+    expect(save.getAttribute('title')).toBe(reason);
+    expect(save.getAttribute('data-capability-op')).toBe(updateOp);
+    expect(screen.getByTestId('group-edit-unavailable').textContent).toContain(reason);
+
+    fireEvent.click(save);
+    fireEvent.submit(save.closest('form') as HTMLFormElement);
+    expect(h.iam.updateGroup).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [501, undefined],
+    [503, { reason: 'SERVICE_NOT_CONFIGURED' }],
+  ])('A8: a %i answer to Save holds it off with the reason', async (status, details) => {
+    h.iam.updateGroup.mockResolvedValue({
+      success: false,
+      error: { code: 'UNAVAILABLE', message: 'group update not supported', status, details },
+    });
+    render(<GroupDetailClient />);
+
+    fireEvent.change(screen.getByLabelText('Group name'), { target: { value: 'operators' } });
+    fireEvent.click(button('Save'));
+    const shown = await screen.findByTestId('group-edit-unavailable');
+    expect(shown.textContent).toContain('group update not supported');
+    expect(shown.textContent).toContain(`HTTP ${status}`);
+    const save = button('Save');
+    expect(save.disabled).toBe(true);
+    expect(save.getAttribute('data-integration-gap')).toBe('true');
+
+    fireEvent.click(save);
+    fireEvent.submit(save.closest('form') as HTMLFormElement);
+    expect(h.iam.updateGroup).toHaveBeenCalledTimes(1);
   });
 });
