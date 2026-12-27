@@ -113,7 +113,7 @@ export function useRegistry(options: UseRegistryOptions = {}): UseRegistryResult
   const [isTagsLoading, setTagsLoading] = React.useState(false);
   const [images, setImages] = React.useState<RegistryImageSummary[] | null>(null);
   const [imagesError, setImagesError] = React.useState<string | null>(null);
-  const [isImagesLoading, setImagesLoading] = React.useState(false);
+  const [isImagesLoading, setImagesLoading] = React.useState(imagesEnabled);
   const [inspection, setInspection] = React.useState<RegistryInspection | null>(null);
 
   const readImages = React.useCallback(
@@ -280,12 +280,22 @@ export function useRegistry(options: UseRegistryOptions = {}): UseRegistryResult
     };
   }, [readStatus, statusEnabled]);
 
+  // The first image read starts for each new query source: it is loading
+  // from the render that changes the source, and not loading once the
+  // images are switched off.
+  // (The source is kept in a box: useState would call a bare function.)
+  const imagesSource = imagesEnabled ? readImages : null;
+  const [loadingSource, setLoadingSource] = React.useState({ read: imagesSource });
+  if (loadingSource.read !== imagesSource) {
+    setLoadingSource({ read: imagesSource });
+    setImagesLoading(imagesSource !== null);
+  }
+
   React.useEffect(() => {
     if (!imagesEnabled) return;
     let live = true;
     const generation = ++imagesGeneration.current;
     const current = () => live && generation === imagesGeneration.current;
-    setImagesLoading(true);
     const range: RegistryImageRange = { limit: REGISTRY_IMAGE_PAGE, offset: 0 };
     lastImageQuery.current = { range };
     readImages(undefined, range)
@@ -307,7 +317,6 @@ export function useRegistry(options: UseRegistryOptions = {}): UseRegistryResult
         if (current()) setImagesLoading(false);
       });
     return () => {
-      if (current()) setImagesLoading(false);
       live = false;
     };
   }, [imagesEnabled, readImages]);
