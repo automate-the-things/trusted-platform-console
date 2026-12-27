@@ -199,6 +199,17 @@ describe('IDevIDTable refused actions', () => {
     expect(rejections).toEqual([]);
   });
 
+  it('shows the reason, not Success, when the revoke status says it failed', async () => {
+    const onChange = vi.fn();
+    service.deleteIDevIDCertificate.mockResolvedValue(refused('no certificate installed'));
+    render(<IDevIDTable idevids={[row()]} onIDevIDChange={onChange} />);
+    fireEvent.click(screen.getByText('Revoke Certificate'));
+    const shown = await toastsAfter();
+    expect(shown).toEqual([expect.objectContaining({ title: 'Error', description: 'no certificate installed' })]);
+    expect(onChange).not.toHaveBeenCalled();
+    expect(rejections).toEqual([]);
+  });
+
   it('shows Success for a renew and a revoke whose status says they succeeded', async () => {
     const onChange = vi.fn();
     service.deleteIDevID.mockResolvedValue(done);
