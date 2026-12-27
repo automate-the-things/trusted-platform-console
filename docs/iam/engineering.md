@@ -1,6 +1,6 @@
 # Identity and access: engineering
 
-> **Status: NORMATIVE** · Scope: the sign-in, account security and IAM routes, their calls and limits in `web/src` · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: the sign-in, account security and IAM routes, their calls and limits in `web/src` · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
 Administration pages are under `web/src/app/(dashboard)/iam/`; account security is `web/src/app/(dashboard)/account/security/`; sign-in is `web/src/app/auth/`. Forms and cards are in `web/src/components/features/iam/` and `web/src/components/security/`. Gating, dynamic routes and the session are common to all features: see [web/README.md](../../web/README.md). Tenant administration is in [Tenants](../tenants/engineering.md).
@@ -18,7 +18,7 @@ Gates are relative to `/api/v1/iam/tenants/{tenant}`. Where the table says "per 
 | `/iam/roles/new`, `/iam/roles/[id]` | `createRole`; `getRole`, `updateRole` | per operation |
 | `/iam/groups` | `listGroups`, `deleteGroup` | per operation |
 | `/iam/groups/new` | `createGroup` | per operation |
-| `/iam/groups/[id]` | `getGroup`, `deleteGroup` | per operation |
+| `/iam/groups/[id]` | `getGroup`, `updateGroup` (only the changed name or description; a cleared description is sent as `''`), `deleteGroup` | per operation |
 | | `addGroupMember`, `removeGroupMember` | `POST`, `DELETE /groups/{id}/members/{user}` |
 | `/iam/policies` | `listPolicies`, `deletePolicy` | per operation |
 | `/iam/policies/new` | `validatePolicy`, `createPolicy` | `POST /policies/validate`, `POST /policies` |
@@ -49,7 +49,7 @@ The factor calls are raw requests in `web/src/utils/auth-factors-api.ts` and `we
 - The console shows an application secret only after `registerApp` or `rotateAppSecret`.
 - `updatePolicy` sends only the changed fields among description, priority and labels. The policy's rules are read only.
 - `/iam/groups/[id]` shows members that the server did not return as unavailable, not as an empty list. `/iam/permissions` marks a list that failed to load.
-- A 501, or a 503 with the reason `SERVICE_NOT_CONFIGURED`, disables only the control that received it, with the server's message. This covers group members, application rename, permission check and policy validation. See `web/src/lib/backend-unavailable.ts`.
+- A 501, or a 503 with the reason `SERVICE_NOT_CONFIGURED`, disables only the control that received it, with the server's message. This covers group members, group edit, application rename, permission check and policy validation. See `web/src/lib/backend-unavailable.ts`.
 
 ## Error semantics
 
@@ -61,7 +61,7 @@ The SDK reports an HTTP refusal as a response with `success: false`; it does not
 - `/iam/users/[id]` always shows empty direct permissions and activity.
 - `/iam/roles` and `/iam/roles/[id]` show 0 users for each role. The edit form gets an empty permission catalogue, so it cannot add or remove permissions; it sends the existing ones again.
 - The lists on `/iam/groups` and `/iam/permissions` show 0 members when the server returned none.
-- `/iam/groups/[id]` has no fields to edit.
+- `/iam/groups/[id]` edits only the name and description; the group ID cannot change.
 - `/iam/policies/new` builds a policy with one rule. No page edits the rules afterwards.
 - `/iam/permissions`, `/account/security` and `/auth/login` have no navigation entry.
 
