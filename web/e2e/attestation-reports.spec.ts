@@ -397,7 +397,10 @@ test.describe('Fleet table attestation column (#428)', () => {
     await page.goto('/devices');
 
     const row = page.getByRole('row').filter({ hasText: 'No-Reporting' });
-    await expect(row.getByText('Reporting not configured')).toBeVisible();
+    // The SDK retries a 503 on a read three times with exponential backoff
+    // (1 s, 2 s, 4 s plus up to 30 % jitter, DEFAULT_RETRY_CONFIG) before the
+    // page sees the error, so the column settles after about 9 s.
+    await expect(row.getByText('Reporting not configured')).toBeVisible({ timeout: 20_000 });
     await expect(row.getByTestId('fleet-never-collected')).toHaveCount(0);
   });
 });
