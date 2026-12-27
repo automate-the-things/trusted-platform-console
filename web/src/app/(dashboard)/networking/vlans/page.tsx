@@ -175,13 +175,16 @@ export default function VLANsPage() {
       });
       return;
     }
+    if (!window.confirm(`Are you sure you want to delete VLAN ${vlan.vlanId} (${vlan.name})?`)) {
+      return;
+    }
     try {
-      await sdn.deleteVLAN(selectedBridgeId, vlan.vlanId);
+      // The SDK answers a refused delete with success: false, not a throw.
+      requireDeleted(await sdn.deleteVLAN(selectedBridgeId, vlan.vlanId));
       toast({
         title: 'VLAN Deleted',
         description: `VLAN ${vlan.vlanId} (${vlan.name}) has been deleted`,
       });
-      refetchVlans();
     } catch (err) {
       toast({
         title: 'Error deleting VLAN',
@@ -189,6 +192,8 @@ export default function VLANsPage() {
         variant: 'destructive',
       });
     }
+    // Read the list again whatever the outcome, as the bulk delete does.
+    refetchVlans();
   };
 
   const columns: ColumnDef<VLANDisplay>[] = [
