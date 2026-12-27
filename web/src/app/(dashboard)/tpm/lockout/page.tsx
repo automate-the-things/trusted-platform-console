@@ -45,7 +45,11 @@ import type { TPMCapability } from "trusted-platform-sdk";
 const findCapability = (caps: TPMCapability[] | undefined, name: string) =>
   caps?.find((c) => c.name === name);
 
-const formatSeconds = (seconds: number): string => {
+// The word the status page uses for a value the server did not send.
+const UNKNOWN = "Unknown";
+
+const formatSeconds = (seconds: number | undefined): string => {
+  if (seconds === undefined) return UNKNOWN;
   if (seconds === 0) return "0";
   if (seconds < 60) return `${seconds}s`;
   if (seconds < 3600) return `${Math.round(seconds / 60)}m`;
@@ -82,8 +86,11 @@ export default function TPMLockoutPage() {
 
   const lockout = React.useMemo(() => {
     const caps = tpmInfo?.capabilities;
-    // A value that is missing or not a number reads 0.
-    const numberOf = (name: string) => parseInt(findCapability(caps, name)?.value || "0", 10) || 0;
+    // A value that is missing or not a number is unknown, not 0.
+    const numberOf = (name: string): number | undefined => {
+      const n = parseInt(findCapability(caps, name)?.value ?? "", 10);
+      return Number.isNaN(n) ? undefined : n;
+    };
     const counter = numberOf("lockoutCounter");
     const intervalSec = numberOf("lockoutInterval");
     const recoverySec = numberOf("lockoutRecovery");
@@ -93,11 +100,17 @@ export default function TPMLockoutPage() {
       maxAuthFail,
       intervalSec,
       recoverySec,
+      // The state is known only when both the counter and the threshold
+      // were sent.
+      stateKnown: counter !== undefined && maxAuthFail !== undefined,
       // The TPM is "in lockout" when the failed-auth counter has
       // hit the configured threshold. Most TPMs let the counter
       // tick down by one every `intervalSec` of normal operation.
-      isLockedOut: maxAuthFail > 0 && counter >= maxAuthFail,
-      utilizationPct: maxAuthFail > 0 ? Math.min(100, Math.round((counter / maxAuthFail) * 100)) : 0,
+      isLockedOut: counter !== undefined && maxAuthFail !== undefined && maxAuthFail > 0 && counter >= maxAuthFail,
+      utilizationPct:
+        counter !== undefined && maxAuthFail !== undefined && maxAuthFail > 0
+          ? Math.min(100, Math.round((counter / maxAuthFail) * 100))
+          : undefined,
     };
   }, [tpmInfo]);
 
@@ -149,13 +162,18 @@ export default function TPMLockoutPage() {
                 )}
               </CardHeader>
               <CardContent>
-                <Badge variant={lockout.isLockedOut ? "destructive" : "default"} className="text-lg px-3 py-1">
-                  {lockout.isLockedOut ? "Locked Out" : "Operational"}
+                <Badge
+                  variant={lockout.isLockedOut ? "destructive" : lockout.stateKnown ? "default" : "secondary"}
+                  className="text-lg px-3 py-1"
+                >
+                  {lockout.isLockedOut ? "Locked Out" : lockout.stateKnown ? "Operational" : UNKNOWN}
                 </Badge>
                 <p className="text-xs text-muted-foreground mt-2">
                   {lockout.isLockedOut
                     ? "Failed auth threshold reached — LOCKOUT hierarchy refuses commands until recovery"
-                    : "Auth counter below failure threshold"}
+                    : lockout.stateKnown
+                      ? "Auth counter below failure threshold"
+                      : "The server did not send the auth counter or the failure threshold"}
                 </p>
               </CardContent>
             </Card>
@@ -167,11 +185,12 @@ export default function TPMLockoutPage() {
               </CardHeader>
               <CardContent>
                 <div className="text-2xl font-bold">
-                  {lockout.counter}
-                  <span className="text-base font-normal text-muted-foreground"> / {lockout.maxAuthFail}</span>
+                  {lockout.counter ?? UNKNOWN}
+                  <span className="text-base font-normal text-muted-foreground"> / {lockout.maxAuthFail ?? UNKNOWN}</span>
                 </div>
                 <p className="text-xs text-muted-foreground">
-                  Failed authorization attempts ({lockout.utilizationPct}%)
+                  Failed authorization attempts
+                  {lockout.utilizationPct !== undefined && ` (${lockout.utilizationPct}%)`}
                 </p>
               </CardContent>
             </Card>
@@ -220,8 +239,8 @@ export default function TPMLockoutPage() {
                 invoked with the lockout authorization.
               </p>
               <p>
-                On this platform the counter is currently <strong>{lockout.counter}</strong>{" "}
-                of <strong>{lockout.maxAuthFail}</strong>. Each <em>{formatSeconds(lockout.intervalSec)}</em>{" "}
+                On this platform the counter is currently <strong>{lockout.counter ?? UNKNOWN}</strong>{" "}
+                of <strong>{lockout.maxAuthFail ?? UNKNOWN}</strong>. Each <em>{formatSeconds(lockout.intervalSec)}</em>{" "}
                 of normal operation drops the counter by one. A full recovery
                 window is <strong>{formatSeconds(lockout.recoverySec)}</strong>, after
                 which the counter zeroes regardless of state.

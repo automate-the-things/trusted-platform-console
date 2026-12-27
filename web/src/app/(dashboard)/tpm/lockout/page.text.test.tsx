@@ -41,11 +41,30 @@ describe("TPMLockoutPage text", () => {
   it.each([
     ["missing", {}],
     ["not a number", { lockoutCounter: "n/a", maxAuthFail: "n/a", lockoutInterval: "n/a", lockoutRecovery: "n/a" }],
-  ])("reads 0 for a value that is %s", async (_name, values) => {
+  ])("shows Unknown, not 0, for a value that is %s", async (_name, values) => {
     serve(values as Record<string, string>);
     render(<TPMLockoutPage />);
+    expect(await screen.findByText(/^The server did not send the auth counter or the failure threshold/)).toBeTruthy();
+    const text = document.body.textContent ?? "";
+    expect(text).not.toContain("NaN");
+    // The state drawn from the values claims nothing.
+    expect(text).not.toContain("Operational");
+    expect(text).not.toContain("Auth counter below failure threshold");
+    expect(text).not.toMatch(/\(\d+%\)/);
+    expect(screen.queryAllByText(/^0\b/)).toHaveLength(0);
+    // Counter, threshold, recovery and tick interval each read Unknown.
+    expect(screen.getAllByText(/^Unknown\b/).length).toBeGreaterThanOrEqual(3);
+    expect(screen.getByText(/^\/ Unknown$/)).toBeTruthy();
+  });
+
+  it("shows Unknown only for the value that is missing", async () => {
+    serve({ lockoutCounter: "0", maxAuthFail: "32", lockoutInterval: "0" });
+    render(<TPMLockoutPage />);
     expect(await screen.findByText(/^Auth counter below failure threshold/)).toBeTruthy();
-    expect(document.body.textContent).not.toContain("NaN");
-    expect(screen.getAllByText(/^0\b/).length).toBeGreaterThan(0);
+    expect(screen.getByText("Operational")).toBeTruthy();
+    expect(document.body.textContent).toContain("(0%)");
+    // The tick interval was sent as 0; the recovery interval was not sent.
+    expect(screen.getAllByText(/^0$/).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/^Unknown$/).length).toBeGreaterThan(0);
   });
 });
