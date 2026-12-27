@@ -17,6 +17,8 @@ const kvs = [
   { key: "config/app", value: btoa('{"mode":"strict"}'), version: 3, createdAt: now, modifiedAt: now, expiresAt: now + day },
   { key: "config/motd", value: btoa("hello operator"), version: 1, createdAt: now, modifiedAt: now },
   { key: "blobs/seed", value: btoa("\x00\x01\x02\xff"), version: 2, createdAt: now, modifiedAt: now, expiresAt: now - day },
+  { key: "text/cafe", value: btoa("caf\xc3\xa9"), version: 1, createdAt: now, modifiedAt: now },
+  { key: "config/greeting", value: btoa('{"name":"Jos\xc3\xa9"}'), version: 1, createdAt: now, modifiedAt: now },
   { key: "solo", value: "not base64!", version: 1, createdAt: now, modifiedAt: now },
   { key: "config/long", value: btoa(longText), version: 1, createdAt: now, modifiedAt: now },
 ];
@@ -55,6 +57,28 @@ vi.mock("@/components/ui/dropdown-menu", async (importOriginal) => {
     DropdownMenuContent: Pass,
     DropdownMenuItem: Item,
   };
+});
+
+// The Radix select does not settle in jsdom either, so selects render as native ones.
+vi.mock("@/components/ui/select", () => {
+  const Select = ({
+    value,
+    onValueChange,
+    children,
+  }: {
+    value?: string;
+    onValueChange?: (value: string) => void;
+    children?: React.ReactNode;
+  }) => (
+    <select value={value} onChange={(e) => onValueChange?.(e.target.value)}>
+      {children}
+    </select>
+  );
+  const Pass = ({ children }: { children?: React.ReactNode }) => <>{children}</>;
+  const Item = ({ value, children }: { value: string; children?: React.ReactNode }) => (
+    <option value={value}>{children}</option>
+  );
+  return { Select, SelectTrigger: () => null, SelectValue: () => null, SelectContent: Pass, SelectItem: Item };
 });
 
 function rowFor(key: string): HTMLElement {
@@ -135,8 +159,8 @@ describe("KVStorePage", () => {
 
   it("counts namespaces, entries and entries with a TTL", async () => {
     await renderPage();
-    expect(stat("Namespaces")).toBe("3");
-    expect(stat("Total Entries")).toBe("5");
+    expect(stat("Namespaces")).toBe("4");
+    expect(stat("Total Entries")).toBe("7");
     expect(stat("With TTL")).toBe("2");
   });
 
@@ -243,19 +267,87 @@ describe("KVStorePage", () => {
     expect(screen.getByLabelText("Key")).toBeTruthy();
   });
 
-  it("reports a value btoa cannot encode and frees the Save button", async () => {
-    // btoa throws an InvalidCharacterError DOMException (code 5) for a
-    // character outside Latin-1; the hook rethrows a coded error unreported.
+  it("saves text outside Latin-1 as its UTF-8 bytes", async () => {
     await renderPage();
     fireEvent.click(screen.getByRole("button", { name: /Add Entry/ }));
     fireEvent.change(await screen.findByLabelText("Key"), { target: { value: "config/price" } });
     fireEvent.change(screen.getByLabelText("Value"), { target: { value: "5 €" } });
     fireEvent.click(screen.getByRole("button", { name: "Save Entry" }));
     await waitFor(() =>
+      expect(kv.put).toHaveBeenCalledWith({ key: "config/price", value: btoa("5 \xe2\x82\xac"), ttl: undefined }),
+    );
+  });
+
+  it("shows UTF-8 text as text and saves it unchanged when edited", async () => {
+    await renderPage();
+    const row = within(rowFor("text/cafe"));
+    expect(row.getByText("string")).toBeTruthy();
+    expect(row.getByText("café")).toBeTruthy();
+    fireEvent.click(row.getByRole("menuitem", { name: /Edit/ }));
+    const value = (await screen.findByLabelText("Value")) as HTMLTextAreaElement;
+    expect(value.value).toBe("café");
+    fireEvent.click(screen.getByRole("button", { name: "Save Entry" }));
+    await waitFor(() =>
+      expect(kv.put).toHaveBeenCalledWith(expect.objectContaining({ key: "text/cafe", value: btoa("caf\xc3\xa9") })),
+    );
+  });
+
+  it("shows a JSON value with an accent decoded and saves it unchanged when edited", async () => {
+    await renderPage();
+    const row = within(rowFor("config/greeting"));
+    expect(row.getByText("json")).toBeTruthy();
+    expect(row.getByText('{"name":"José"}')).toBeTruthy();
+    fireEvent.click(row.getByRole("menuitem", { name: /Edit/ }));
+    const value = (await screen.findByLabelText("Value")) as HTMLTextAreaElement;
+    expect(value.value).toBe('{"name":"José"}');
+    fireEvent.click(screen.getByRole("button", { name: "Save Entry" }));
+    await waitFor(() =>
+      expect(kv.put).toHaveBeenCalledWith(
+        expect.objectContaining({ key: "config/greeting", value: btoa('{"name":"Jos\xc3\xa9"}') }),
+      ),
+    );
+  });
+
+  it("edits a binary entry through its stored base64 and saves it unchanged", async () => {
+    await renderPage();
+    fireEvent.click(within(rowFor("blobs/seed")).getByRole("menuitem", { name: /Edit/ }));
+    const value = (await screen.findByLabelText("Value")) as HTMLTextAreaElement;
+    expect(value.value).toBe(btoa("\x00\x01\x02\xff"));
+    fireEvent.click(screen.getByRole("button", { name: "Save Entry" }));
+    await waitFor(() =>
+      expect(kv.put).toHaveBeenCalledWith(expect.objectContaining({ key: "blobs/seed", value: btoa("\x00\x01\x02\xff") })),
+    );
+  });
+
+  it("saves a value that is not base64 as it is listed when edited", async () => {
+    await renderPage();
+    fireEvent.click(within(rowFor("solo")).getByRole("menuitem", { name: /Edit/ }));
+    const value = (await screen.findByLabelText("Value")) as HTMLTextAreaElement;
+    expect(value.value).toBe("not base64!");
+    fireEvent.click(screen.getByRole("button", { name: "Save Entry" }));
+    await waitFor(() =>
+      expect(kv.put).toHaveBeenCalledWith(expect.objectContaining({ key: "solo", value: "not base64!" })),
+    );
+  });
+
+  it("sends a new binary entry's base64 as typed, and refuses one that is not base64", async () => {
+    await renderPage();
+    fireEvent.click(screen.getByRole("button", { name: /Add Entry/ }));
+    fireEvent.change(await screen.findByLabelText("Key"), { target: { value: "blobs/new" } });
+    fireEvent.change(within(screen.getByRole("dialog")).getByRole("combobox"), { target: { value: "binary" } });
+    const value = screen.getByLabelText("Value");
+    fireEvent.change(value, { target: { value: "not base64!" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save Entry" }));
+    await waitFor(() =>
       expect(toast).toHaveBeenCalledWith(expect.objectContaining({ title: "Error saving entry", variant: "destructive" })),
     );
     expect(kv.put).not.toHaveBeenCalled();
     expect(screen.getByRole("button", { name: "Save Entry" }).hasAttribute("disabled")).toBe(false);
+    fireEvent.change(value, { target: { value: "AAEC/w==" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save Entry" }));
+    await waitFor(() =>
+      expect(kv.put).toHaveBeenCalledWith({ key: "blobs/new", value: "AAEC/w==", ttl: undefined }),
+    );
   });
 
   it("deletes an entry only after confirmation, and reports a refusal", async () => {

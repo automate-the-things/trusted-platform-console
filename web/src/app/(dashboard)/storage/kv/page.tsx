@@ -40,6 +40,7 @@ import {
 import { useQuicBaaSKV, useApi, useMutation, useToast } from "@/hooks";
 import { Gated } from "@/components/features/capabilities/gated";
 import { useCapabilities } from "@/hooks/use-capabilities";
+import { textToBase64 } from "@/hooks/use-tpm-ops";
 import type { KeyValue } from "trusted-platform-sdk";
 import {
   Plus,
@@ -66,6 +67,28 @@ interface KVEntryUI extends KeyValue {
   valueType: "string" | "json" | "binary";
   /** Decoded value for display */
   displayValue: string;
+  /** The stored value is not base64, so it is shown and saved as it is */
+  raw: boolean;
+}
+
+// Strict UTF-8: bytes that are not UTF-8 make the value binary, and a byte
+// order mark is kept in the text so that saving the text writes it back.
+const utf8Decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+
+/**
+ * Decodes a stored base64 value as UTF-8 text. Returns null when the bytes
+ * are not UTF-8 or hold control characters other than whitespace.
+ */
+function decodeText(base64: string): string | null {
+  const binary = atob(base64);
+  const bytes = Uint8Array.from(binary, (c) => c.charCodeAt(0));
+  let text: string;
+  try {
+    text = utf8Decoder.decode(bytes);
+  } catch {
+    return null;
+  }
+  return /[\x00-\x08\x0E-\x1F\x7F-\x9F]/.test(text) ? null : text;
 }
 
 /**
@@ -76,6 +99,8 @@ interface KVFormData {
   value: string;
   valueType: "string" | "json" | "binary";
   ttl?: number;
+  /** Editing an entry whose stored value is not base64: a string is sent as typed */
+  raw?: boolean;
 }
 
 /**
@@ -141,28 +166,28 @@ export default function KVStorePage() {
       // Detect value type and decode
       let valueType: "string" | "json" | "binary" = "string";
       let displayValue = "";
+      let raw = false;
 
+      let text: string | null = null;
       try {
-        // Try to decode base64 value
-        const decoded = atob(kv.value);
-        try {
-          // Check if it's valid JSON
-          JSON.parse(decoded);
-          valueType = "json";
-          displayValue = decoded;
-        } catch {
-          // Check if it contains non-printable characters (binary)
-          const isBinary = /[\x00-\x08\x0E-\x1F\x7F-\xFF]/.test(decoded);
-          if (isBinary) {
-            valueType = "binary";
-            displayValue = `[binary: ${kv.value.length} bytes encoded]`;
-          } else {
-            displayValue = decoded;
-          }
+        text = decodeText(kv.value);
+        if (text === null) {
+          valueType = "binary";
+          displayValue = `[binary: ${kv.value.length} bytes encoded]`;
         }
       } catch {
         // Not valid base64, treat as raw string
+        raw = true;
         displayValue = kv.value;
+      }
+      if (text !== null) {
+        displayValue = text;
+        try {
+          JSON.parse(text);
+          valueType = "json";
+        } catch {
+          // Plain text
+        }
       }
 
       return {
@@ -170,6 +195,7 @@ export default function KVStorePage() {
         namespace,
         valueType,
         displayValue,
+        raw,
       };
     });
   }, [listResponse]);
@@ -183,16 +209,26 @@ export default function KVStorePage() {
   // Put mutation for creating/updating entries
   const putMutation = useMutation(
     async (data: KVFormData) => {
-      // Encode value to base64. btoa throws a DOMException with a numeric
-      // code for a character outside Latin-1, and useMutation rethrows any
-      // error carrying a code without reporting it or clearing isLoading:
-      // rethrow it as a plain Error so onError reports it.
+      // One encoding step per value type: a binary value is base64 already
+      // and is checked and sent as typed, text and JSON are sent as their
+      // UTF-8 bytes, and a string edited on an entry whose stored value is
+      // not base64 is sent as typed. atob throws a DOMException with a
+      // numeric code for a bad character, and useMutation rethrows any error
+      // carrying a code without reporting it or clearing isLoading: rethrow
+      // it as a plain Error so onError reports it.
       let encodedValue: string;
       try {
-        encodedValue = btoa(data.value);
+        if (data.valueType === "binary") {
+          atob(data.value);
+          encodedValue = data.value;
+        } else if (data.raw && data.valueType === "string") {
+          encodedValue = data.value;
+        } else {
+          encodedValue = textToBase64(data.value);
+        }
       } catch (err) {
         const reason = err instanceof Error ? err.message : String(err);
-        throw new Error(`Value cannot be base64-encoded: ${reason}`);
+        throw new Error(`Value is not valid base64: ${reason}`);
       }
       return kv.put({
         key: data.key,
@@ -295,9 +331,11 @@ export default function KVStorePage() {
     setEditingEntry(entry);
     setFormData({
       key: entry.key,
-      value: entry.displayValue,
+      // A binary row's displayValue is a placeholder: edit the stored base64.
+      value: entry.valueType === "binary" ? entry.value : entry.displayValue,
       valueType: entry.valueType,
       ttl: entry.expiresAt ? Math.floor((entry.expiresAt - Date.now()) / 1000) : undefined,
+      raw: entry.raw,
     });
     setIsCreateDialogOpen(true);
   };
