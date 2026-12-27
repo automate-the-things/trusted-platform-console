@@ -5,7 +5,7 @@ import { unwrapPayload } from './fixtures/wire';
 
 /**
  * TPM operations against the real platformd on the TPM simulator (#2069,
- * epic #1665, coverage-matrix slice 32): GetEventLog, ExtendPCR,
+ * epic #1665): GetEventLog, ExtendPCR,
  * MakeCredential, ActivateCredential and GetRandom, with GetAK filling the
  * AK name the credential flow needs; and Quote with VerifyQuote (#2068) on
  * /tpm/quote, which quotes with the platform AK.
