@@ -34,10 +34,12 @@ No feature is shipped.
 ## Next
 
 - **ca** — overview, CSR signing and certificate verify pages — [#8](../../issues/8), wiring [#15](../../issues/15) — blocked: needs an accepted plan; SDK v0.2.40-alpha has the CSR signing call, for code signing only
+- **ca** — read the CA's identity and state, initialise it, and install or remove its certificates in the host trust store — [#46](../../issues/46) — open
 - **tenants** — tenant detail and edit for platform administrators; the tenant list is done — [#9](../../issues/9), wiring [#15](../../issues/15) — blocked: needs an accepted plan; SDK v0.2.40-alpha has the barrier calls
 - **tenants** — lifecycle page for the tenant owner — [#10](../../issues/10) — open
 - **tenants** — the members page shows custom roles — [#27](../../issues/27) — blocked: [#1](../../issues/1)
 - **networking** — SDN bridge detail with port state — [#12](../../issues/12), wiring [#15](../../issues/15) — open
+- **networking** — gateway snapshots, admitted VTEPs and modes; address pools through the SDK; a missing backend shows the server's reason — [#51](../../issues/51) — open
 - **kms** — the key pages release with the web unit — [#1](../../issues/1) — open
 - **platform-operations** — the dashboard and platform pages release with the web unit — [#1](../../issues/1) — open
 - **storage** — the storage pages release with the web unit — [#1](../../issues/1) — open
