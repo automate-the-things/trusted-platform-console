@@ -57,6 +57,7 @@ import { useCapabilities } from "@/hooks/use-capabilities";
 import { Gated } from "@/components/features/capabilities/gated";
 import { checkQuoteBinding } from "trusted-platform-sdk";
 import type { QuoteResponse, VerifyQuoteResponse } from "trusted-platform-sdk";
+import { PCR_DESCRIPTIONS } from "@/lib/pcr-descriptions";
 import { errorMessage } from "@/utils/errors";
 
 // Attestation key handle the quote and verify flows use (TCG persistent range).
@@ -64,21 +65,8 @@ const AK_HANDLE = 0x81010002;
 
 const GOLDEN_PCRS = [0, 1, 4, 7, 9];
 
-const PCR_LABELS: Record<number, string> = {
-  0: "BIOS/UEFI code",
-  1: "BIOS/UEFI configuration",
-  2: "Option ROM code",
-  3: "Option ROM configuration",
-  4: "Master Boot Record",
-  5: "MBR/GPT configuration",
-  6: "Wake events",
-  7: "Secure Boot policy",
-  8: "GRUB cmdline",
-  9: "Kernel + initrd",
-  10: "IMA measurements",
-  14: "MOK",
-  23: "Platform PCR (golden)",
-};
+// The PCRs offered for a quote.
+const QUOTE_PCRS = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 14, 23];
 
 const randomHex = (bytes: number): string => {
   const buf = new Uint8Array(bytes);
@@ -242,9 +230,13 @@ export default function TPMQuotePage() {
     }
   };
 
-  const copyToClipboard = (text: string, label: string) => {
-    navigator.clipboard.writeText(text);
-    toast({ title: `${label} copied`, variant: "success" });
+  const copyToClipboard = async (text: string, label: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      toast({ title: `${label} copied`, variant: "success" });
+    } catch {
+      toast({ title: "Copy failed", description: "The browser refused access to the clipboard", variant: "destructive" });
+    }
   };
 
   return (
@@ -275,21 +267,20 @@ export default function TPMQuotePage() {
                 Defaults to golden boot-integrity set: {GOLDEN_PCRS.join(", ")}
               </p>
               <div className="grid grid-cols-2 gap-2 mt-2">
-                {Object.entries(PCR_LABELS).map(([pcr, label]) => {
-                  const idx = parseInt(pcr, 10);
+                {QUOTE_PCRS.map((pcr) => {
                   return (
                     <div key={pcr} className="flex items-center space-x-2">
                       <Checkbox
                         id={`pcr-${pcr}`}
-                        checked={selectedPCRs.includes(idx)}
-                        onCheckedChange={() => togglePCR(idx)}
+                        checked={selectedPCRs.includes(pcr)}
+                        onCheckedChange={() => togglePCR(pcr)}
                       />
                       <label
                         htmlFor={`pcr-${pcr}`}
                         className="text-sm leading-none peer-disabled:cursor-not-allowed peer-disabled:opacity-70 cursor-pointer"
                       >
                         <span className="font-medium">PCR {pcr}</span>{" "}
-                        <span className="text-muted-foreground">{label}</span>
+                        <span className="text-muted-foreground">{PCR_DESCRIPTIONS[pcr]}</span>
                       </label>
                     </div>
                   );

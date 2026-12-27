@@ -378,13 +378,17 @@ export default function TPMKeysPage() {
     }
   };
 
-  const copyToClipboard = (text: string) => {
-    navigator.clipboard.writeText(text);
-    toast({
-      title: "Copied to clipboard",
-      description: "Public key has been copied to clipboard",
-      variant: "success",
-    });
+  const copyToClipboard = async (text: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      toast({
+        title: "Copied to clipboard",
+        description: "Public key has been copied to clipboard",
+        variant: "success",
+      });
+    } catch {
+      toast({ title: "Copy failed", description: "The browser refused access to the clipboard", variant: "destructive" });
+    }
   };
 
   const keyStats = React.useMemo(() => {

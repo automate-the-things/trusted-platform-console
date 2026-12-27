@@ -144,6 +144,26 @@ describe('invitations page', () => {
     });
 
     expect(writeText).toHaveBeenCalledWith(`${window.location.origin}/auth/webauthn?invitation=tok-1`);
+    expect(await screen.findByText('Invitation link copied to clipboard!')).toBeTruthy();
+  });
+
+  // #13: the page says "copied" only when the clipboard took the link.
+  it('reports an invitation link that the clipboard refuses', async () => {
+    const writeText = vi.fn(async () => {
+      throw new Error('denied');
+    });
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+    stubControlPlane(routes());
+    render(<InvitationsPage />);
+    await screen.findByText('a@example.com');
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Copy Link' }));
+    });
+
+    expect(writeText).toHaveBeenCalledTimes(1);
+    expect(await screen.findByText('The invitation link was not copied: the browser refused access to the clipboard')).toBeTruthy();
+    expect(screen.queryByText('Invitation link copied to clipboard!')).toBeNull();
   });
 });
 
