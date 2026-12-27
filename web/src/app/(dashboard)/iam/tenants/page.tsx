@@ -189,7 +189,26 @@ export default function TenantsPage() {
         <Alert variant="destructive">
           <AlertCircle className="h-4 w-4" />
           <AlertTitle>Error Loading Tenants</AlertTitle>
-          <AlertDescription>{failureMessage(error)}</AlertDescription>
+          <AlertDescription>
+            {failureMessage(error)}
+            {/* A failed page keeps the pager's way out: read it again, or go
+                back to the page before it. */}
+            <div className="mt-3 flex gap-2">
+              {offset > 0 && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={isFetching}
+                  onClick={() => setOffset(Math.max(0, offset - TENANT_PAGE_SIZE))}
+                >
+                  Previous
+                </Button>
+              )}
+              <Button variant="outline" size="sm" disabled={isFetching} onClick={() => refetch()}>
+                Retry
+              </Button>
+            </div>
+          </AlertDescription>
         </Alert>
       ) : (
         <Card>

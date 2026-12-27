@@ -33,15 +33,35 @@ vi.mock('@/hooks', async () => {
   useToast: () => ({ toast: h.toast }),
   useApi: (fetcher: () => Promise<unknown>, deps: unknown[], opts?: { enabled?: boolean }) => {
     const [live, setLive] = React.useState<unknown>(undefined);
+    // A refused read keeps the last page and sets the error, as useApi does;
+    // refetch reads again.
+    const [liveError, setLiveError] = React.useState<unknown>(null);
+    const [reads, setReads] = React.useState(0);
     React.useEffect(() => {
       if (opts?.enabled !== false && h.live) {
-        void fetcher().then((r) => setLive((r as { data?: unknown }).data));
+        void fetcher().then((r) => {
+          const res = r as { success?: boolean; data?: unknown; error?: unknown };
+          if (res.success === false) {
+            setLiveError(res.error);
+          } else {
+            setLiveError(null);
+            setLive(res.data);
+          }
+        });
       }
       // Refetches when the deps change, as useApi does.
       // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, deps);
+    }, [...deps, reads]);
     if (h.live) {
-      return { data: live, isLoading: live === undefined, error: null, refetch: h.refetch };
+      return {
+        data: live,
+        isLoading: live === undefined && liveError === null,
+        error: liveError,
+        refetch: () => {
+          h.refetch();
+          setReads((n) => n + 1);
+        },
+      };
     }
     if (opts?.enabled !== false) {
       fetcher();
@@ -260,5 +280,44 @@ describe('TenantsPage', () => {
     expect(screen.getByText(/^51–53/)).toBeTruthy();
     expect((screen.getByRole('button', { name: 'Delete tenant t52' }) as HTMLButtonElement).disabled).toBe(false);
     expect((screen.getByRole('button', { name: 'Previous' }) as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it('offers Previous and Retry when a page fails to load, and both work', async () => {
+    h.live = true;
+    const all = Array.from({ length: 53 }, (_, i) => ({ id: `t${String(i).padStart(2, '0')}`, name: '', createdAt: '', updatedAt: '' }));
+    let failSecond = true;
+    h.iam.listTenants.mockImplementation((req?: { pageSize?: number; offset?: number }) => {
+      const offset = req?.offset ?? 0;
+      if (offset === 50 && failSecond) {
+        return Promise.resolve({ success: false, error: { code: 'UNAVAILABLE', message: 'page read failed', status: 503 } });
+      }
+      return Promise.resolve({
+        success: true,
+        data: { tenants: all.slice(offset, offset + 50), total: all.length, timestamp: '' },
+      });
+    });
+    render(<TenantsPage />);
+    expect(await screen.findByText('t00')).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }));
+    expect(await screen.findByText('Error Loading Tenants')).toBeTruthy();
+    expect(screen.getByText(/page read failed/)).toBeTruthy();
+
+    // Retry reads the failed page again.
+    failSecond = false;
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(await screen.findByText('t52')).toBeTruthy();
+    expect(h.iam.listTenants).toHaveBeenLastCalledWith(expect.objectContaining({ offset: 50 }));
+
+    // Previous after a failed page goes back to the page before it.
+    failSecond = true;
+    fireEvent.click(screen.getByRole('button', { name: 'Previous' }));
+    expect(await screen.findByText('t00')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }));
+    expect(await screen.findByText('Error Loading Tenants')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Previous' }));
+    expect(await screen.findByText('t00')).toBeTruthy();
+    expect(screen.queryByText('Error Loading Tenants')).toBeNull();
+    expect(h.iam.listTenants).toHaveBeenLastCalledWith(expect.objectContaining({ offset: 0 }));
   });
 });
