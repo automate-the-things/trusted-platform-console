@@ -336,6 +336,7 @@ export default function ServicesPage() {
             <DataTable
               columns={columns}
               data={services}
+              getRowId={(service) => service.id}
               searchKey="displayName"
               searchPlaceholder="Search services..."
               filterableColumns={[

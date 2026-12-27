@@ -208,7 +208,9 @@ export default function EventLogsPage() {
       if (manifest.host?.pcrs) {
         manifest.host.pcrs.forEach((pcr, idx) => {
           logs.push({
-            id: `${manifest.id}-host-pcr-${pcr.index}`,
+            // One row per manifest, device and PCR bank: a PCR index can be
+            // reported in more than one bank, and a VM's ID can be any string.
+            id: JSON.stringify([manifest.id, 'host', pcr.algorithm, pcr.index]),
             deviceId: manifest.hostId,
             deviceName: manifest.hostId,
             pcrIndex: pcr.index,
@@ -227,7 +229,7 @@ export default function EventLogsPage() {
       manifest.vms?.forEach((vm) => {
         vm.pcrs?.forEach((pcr) => {
           logs.push({
-            id: `${manifest.id}-${vm.vmId}-pcr-${pcr.index}`,
+            id: JSON.stringify([manifest.id, 'vm', vm.vmId, pcr.algorithm, pcr.index]),
             deviceId: vm.vmId,
             deviceName: `VM: ${vm.vmId}`,
             pcrIndex: pcr.index,
@@ -427,6 +429,7 @@ export default function EventLogsPage() {
           <DataTable
             columns={columns}
             data={eventLogs}
+            getRowId={(log) => log.id}
             searchKey="deviceName"
             searchPlaceholder="Search by device name..."
             filterableColumns={[

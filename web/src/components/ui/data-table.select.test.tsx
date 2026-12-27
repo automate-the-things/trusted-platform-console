@@ -20,7 +20,14 @@ describe('DataTable select column', () => {
 
   it('selects the row without calling onRowClick', () => {
     const onRowClick = vi.fn();
-    render(<DataTable columns={columns} data={[{ name: 'one' }, { name: 'two' }]} onRowClick={onRowClick} />);
+    render(
+      <DataTable
+        columns={columns}
+        data={[{ name: 'one' }, { name: 'two' }]}
+        getRowId={(row) => row.name}
+        onRowClick={onRowClick}
+      />
+    );
 
     const boxes = screen.getAllByRole('checkbox', { name: 'Select row' });
     fireEvent.click(boxes[0]);
@@ -87,29 +94,10 @@ describe('DataTable select column', () => {
     expect(screen.getByRole('button', { name: 'Delete selected (1)' })).toBeTruthy();
   });
 
-  it('without getRowId: a refetch that drops the selected row clears the selection', () => {
+  it('a new array holding the same rows keeps the selection', () => {
     const props = {
       columns,
-      bulkActions: [{ label: 'Delete selected', onClick: vi.fn() }],
-    };
-    const a = { name: 'a' };
-    const b = { name: 'b' };
-    const { rerender } = render(<DataTable {...props} data={[a, b]} />);
-
-    fireEvent.click(screen.getAllByRole('checkbox', { name: 'Select row' })[0]);
-    expect(screen.getByRole('button', { name: 'Delete selected (1)' })).toBeTruthy();
-
-    // 'a' was deleted: 'b' now sits at index 0, where the selection was.
-    rerender(<DataTable {...props} data={[b]} />);
-
-    const [survivor] = screen.getAllByRole('checkbox', { name: 'Select row' });
-    expect(survivor.getAttribute('data-state')).toBe('unchecked');
-    expect(screen.queryByRole('button', { name: /Delete selected/ })).toBeNull();
-  });
-
-  it('without getRowId: a new array holding the same rows keeps the selection', () => {
-    const props = {
-      columns,
+      getRowId: (row: Item) => row.name,
       bulkActions: [{ label: 'Delete selected', onClick: vi.fn() }],
     };
     const a = { name: 'a' };
@@ -120,5 +108,13 @@ describe('DataTable select column', () => {
     rerender(<DataTable {...props} data={[a, b]} />);
 
     expect(screen.getByRole('button', { name: 'Delete selected (1)' })).toBeTruthy();
+  });
+
+  it('demands a row ID: a table without getRowId does not type-check', () => {
+    // Keying the selection by array index hands a removed row's selection to
+    // the row that moves into its place, so the prop is required.
+    // @ts-expect-error getRowId is required
+    const element = <DataTable columns={columns} data={[{ name: 'one' }]} />;
+    expect(element).toBeTruthy();
   });
 });

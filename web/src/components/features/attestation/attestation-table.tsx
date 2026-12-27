@@ -164,6 +164,7 @@ export function AttestationTable({
       <DataTable
         columns={columns}
         data={attestations}
+        getRowId={(attestation) => attestation.id}
         searchKey="deviceName"
         searchPlaceholder="Search by device name..."
         filterableColumns={filterableColumns}

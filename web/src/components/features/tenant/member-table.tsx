@@ -168,6 +168,7 @@ export function MemberTable({
     <DataTable
       columns={columns}
       data={members}
+      getRowId={(member) => member.id}
       searchKey="user"
       searchPlaceholder="Search members..."
     />

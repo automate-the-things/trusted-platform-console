@@ -751,6 +751,7 @@ export default function ZonesPage() {
           <DataTable
             columns={columns}
             data={zones}
+            getRowId={(zone) => zone.name}
             loading={loading}
             searchKey="name"
             searchPlaceholder="Search zones..."

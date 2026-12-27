@@ -60,6 +60,8 @@ export interface DataTableConfig<TData, TValue = unknown> {
   pageSize?: number
   pageSizeOptions?: number[]
   onRowClick?: (row: TData) => void
+  /** A stable row ID, unique within the table; the selection is keyed by it. */
+  getRowId: (row: TData, index: number) => string
   bulkActions?: BulkAction<TData>[]
   loading?: boolean
   emptyState?: React.ReactNode
