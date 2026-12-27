@@ -59,6 +59,18 @@ afterEach(() => {
   cleanup();
 });
 
+describe("TPMKeysPage row menu", () => {
+  it("names each row's menu button with its key", async () => {
+    tpm.getSRK.mockImplementation(async (req?: { handle?: number }) =>
+      req?.handle ? { data: null } : { success: true, data: { publicKey: "srk", algorithm: "RSA-2048", handle: 0x81000001 } },
+    );
+    render(<TPMKeysPage />);
+
+    expect(await screen.findByRole("button", { name: "Actions for Endorsement Key" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Actions for Storage Root Key (SSRK)" })).toBeTruthy();
+  });
+});
+
 describe("TPMKeysPage copy", () => {
   it("says that a copy worked", async () => {
     writeText.mockResolvedValue(undefined);
