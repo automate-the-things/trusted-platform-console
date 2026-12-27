@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ReactNode } from "react";
 
@@ -208,6 +208,70 @@ describe("VLANsPage", () => {
         }),
       );
       expect(toast).not.toHaveBeenCalledWith(expect.objectContaining({ title: "VLANs Deleted" }));
+      await waitFor(() => expect(sdn.listVLANs.mock.calls.length).toBeGreaterThan(reads));
+    });
+  });
+
+  describe("single delete", () => {
+    const vlans = [
+      { id: "v1", config: { vlanId: 1, name: "default", bridgeId: "br-int", ports: [] } },
+      { id: "v100", config: { vlanId: 100, name: "prod-data", bridgeId: "br-int", ports: [] } },
+    ];
+
+    async function deleteRow(id: string): Promise<number> {
+      withVLANs(vlans);
+      render(<VLANsPage />);
+      const row = await screen.findByTestId(`row-${id}`);
+      const reads = sdn.listVLANs.mock.calls.length;
+      fireEvent.click(within(row).getByText("Delete"));
+      return reads;
+    }
+
+    it("asks first and sends nothing when cancelled", async () => {
+      const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+      const reads = await deleteRow("v100");
+
+      expect(confirm).toHaveBeenCalledWith("Are you sure you want to delete VLAN 100 (prod-data)?");
+      await Promise.resolve();
+      expect(sdn.deleteVLAN).not.toHaveBeenCalled();
+      expect(toast).not.toHaveBeenCalled();
+      expect(sdn.listVLANs.mock.calls.length).toBe(reads);
+    });
+
+    it("refuses the default VLAN before asking", async () => {
+      const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+      await deleteRow("v1");
+
+      expect(toast).toHaveBeenCalledWith({
+        title: "Cannot Delete",
+        description: "Default VLAN cannot be deleted",
+        variant: "destructive",
+      });
+      expect(confirm).not.toHaveBeenCalled();
+      expect(sdn.deleteVLAN).not.toHaveBeenCalled();
+    });
+
+    it("deletes the VLAN once confirmed and reads the list again", async () => {
+      vi.spyOn(window, "confirm").mockReturnValue(true);
+      sdn.deleteVLAN.mockResolvedValue({});
+      const reads = await deleteRow("v100");
+
+      await waitFor(() =>
+        expect(toast).toHaveBeenCalledWith({ title: "VLAN Deleted", description: "VLAN 100 (prod-data) has been deleted" }),
+      );
+      expect(sdn.deleteVLAN.mock.calls).toEqual([["br-int", 100]]);
+      await waitFor(() => expect(sdn.listVLANs.mock.calls.length).toBeGreaterThan(reads));
+    });
+
+    it("reports a delete the server refused, never VLAN Deleted, and reads the list again", async () => {
+      vi.spyOn(window, "confirm").mockReturnValue(true);
+      sdn.deleteVLAN.mockResolvedValue({ success: false, error: { message: "VLAN in use" } });
+      const reads = await deleteRow("v100");
+
+      await waitFor(() =>
+        expect(toast).toHaveBeenCalledWith({ title: "Error deleting VLAN", description: "VLAN in use", variant: "destructive" }),
+      );
+      expect(toast).not.toHaveBeenCalledWith(expect.objectContaining({ title: "VLAN Deleted" }));
       await waitFor(() => expect(sdn.listVLANs.mock.calls.length).toBeGreaterThan(reads));
     });
   });
