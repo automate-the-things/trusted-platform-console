@@ -55,7 +55,14 @@ The console fixes two handles. All others come from the server or the user.
 - `/tpm/quote` reads the `error` of each response and shows its message. How the SDK reports a refusal is in [web/README.md](../../web/README.md).
 - `/tpm/nvram` checks `success` and `error` of each read, define, write and undefine. A refusal shows the server's message, and the dialog stays open with its input.
 - `/tpm/nvram` and `/tpm/seal` encode text as UTF-8. `web/src/lib/base64-text.ts` decodes strictly: bytes that are not UTF-8 are shown as hex, never replaced. For an NV index it leaves out trailing `0xFF` bytes, then trailing `0x00` bytes.
+- `/tpm/status` shows a key as absent only for a `404` or an answer without the key. The status decides, or the code `NOT_FOUND` when there is no status. A key read that fails for another reason, or that the server does not offer, shows as unknown. The same holds for provisioning, and for a failure limit the server did not send.
+- `/tpm/pcrs` shows values only for the chosen bank. While that bank loads or when its read fails, it shows no values of another bank.
+- `/tpm/pcrs`, `/tpm/keys`, `/tpm/quote` and `/tpm/nvram` report a copy only after the browser accepted it, and show a message when it refused.
 - `/tpm/keys` leaves out a key that is not offered or that cannot be read. It shows its "not enabled" notice only when none of the four key reads is offered.
+
+## PCR descriptions
+
+`web/src/lib/pcr-descriptions.ts` holds the one description of each PCR from 0 to 23. The PCR, event log, quote and seal pages read it.
 
 ## Known limits
 

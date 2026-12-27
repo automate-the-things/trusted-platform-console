@@ -94,5 +94,7 @@ From the same page you can create or delete the endorsement and storage keys, im
 |---|---|
 | **Lockout** has no reset control | The page is read only |
 | A key has no creation time | The server did not report one |
+| **Status** shows a key as "unknown" | The server does not offer that key read, or reading it failed. It does not mean that the TPM has no such key |
+| **Status** cannot tell whether the TPM is provisioned | A read of the endorsement or storage key failed or is not offered. Refresh the page before you provision |
 | A key is missing from **Keys** | The server does not offer that key, or reading it failed |
 | vTPM Runtime opens empty | Enter the bundle ID. The sidebar link does not choose one |
