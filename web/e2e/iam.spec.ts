@@ -12,6 +12,7 @@ import {
   createMockGroup,
   resetIdCounters,
 } from './fixtures/dashboard-api-mocks';
+import { openDetailPage } from './fixtures/static-export';
 
 /**
  * IAM (Identity and Access Management) E2E Tests
@@ -436,16 +437,9 @@ export async function mockExtendedIAMApi(
 
   // ========== Users API ==========
 
-  // SDK Create user endpoint: POST /api/v1/iam/users (SDK sends tenantId in body)
-  await page.route('**/v1/iam/users', async (route: Route, request: Request) => {
+  // Create and list users: POST and GET /api/v1/iam/tenants/{tenantId}/users
+  await page.route('**/api/v1/iam/tenants/*/users', async (route: Route, request: Request) => {
     const method = request.method();
-    const url = request.url();
-
-    // Only handle the exact /users endpoint, not /users/xxx
-    if (url.match(/\/users\/[^/?]+/) || url.match(/\/users\?/)) {
-      await route.continue();
-      return;
-    }
 
     if (method === 'POST') {
       if (state.config.userCreateError) {
@@ -472,13 +466,6 @@ export async function mockExtendedIAMApi(
       }
       return;
     }
-
-    await route.continue();
-  });
-
-  // List users: GET /api/v1/iam/tenants/{tenantId}/users
-  await page.route('**/api/v1/iam/tenants/*/users', async (route: Route, request: Request) => {
-    const method = request.method();
 
     if (method === 'GET') {
       if (state.config.userListError) {
@@ -1284,8 +1271,13 @@ test.describe('IAM Management', () => {
     });
 
     test('should show loading state', async ({ page }) => {
+      // The users read is held until the skeleton has been seen.
+      let release: () => void = () => {};
+      const held = new Promise<void>((resolve) => {
+        release = resolve;
+      });
       await page.route('**/api/v1/iam/tenants/*/users', async (route) => {
-        await new Promise((resolve) => setTimeout(resolve, 500));
+        await held;
         const response: ListIAMUsersResponse = {
           users: [],
           total: 0,
@@ -1302,7 +1294,14 @@ test.describe('IAM Management', () => {
 
       await page.goto('/iam/users');
 
-      await expect(page.getByText(/loading/i)).toBeVisible();
+      // While the read is open the table shows skeleton rows.
+      const table = page.getByRole('table');
+      await expect(table.locator('.animate-pulse').first()).toBeVisible();
+      await expect(table.getByText('No results.')).toHaveCount(0);
+
+      release();
+      await expect(table.getByText('No results.')).toBeVisible();
+      await expect(table.locator('.animate-pulse')).toHaveCount(0);
     });
 
     test('should filter users by search query', async ({ page }) => {
@@ -1484,7 +1483,7 @@ test.describe('IAM Management', () => {
         ]);
       } catch {
         // If navigation via menu fails, try direct navigation as fallback
-        await page.goto('/iam/users/user-1');
+        await openDetailPage(page, '/iam/users', 'user-1');
       }
 
       // Should be on user details page
@@ -1553,7 +1552,7 @@ test.describe('IAM Management', () => {
       expect(users.length).toBe(0);
     });
 
-    test('should disable/enable user', async ({ page }) => {
+    test('withholds Disable because the server keeps no user status', async ({ page }) => {
       const user = createMockIAMUser({
         id: 'user-1',
         email: 'toggle@example.com',
@@ -1566,14 +1565,16 @@ test.describe('IAM Management', () => {
 
       await page.goto('/iam/users');
 
-      // Click on actions menu using row-based selector
       await page.getByRole('row', { name: /toggle@example.com/i }).getByRole('button').last().click();
 
-      // Click disable
-      await page.getByRole('menuitem', { name: /disable/i }).click();
-
-      // Should show feedback message - toast shows "User disabled" as title
-      await expect(page.getByText('User disabled')).toBeVisible();
+      // UpdateUserRequest carries no status field, so Disable is offered
+      // disabled with the reason rather than sent as a name-only update.
+      const disable = page.getByRole('menuitem', { name: 'Disable' });
+      await expect(disable).toBeDisabled();
+      await expect(disable).toHaveAttribute(
+        'title',
+        'This server keeps no user status: accounts cannot be disabled or enabled'
+      );
     });
   });
 
@@ -1622,7 +1623,7 @@ test.describe('IAM Management', () => {
       await mockExtendedIAMApi(page, { initialUsers: [user], initialRoles: roles, initialGroups: groups });
       await mockTenantApi(page);
 
-      await page.goto('/iam/users/user-1');
+      await openDetailPage(page, '/iam/users', 'user-1');
 
       // Verify user details are shown
       await expect(page.getByText('detail@example.com')).toBeVisible();
@@ -1643,7 +1644,7 @@ test.describe('IAM Management', () => {
       await mockExtendedIAMApi(page, { initialUsers: [user], initialRoles: roles });
       await mockTenantApi(page);
 
-      await page.goto('/iam/users/user-1');
+      await openDetailPage(page, '/iam/users', 'user-1');
 
       // Verify roles are shown
       await expect(page.getByText('Admin')).toBeVisible();
@@ -1670,7 +1671,7 @@ test.describe('IAM Management', () => {
       await mockExtendedIAMApi(page, { initialUsers: [user], initialGroups: groups });
       await mockTenantApi(page);
 
-      await page.goto('/iam/users/user-1');
+      await openDetailPage(page, '/iam/users', 'user-1');
       await page.waitForLoadState('domcontentloaded');
 
       // Verify user detail page loads successfully
@@ -1720,7 +1721,7 @@ test.describe('IAM Management', () => {
       });
       await mockTenantApi(page);
 
-      await page.goto('/iam/users/nonexistent');
+      await openDetailPage(page, '/iam/users', 'nonexistent');
 
       // The error message shows "Error loading user:" followed by the error message
       await expect(page.getByText(/error loading user/i)).toBeVisible();
@@ -1732,7 +1733,7 @@ test.describe('IAM Management', () => {
       await mockExtendedIAMApi(page, { initialUsers: [user] });
       await mockTenantApi(page);
 
-      await page.goto('/iam/users/user-1');
+      await openDetailPage(page, '/iam/users', 'user-1');
 
       // Click back button
       await page.locator('button').filter({ has: page.locator('svg') }).first().click();
@@ -1899,7 +1900,7 @@ test.describe('IAM Management', () => {
       // Check if navigation happened, if not navigate directly
       const currentUrl = page.url();
       if (!currentUrl.includes('/iam/roles/role-1')) {
-        await page.goto('/iam/roles/role-1');
+        await openDetailPage(page, '/iam/roles', 'role-1');
         await page.waitForLoadState('domcontentloaded');
       }
 
@@ -2759,12 +2760,9 @@ test.describe('IAM Management', () => {
       // Click delete - this triggers the window.confirm()
       await page.getByRole('menuitem', { name: /delete/i }).click();
 
-      // Wait for the delete operation to complete by waiting for the success toast or
-      // the policy to disappear from the table
-      await expect(
-        page.getByText(/policy deleted|deleted successfully/i).first()
-          .or(page.getByText(/no results/i))
-      ).toBeVisible({ timeout: 15000 });
+      // The page confirms with a toast and re-reads the now empty list.
+      await expect(page.getByText('Policy deleted', { exact: true })).toBeVisible({ timeout: 15000 });
+      await expect(page.getByRole('cell', { name: 'No results.' })).toBeVisible();
 
       // Verify policy was removed from mock state
       const policiesAfter = mockApi.getPolicies();
@@ -3442,11 +3440,12 @@ test.describe('IAM Management', () => {
       await page.waitForLoadState('networkidle').catch(() => {});
 
       // Should display error alert - look for the alert with error heading
-      // The AlertTitle renders as h5 inside an alert role
+      // The AlertTitle renders as h5 inside an alert role. The SDK retries
+      // the 500 with backoff (about 9 s) before the page sees it.
       const errorAlert = page.getByRole('alert').filter({
         has: page.getByText(/error loading applications/i),
       });
-      await expect(errorAlert.first()).toBeVisible({ timeout: 10000 });
+      await expect(errorAlert.first()).toBeVisible({ timeout: 20000 });
 
       // Retry button should be visible
       await expect(page.getByRole('button', { name: /retry/i })).toBeVisible();
@@ -3502,8 +3501,8 @@ test.describe('IAM Management', () => {
       // Should show error toast
       await expect(page.getByText(/error deleting application/i).first()).toBeVisible();
 
-      // App should still be visible
-      await expect(page.getByText('Protected App')).toBeVisible();
+      // App should still be listed
+      await expect(page.getByRole('row', { name: /Protected App/i })).toBeVisible();
     });
 
     test('should handle rotate secret error', async ({ page }) => {
@@ -4444,8 +4443,13 @@ test.describe('IAM Management', () => {
     });
 
     test('should show loading state', async ({ page }) => {
+      // The apps read is held until the skeleton has been seen.
+      let release: () => void = () => {};
+      const held = new Promise<void>((resolve) => {
+        release = resolve;
+      });
       await page.route('**/api/v1/iam/tenants/*/apps', async (route) => {
-        await new Promise((resolve) => setTimeout(resolve, 1000));
+        await held;
         const response: ListAppsResponse = {
           apps: [],
           total: 0,
@@ -4462,12 +4466,14 @@ test.describe('IAM Management', () => {
 
       await page.goto('/iam/apps');
 
-      // Should show loading indicator - the component shows either:
-      // 1. A spinner with "Loading authentication..." text
-      // 2. A loading state in the DataTable
-      // Check for the animate-spin class which is used by the Loader2 component
-      const loadingSpinner = page.locator('.animate-spin').first();
-      await expect(loadingSpinner).toBeVisible({ timeout: 2000 });
+      // While the read is open the table shows skeleton rows.
+      const table = page.getByRole('table');
+      await expect(table.locator('.animate-pulse').first()).toBeVisible();
+      await expect(table.getByText('No results.')).toHaveCount(0);
+
+      release();
+      await expect(table.getByText('No results.')).toBeVisible();
+      await expect(table.locator('.animate-pulse')).toHaveCount(0);
     });
 
     test('rotates the client secret after the confirmation and shows it once', async ({ page }) => {
@@ -4513,8 +4519,12 @@ test.describe('IAM Management', () => {
       await expect(page.getByText(clientSecret)).toBeVisible();
       await expect(page.getByText('Client secret rotated').first()).toBeVisible();
 
-      // Dismiss hides the secret for good
-      await page.getByRole('button', { name: 'Dismiss' }).click();
+      // Dismiss on the secret's alert hides the secret for good
+      await page
+        .getByRole('alert')
+        .filter({ hasText: 'New client secret for Rotate Secret App' })
+        .getByRole('button', { name: 'Dismiss' })
+        .click();
       await expect(page.getByText(clientSecret)).toHaveCount(0);
       await expect(page.getByText('New client secret for Rotate Secret App')).toHaveCount(0);
     });

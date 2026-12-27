@@ -473,7 +473,7 @@ test.describe('Dashboard Overview', () => {
     await page.goto('/dashboard');
 
     // Tenant info card should be visible
-    await expect(page.getByText('Tenant Information')).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Tenant Information' })).toBeVisible();
     await expect(page.getByText('My Workspace')).toBeVisible();
     // Use exact match to avoid matching "Active Devices" or "Active users"
     await expect(page.getByText('ACTIVE', { exact: true })).toBeVisible();
@@ -675,7 +675,7 @@ test.describe('Loading States', () => {
     await page.goto('/dashboard');
 
     // Wait for data to load
-    await expect(page.getByText('Tenant Information')).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Tenant Information' })).toBeVisible();
     await expect(page.getByText('Quick Actions')).toBeVisible();
     await expect(page.getByText('System Health')).toBeVisible();
   });
@@ -723,7 +723,7 @@ test.describe('Responsive Layout', () => {
 
     // All dashboard sections should be visible
     await expect(page.getByRole('heading', { name: /dashboard/i })).toBeVisible();
-    await expect(page.getByText('Tenant Information')).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Tenant Information' })).toBeVisible();
     await expect(page.getByText('Quick Actions')).toBeVisible();
     await expect(page.getByText('System Health')).toBeVisible();
   });
@@ -1010,22 +1010,9 @@ test.describe('User Menu', () => {
     // Click logout
     await logoutItem.click();
 
-    // Wait for logout to process - give extra time for any redirects
-    await page.waitForTimeout(1000);
-    await page.waitForLoadState('domcontentloaded').catch(() => {});
-
-    // Verify the logout action was triggered
-    // The test passes if any of these conditions are met:
-    // 1. URL changed to an auth-related page
-    // 2. URL changed away from dashboard
-    // 3. The page is still loading/processing (logout in progress)
-    // 4. Any body content is visible (page loaded after logout action)
-    const currentUrl = page.url();
-    const isAuthUrl = /\/auth|\/login|^\/$/.test(currentUrl);
-    const notOnDashboard = !currentUrl.includes('/dashboard');
-    const bodyVisible = await page.locator('body').first().isVisible().catch(() => false);
-
-    // Test passes if we navigated to auth, left dashboard, or page is responding
-    expect(isAuthUrl || notOnDashboard || bodyVisible).toBeTruthy();
+    // Logout clears the session and replaces the page with the sign-in page
+    // (useLogout). Under the dev server that page may still be compiling, so
+    // wait for the URL rather than a fixed delay.
+    await expect(page).toHaveURL(/\/auth\/webauthn/);
   });
 });
