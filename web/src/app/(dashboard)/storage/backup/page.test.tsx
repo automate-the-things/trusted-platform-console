@@ -120,6 +120,15 @@ describe("BackupPage", () => {
     expect(client.quicBaaSBackup.list).toHaveBeenCalledWith({});
   });
 
+  it("names each row menu after the backup it belongs to", async () => {
+    render(<BackupPage />);
+    await screen.findByText("nightly-full");
+    for (const { name } of backups) {
+      const trigger = screen.getByRole("button", { name: `Actions for ${name}` });
+      expect(rowFor(name).contains(trigger)).toBe(true);
+    }
+  });
+
   it("counts the backups by status", async () => {
     render(<BackupPage />);
     await screen.findByText("nightly-full");

@@ -612,7 +612,11 @@ export default function ObjectStoragePage() {
       cell: ({ row }) => (
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
-            <Button variant="ghost" size="icon">
+            <Button
+              variant="ghost"
+              size="icon"
+              aria-label={`Actions for ${row.original.key}`}
+            >
               <MoreHorizontal className="h-4 w-4" />
             </Button>
           </DropdownMenuTrigger>
@@ -1004,6 +1008,7 @@ export default function ObjectStoragePage() {
                       variant="ghost"
                       size="icon"
                       className="h-6 w-6 ml-1"
+                      aria-label={`Delete bucket ${bucket.name}`}
                       onClick={(e) => {
                         e.stopPropagation();
                         handleDeleteBucket(bucket);
