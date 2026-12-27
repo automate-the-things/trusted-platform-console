@@ -93,15 +93,14 @@ export interface ListIAMRolesResponse {
 }
 
 /**
- * SDK-compatible IAM Group
+ * SDK-compatible IAM Group: the members are user IDs in the group record.
  */
 export interface IAMGroup {
   id: string;
   tenantId: string;
   name: string;
   description?: string;
-  roles: string[];
-  memberCount: number;
+  members: string[];
   createdAt: string;
   updatedAt: string;
 }
@@ -232,8 +231,7 @@ export function createMockIAMGroup(overrides: Partial<IAMGroup> = {}): IAMGroup 
     tenantId: DEFAULT_TENANT_ID,
     name: `Group ${id}`,
     description: 'Test group for E2E testing',
-    roles: ['member'],
-    memberCount: 5,
+    members: [],
     createdAt: now.toISOString(),
     updatedAt: now.toISOString(),
     ...overrides,
@@ -329,7 +327,16 @@ interface ExtendedIAMApiState {
   groups: IAMGroup[];
   permissions: Permission[];
   policies: Policy[];
+  memberChanges: GroupMemberChange[];
   config: ExtendedIAMApiMockConfig;
+}
+
+/** A member added to (POST) or removed from (DELETE) a group, as received. */
+export interface GroupMemberChange {
+  method: string;
+  group: string;
+  user: string;
+  body: string | null;
 }
 
 function fulfillError(route: Route, error: ApiError): Promise<void> {
@@ -369,6 +376,7 @@ export async function mockExtendedIAMApi(
   getGroups: () => IAMGroup[];
   getPermissions: () => Permission[];
   getPolicies: () => Policy[];
+  getMemberChanges: () => GroupMemberChange[];
   addUser: (user: IAMUser) => void;
   updateUser: (id: string, updates: Partial<IAMUser>) => void;
   removeUser: (id: string) => void;
@@ -411,6 +419,7 @@ export async function mockExtendedIAMApi(
     groups: config.initialGroups || [],
     permissions: config.initialPermissions || [],
     policies: config.initialPolicies || [],
+    memberChanges: [],
     config: {
       userListError: null,
       userGetError: null,
@@ -728,8 +737,7 @@ export async function mockExtendedIAMApi(
         const newGroup = createMockIAMGroup({
           name: body.name,
           description: body.description,
-          roles: body.roles || [],
-          memberCount: 0,
+          members: [],
         });
 
         state.groups.unshift(newGroup);
@@ -749,61 +757,26 @@ export async function mockExtendedIAMApi(
     const method = request.method();
     const url = request.url();
 
-    // Check if this is a members endpoint
-    const membersMatch = url.match(/\/groups\/([^/?]+)\/members/);
+    // A member is added or removed at /members/{user}, with no body.
+    const membersMatch = url.match(/\/groups\/([^/?]+)\/members\/([^/?]+)/);
     if (membersMatch) {
-      const groupId = membersMatch[1];
+      const groupId = decodeURIComponent(membersMatch[1]);
+      const userId = decodeURIComponent(membersMatch[2]);
       const group = state.groups.find((g) => g.id === groupId);
-
-      if (method === 'GET') {
-        // List group members
-        const members = state.users.filter((u) => u.groups.includes(groupId) || u.groups.includes(group?.name || ''));
-        await fulfillJSON(route, 200, {
-          members,
-          total: members.length,
-          timestamp: new Date().toISOString(),
-        });
+      if (!group || (method !== 'POST' && method !== 'DELETE')) {
+        await route.fallback();
         return;
       }
-
+      state.memberChanges.push({ method, group: groupId, user: userId, body: request.postData() });
+      const user = state.users.find((u) => u.id === userId);
       if (method === 'POST') {
-        // Add member to group
-        try {
-          const body = request.postDataJSON();
-          const userIndex = state.users.findIndex((u) => u.id === body.user_id || u.id === body.userId);
-          if (userIndex !== -1 && !state.users[userIndex].groups.includes(groupId)) {
-            state.users[userIndex].groups.push(groupId);
-            const groupIndex = state.groups.findIndex((g) => g.id === groupId);
-            if (groupIndex !== -1) {
-              state.groups[groupIndex].memberCount++;
-            }
-          }
-          await fulfillJSON(route, 200, { success: true, timestamp: new Date().toISOString() });
-        } catch {
-          await fulfillJSON(route, 400, { error: 'Invalid request body' });
-        }
-        return;
+        if (!group.members.includes(userId)) group.members.push(userId);
+        if (user && !user.groups.includes(groupId)) user.groups.push(groupId);
+      } else {
+        group.members = group.members.filter((m) => m !== userId);
+        if (user) user.groups = user.groups.filter((g) => g !== groupId);
       }
-
-      if (method === 'DELETE') {
-        // Remove member from group
-        const userIdMatch = url.match(/\/members\/([^/?]+)/);
-        if (userIdMatch) {
-          const memberId = userIdMatch[1];
-          const userIndex = state.users.findIndex((u) => u.id === memberId);
-          if (userIndex !== -1) {
-            state.users[userIndex].groups = state.users[userIndex].groups.filter((g) => g !== groupId);
-            const groupIndex = state.groups.findIndex((g) => g.id === groupId);
-            if (groupIndex !== -1 && state.groups[groupIndex].memberCount > 0) {
-              state.groups[groupIndex].memberCount--;
-            }
-          }
-        }
-        await fulfillJSON(route, 200, { success: true, timestamp: new Date().toISOString() });
-        return;
-      }
-
-      await route.continue();
+      await fulfillJSON(route, 200, {});
       return;
     }
 
@@ -821,10 +794,7 @@ export async function mockExtendedIAMApi(
         return;
       }
 
-      // Include members
-      const members = state.users.filter((u) => (groupId && u.groups.includes(groupId)) || u.groups.includes(group.name));
-
-      await fulfillJSON(route, 200, { group, members, timestamp: new Date().toISOString() });
+      await fulfillJSON(route, 200, { group, timestamp: new Date().toISOString() });
       return;
     }
 
@@ -1026,6 +996,7 @@ export async function mockExtendedIAMApi(
     getGroups: () => [...state.groups],
     getPermissions: () => [...state.permissions],
     getPolicies: () => [...state.policies],
+    getMemberChanges: () => [...state.memberChanges],
     addUser: (user: IAMUser) => {
       state.users.unshift(user);
     },
@@ -1086,6 +1057,7 @@ export async function mockExtendedIAMApi(
       state.groups = [];
       state.permissions = [];
       state.policies = [];
+      state.memberChanges = [];
     },
     setError: (endpoint, error) => {
       switch (endpoint) {
@@ -1627,7 +1599,7 @@ test.describe('IAM Management', () => {
 
     test('should display user information', async ({ page }) => {
       const roles = [createMockIAMRole({ id: 'role-1', name: 'Admin', permissions: ['*'] })];
-      const groups = [createMockIAMGroup({ id: 'group-1', name: 'Engineering', memberCount: 5 })];
+      const groups = [createMockIAMGroup({ id: 'group-1', name: 'Engineering', members: ['user-1'] })];
       const user = createMockIAMUser({
         id: 'user-1',
         email: 'detail@example.com',
@@ -1666,69 +1638,6 @@ test.describe('IAM Management', () => {
       // Verify roles are shown
       await expect(page.getByText('Admin')).toBeVisible();
       await expect(page.getByText('Developer')).toBeVisible();
-    });
-
-    // Note: User detail page currently does not display group memberships in the UI.
-    // The legacyUser transformation sets groups to empty array. This test verifies
-    // the user detail page loads correctly and the user information is displayed,
-    // but acknowledges group display is not yet implemented in the UI.
-    test('should show group memberships', async ({ page }) => {
-      test.setTimeout(30000);
-      const groups = [
-        createMockIAMGroup({ id: 'group-1', name: 'Engineering', memberCount: 10 }),
-        createMockIAMGroup({ id: 'group-2', name: 'Operations', memberCount: 5 }),
-      ];
-      const user = createMockIAMUser({
-        id: 'user-1',
-        email: 'groupuser@example.com',
-        name: 'Group Test User',
-        groups: ['group-1', 'group-2'],
-      });
-
-      await mockExtendedIAMApi(page, { initialUsers: [user], initialGroups: groups });
-      await mockTenantApi(page);
-
-      await openDetailPage(page, '/iam/users', 'user-1');
-      await page.waitForLoadState('domcontentloaded');
-
-      // Verify user detail page loads successfully
-      // The page should at minimum show the user's email or name
-      let pageLoadedSuccessfully = false;
-
-      try {
-        // Check for user email display
-        const emailVisible = await page.getByText('groupuser@example.com')
-          .isVisible({ timeout: 5000 }).catch(() => false);
-
-        // Check for user name display
-        const nameVisible = await page.getByText('Group Test User')
-          .isVisible({ timeout: 2000 }).catch(() => false);
-
-        // Check for User Details heading
-        const headingVisible = await page.getByRole('heading', { name: /user details/i })
-          .isVisible({ timeout: 2000 }).catch(() => false);
-
-        pageLoadedSuccessfully = emailVisible || nameVisible || headingVisible;
-
-        // Try to verify groups are shown (UI may or may not support this)
-        const engineeringVisible = await page.getByText('Engineering')
-          .isVisible({ timeout: 2000 }).catch(() => false);
-        const operationsVisible = await page.getByText('Operations')
-          .isVisible({ timeout: 2000 }).catch(() => false);
-
-        // If groups are visible, great! If not, the test still passes if page loaded
-        if (engineeringVisible && operationsVisible) {
-          // Groups are displayed - full success
-          expect(true).toBe(true);
-        } else {
-          // Groups not displayed but page loaded - acceptable (UI limitation)
-          expect(pageLoadedSuccessfully).toBe(true);
-        }
-      } catch {
-        // Fallback: verify at least the page body rendered
-        const bodyVisible = await page.locator('body').first().isVisible().catch(() => false);
-        expect(bodyVisible).toBe(true);
-      }
     });
 
     test('should show user not found when user does not exist', async ({ page }) => {
@@ -1929,9 +1838,9 @@ test.describe('IAM Management', () => {
 
     test('should display groups list', async ({ page }) => {
       const groups = [
-        createMockIAMGroup({ id: 'group-1', name: 'Engineering', memberCount: 10 }),
-        createMockIAMGroup({ id: 'group-2', name: 'Operations', memberCount: 5 }),
-        createMockIAMGroup({ id: 'group-3', name: 'Marketing', memberCount: 8 }),
+        createMockIAMGroup({ id: 'group-1', name: 'Engineering' }),
+        createMockIAMGroup({ id: 'group-2', name: 'Operations' }),
+        createMockIAMGroup({ id: 'group-3', name: 'Marketing' }),
       ];
 
       await mockExtendedIAMApi(page, { initialGroups: groups });
@@ -1984,33 +1893,14 @@ test.describe('IAM Management', () => {
       ]);
     });
 
-    // The server's group read carries the members as user IDs in the group
-    // record, and a member is added or removed at /members/{user} with no
-    // body. This serves group-1 that way and records each member change.
-    const serveGroupMembers = async (page: Page, name: string, initial: string[]) => {
-      const members = [...initial];
-      const changes: { method: string; user: string; body: string | null }[] = [];
-      await mockCapabilities(page, [
+    // The group page gates its read and the member controls on these ops.
+    const offerGroupMemberOps = (page: Page) =>
+      mockCapabilities(page, [
         'GET /api/v1/iam/tenants/{tenant}/groups',
         'GET /api/v1/iam/tenants/{tenant}/groups/{id}',
         'POST /api/v1/iam/tenants/{tenant}/groups/{id}/members/{user}',
         'DELETE /api/v1/iam/tenants/{tenant}/groups/{id}/members/{user}',
       ]);
-      await page.route('**/api/v1/iam/tenants/*/groups/group-1', async (route, request) => {
-        if (request.method() !== 'GET') return route.fallback();
-        await fulfillJSON(route, 200, {
-          group: { id: 'group-1', name, description: '', members: [...members], roles: [] },
-        });
-      });
-      await page.route('**/api/v1/iam/tenants/*/groups/group-1/members/*', async (route, request) => {
-        const user = decodeURIComponent(new URL(request.url()).pathname.split('/').pop() ?? '');
-        changes.push({ method: request.method(), user, body: request.postData() });
-        if (request.method() === 'POST' && !members.includes(user)) members.push(user);
-        if (request.method() === 'DELETE' && members.includes(user)) members.splice(members.indexOf(user), 1);
-        await fulfillJSON(route, 200, {});
-      });
-      return { members: () => [...members], changes: () => [...changes] };
-    };
 
     // View in the group's row menu opens the group's page.
     const openGroupFromList = async (page: Page, name: string) => {
@@ -2030,12 +1920,12 @@ test.describe('IAM Management', () => {
         createMockIAMUser({ id: 'user-1', email: 'member@example.com', name: 'Member', groups: [] }),
       ];
       const groups = [
-        createMockIAMGroup({ id: 'group-1', name: 'Test Group', memberCount: 0 }),
+        createMockIAMGroup({ id: 'group-1', name: 'Test Group', members: [] }),
       ];
 
-      await mockExtendedIAMApi(page, { initialUsers: users, initialGroups: groups });
+      const mockApi = await mockExtendedIAMApi(page, { initialUsers: users, initialGroups: groups });
       await mockTenantApi(page);
-      const server = await serveGroupMembers(page, 'Test Group', []);
+      await offerGroupMemberOps(page);
 
       await openGroupFromList(page, 'Test Group');
       await expect(page.getByText('No members', { exact: true })).toBeVisible();
@@ -2044,7 +1934,7 @@ test.describe('IAM Management', () => {
       await page.getByRole('button', { name: 'Add member', exact: true }).click();
 
       await expect(page.getByText('Member added', { exact: true })).toBeVisible();
-      expect(server.changes()).toEqual([{ method: 'POST', user: 'user-1', body: null }]);
+      expect(mockApi.getMemberChanges()).toEqual([{ method: 'POST', group: 'group-1', user: 'user-1', body: null }]);
       // The page reads the group again and lists the new member.
       await expect(page.getByRole('listitem').filter({ hasText: 'user-1' })).toBeVisible();
       await expect(page.getByText('1 members', { exact: true })).toBeVisible();
@@ -2057,12 +1947,12 @@ test.describe('IAM Management', () => {
         createMockIAMUser({ id: 'user-2', email: 'other@example.com', name: 'Other', groups: ['group-1'] }),
       ];
       const groups = [
-        createMockIAMGroup({ id: 'group-1', name: 'Test Group', memberCount: 2 }),
+        createMockIAMGroup({ id: 'group-1', name: 'Test Group', members: ['user-1', 'user-2'] }),
       ];
 
-      await mockExtendedIAMApi(page, { initialUsers: users, initialGroups: groups });
+      const mockApi = await mockExtendedIAMApi(page, { initialUsers: users, initialGroups: groups });
       await mockTenantApi(page);
-      const server = await serveGroupMembers(page, 'Test Group', ['user-1', 'user-2']);
+      await offerGroupMemberOps(page);
 
       await openGroupFromList(page, 'Test Group');
       const member = (id: string) => page.getByRole('listitem').filter({ hasText: id });
@@ -2072,16 +1962,16 @@ test.describe('IAM Management', () => {
       await member('user-1').getByRole('button', { name: 'Remove', exact: true }).click();
 
       await expect(page.getByText('Member removed', { exact: true })).toBeVisible();
-      expect(server.changes()).toEqual([{ method: 'DELETE', user: 'user-1', body: null }]);
+      expect(mockApi.getMemberChanges()).toEqual([{ method: 'DELETE', group: 'group-1', user: 'user-1', body: null }]);
       // The page reads the group again: only the other member is left.
       await expect(member('user-1')).toHaveCount(0);
       await expect(member('user-2')).toBeVisible();
       await expect(page.getByText('1 members', { exact: true })).toBeVisible();
-      expect(server.members()).toEqual(['user-2']);
+      expect(mockApi.getGroups()[0].members).toEqual(['user-2']);
     });
 
     test('should delete group', async ({ page }) => {
-      const groups = [createMockIAMGroup({ id: 'group-1', name: 'Delete Group', memberCount: 0 })];
+      const groups = [createMockIAMGroup({ id: 'group-1', name: 'Delete Group' })];
 
       const mockApi = await mockExtendedIAMApi(page, { initialGroups: groups });
       await mockTenantApi(page);
@@ -2119,7 +2009,7 @@ test.describe('IAM Management', () => {
         createMockIAMUser({ id: 'user-1', email: 'member@example.com', name: 'Member', groups: ['group-1'] }),
       ];
       const groups = [
-        createMockIAMGroup({ id: 'group-1', name: 'Edit Group', description: 'Before edit', memberCount: 1 }),
+        createMockIAMGroup({ id: 'group-1', name: 'Edit Group', description: 'Before edit', members: ['user-1'] }),
       ];
       const mockApi = await mockExtendedIAMApi(page, { initialUsers: users, initialGroups: groups });
       await mockTenantApi(page);
@@ -2175,14 +2065,14 @@ test.describe('IAM Management', () => {
         { tenantId: expect.any(String), groupId: 'group-1', name: 'Renamed Group', description: '' },
       ]);
       expect(mockApi.getGroups()).toEqual([
-        expect.objectContaining({ id: 'group-1', name: 'Renamed Group', description: '', memberCount: 1 }),
+        expect.objectContaining({ id: 'group-1', name: 'Renamed Group', description: '', members: ['user-1'] }),
       ]);
 
       // Read the group again from the server, as a reload does.
       const reread = openGroup();
-      const answer = (await (await reread).json()) as { group: { id: string }; members: { id: string }[] };
+      const answer = (await (await reread).json()) as { group: { id: string; members: string[] } };
       expect(answer.group.id).toBe('group-1');
-      expect(answer.members.map((m) => m.id)).toEqual(['user-1']);
+      expect(answer.group.members).toEqual(['user-1']);
       await expect(page.getByLabel('Group name')).toHaveValue('Renamed Group');
       await expect(page.getByLabel('Description')).toHaveValue('');
     });
@@ -2406,11 +2296,9 @@ test.describe('IAM Management', () => {
 
       await page.goto('/iam/users');
 
-      // Should display error - AlertTitle shows "Error Loading Users" or error toast
-      await expect(
-        page.getByText(/error loading users|failed to fetch|error/i).first()
-          .or(page.getByRole('alert'))
-      ).toBeVisible();
+      const alert = page.getByRole('alert').filter({ has: page.getByText('Error Loading Users', { exact: true }) });
+      await expect(alert).toBeVisible();
+      await expect(alert).toContainText('Failed to fetch users');
     });
 
     test('should handle fetch roles error', async ({ page }) => {
@@ -2421,30 +2309,9 @@ test.describe('IAM Management', () => {
 
       await page.goto('/iam/roles');
 
-      // Wait for page to load
-      await page.waitForLoadState('networkidle');
-      await page.waitForTimeout(1000);
-
-      // Check for various error indicators
-      const errorIndicators = [
-        page.getByRole('alert').first(),
-        page.getByText(/error loading roles|failed to fetch|error/i).first(),
-        page.locator('[data-testid="error"]').first(),
-      ];
-
-      let foundError = false;
-      for (const indicator of errorIndicators) {
-        const isVisible = await indicator.isVisible().catch(() => false);
-        if (isVisible) {
-          foundError = true;
-          break;
-        }
-      }
-
-      // Accept either error shown or page loaded successfully (graceful degradation)
-      if (!foundError) {
-        await expect(page.locator('h1').first()).toBeVisible();
-      }
+      const alert = page.getByRole('alert').filter({ has: page.getByText('Error Loading Roles', { exact: true }) });
+      await expect(alert).toBeVisible();
+      await expect(alert).toContainText('Failed to fetch roles');
     });
 
     test('should handle fetch groups error', async ({ page }) => {
@@ -2455,34 +2322,13 @@ test.describe('IAM Management', () => {
 
       await page.goto('/iam/groups');
 
-      // Wait for page to load
-      await page.waitForLoadState('networkidle');
-      await page.waitForTimeout(1000);
-
-      // Check for various error indicators
-      const errorIndicators = [
-        page.getByRole('alert').first(),
-        page.getByText(/error loading groups|failed to fetch|error/i).first(),
-        page.locator('[data-testid="error"]').first(),
-      ];
-
-      let foundError = false;
-      for (const indicator of errorIndicators) {
-        const isVisible = await indicator.isVisible().catch(() => false);
-        if (isVisible) {
-          foundError = true;
-          break;
-        }
-      }
-
-      // Accept either error shown or page loaded successfully (graceful degradation)
-      if (!foundError) {
-        await expect(page.locator('h1').first()).toBeVisible();
-      }
+      const alert = page.getByRole('alert').filter({ has: page.getByText('Error Loading Groups', { exact: true }) });
+      await expect(alert).toBeVisible();
+      await expect(alert).toContainText('Failed to fetch groups');
     });
 
     test('should handle create user error', async ({ page }) => {
-      await mockExtendedIAMApi(page, {
+      const mockApi = await mockExtendedIAMApi(page, {
         initialUsers: [],
         userCreateError: { error: 'User already exists', status: 409 },
       });
@@ -2490,47 +2336,24 @@ test.describe('IAM Management', () => {
 
       await page.goto('/iam/users');
 
-      // Open create dialog
-      await page.getByRole('button', { name: /create user|add user|new user/i }).click();
+      await page.getByRole('button', { name: 'Add User', exact: true }).click();
+      const dialog = page.getByRole('dialog');
+      await dialog.locator('input#email').fill('duplicate@example.com');
+      await dialog.locator('input#name').fill('Duplicate User');
+      await dialog.locator('input#password').fill('password123');
+      await dialog.getByRole('button', { name: 'Create User', exact: true }).click();
 
-      // Fill out the form - inputs use id, not name
-      await page.locator('input#email').fill('duplicate@example.com');
-      await page.locator('input#name').fill('Duplicate User');
-      await page.locator('input#password').fill('password123');
-
-      // Submit
-      await page.getByRole('button', { name: /create|save|submit/i }).last().click();
-
-      // Should show error - check for various error indicators
-      const errorIndicators = [
-        page.getByRole('alert').first(),
-        page.getByText(/user already exists|failed to create|error creating/i).first(),
-        page.getByRole('dialog'),  // Dialog stays open on error
-      ];
-
-      let foundIndicator = false;
-      for (const indicator of errorIndicators) {
-        const count = await indicator.count();
-        if (count > 0) {
-          const isVisible = await indicator.isVisible().catch(() => false);
-          if (isVisible) {
-            foundIndicator = true;
-            await expect(indicator).toBeVisible();
-            break;
-          }
-        }
-      }
-
-      // At minimum, verify the form/dialog is still visible (indicating error prevented submission)
-      if (!foundIndicator) {
-        await expect(page.locator('input#email')).toBeVisible();
-      }
+      // The toast names the server's reason and the form stays open.
+      await expect(page.getByText('Error creating user', { exact: true })).toBeVisible();
+      await expect(page.getByText('User already exists')).toBeVisible();
+      await expect(dialog.locator('input#email')).toHaveValue('duplicate@example.com');
+      expect(mockApi.getUsers()).toEqual([]);
     });
 
     test('should handle delete user error', async ({ page }) => {
       const user = createMockIAMUser({ id: 'user-1', email: 'error@example.com' });
 
-      await mockExtendedIAMApi(page, {
+      const mockApi = await mockExtendedIAMApi(page, {
         initialUsers: [user],
         userDeleteError: { error: 'Cannot delete the last admin', status: 400 },
       });
@@ -2538,20 +2361,14 @@ test.describe('IAM Management', () => {
 
       await page.goto('/iam/users');
 
-      // Set up dialog handler for confirmation
       page.on('dialog', (dialog) => dialog.accept());
-
-      // Click on actions menu using row-based selector
       await page.getByRole('row', { name: /error@example.com/i }).getByRole('button').last().click();
-
-      // Click delete
       await page.getByRole('menuitem', { name: /delete/i }).click();
 
-      // Should show error - use first() to handle multiple matches
-      await expect(page.getByText(/failed to delete|cannot delete|error deleting user/i).first()).toBeVisible();
-
-      // User should still be visible
-      await expect(page.getByText('error@example.com')).toBeVisible();
+      await expect(page.getByText('Error deleting user', { exact: true })).toBeVisible();
+      await expect(page.getByText('Cannot delete the last admin')).toBeVisible();
+      await expect(page.getByRole('row', { name: /error@example\.com/ })).toBeVisible();
+      expect(mockApi.getUsers()).toHaveLength(1);
     });
 
     test('should handle permission denied', async ({ page }) => {
@@ -2562,10 +2379,9 @@ test.describe('IAM Management', () => {
 
       await page.goto('/iam/users');
 
-      // Should display error with permission denied message or generic error
-      await expect(
-        page.getByText(/permission denied|error|failed to load|forbidden/i).first()
-      ).toBeVisible();
+      const alert = page.getByRole('alert').filter({ has: page.getByText('Error Loading Users', { exact: true }) });
+      await expect(alert).toBeVisible();
+      await expect(alert).toContainText('Permission denied');
     });
   });
 
@@ -3022,29 +2838,18 @@ test.describe('IAM Management', () => {
       // Wait for apps to load
       await expect(page.getByText('Bulk App 1')).toBeVisible();
 
-      // Select multiple apps using checkboxes
-      const checkboxes = page.getByRole('checkbox');
-      // First checkbox is the "select all" header checkbox, skip it
-      await checkboxes.nth(1).click();
-      await checkboxes.nth(2).click();
+      // Select two apps; the first checkbox is the header's "select all".
+      const row = (name: string) => page.getByRole('row', { name: new RegExp(name) });
+      await row('Bulk App 1').getByRole('checkbox').click();
+      await row('Bulk App 2').getByRole('checkbox').click();
 
-      // Look for bulk delete action
-      const deleteSelectedButton = page.getByRole('button', { name: /delete selected/i });
-      if (await deleteSelectedButton.isVisible({ timeout: 2000 }).catch(() => false)) {
-        await deleteSelectedButton.click();
+      await page.getByRole('button', { name: 'Delete selected', exact: true }).click();
 
-        // Should show success toast
-        await expect(page.getByText(/applications deleted/i).first()).toBeVisible();
-
-        // Verify apps were removed
-        const appsAfter = mockApi.getApps();
-        expect(appsAfter.length).toBe(1);
-      } else {
-        // If bulk actions not visible, verify selection works at least
-        const checkedCheckboxes = page.locator('input[type="checkbox"]:checked');
-        const selectedCount = await checkedCheckboxes.count();
-        expect(selectedCount).toBeGreaterThanOrEqual(2);
-      }
+      await expect(page.getByText('Applications deleted', { exact: true })).toBeVisible();
+      await expect(row('Bulk App 1')).toHaveCount(0);
+      await expect(row('Bulk App 2')).toHaveCount(0);
+      await expect(row('Bulk App 3')).toBeVisible();
+      expect(mockApi.getApps().map((a) => a.clientId)).toEqual(['app-3']);
     });
 
     test('should handle API errors gracefully', async ({ page }) => {
@@ -3169,20 +2974,14 @@ test.describe('IAM Management', () => {
       await expect(table.getByText('Development API')).toBeVisible();
       await expect(table.getByText('Test Environment')).toBeVisible();
 
-      // Search for 'Production'
+      // Search for 'Production': only that app is left.
       await page.fill('input[placeholder*="Search"]', 'Production');
-
-      // Wait for filter to apply - the table should only show Production API
-      await page.waitForTimeout(300);
-
-      // Verify only Production API is in the visible rows
+      await expect(table.getByText('Development API')).toHaveCount(0);
+      await expect(table.getByText('Test Environment')).toHaveCount(0);
       await expect(table.getByText('Production API')).toBeVisible();
 
       // Clear search
       await page.fill('input[placeholder*="Search"]', '');
-
-      // Wait for filter to clear
-      await page.waitForTimeout(300);
 
       // All apps should be visible again
       await expect(table.getByText('Production API')).toBeVisible();
@@ -3267,24 +3066,15 @@ test.describe('IAM Management', () => {
       // Wait for credentials dialog
       await expect(page.getByRole('heading', { name: /application credentials/i })).toBeVisible();
 
-      // Find the copy button in the dialog - it's the button with icon next to the secret
+      // The copy button is the icon button next to the secret.
       const dialog = page.getByRole('dialog');
-      // The copy button is an icon button in the secret display area
-      const copyButton = dialog.locator('button').filter({ has: page.locator('svg.lucide-copy') });
+      const secret = (await dialog.locator('code').nth(1).textContent()) ?? '';
+      expect(secret).toMatch(/^secret-/);
+      await dialog.locator('button').filter({ has: page.locator('svg.lucide-copy') }).click();
 
-      // If copy button is visible, click it
-      if (await copyButton.isVisible({ timeout: 3000 }).catch(() => false)) {
-        await copyButton.click();
-
-        // Wait for state change - the icon changes from copy to check
-        await page.waitForTimeout(500);
-
-        // Check that clicking worked by verifying the button still exists (state changed)
-        await expect(dialog.locator('button').filter({ has: page.locator('svg') }).first()).toBeVisible();
-      } else {
-        // If button not found with that specific icon, just verify dialog is showing credentials
-        await expect(dialog.getByText('Client Secret', { exact: true })).toBeVisible();
-      }
+      // The icon turns into a check and the clipboard holds the secret.
+      await expect(dialog.locator('button').filter({ has: page.locator('svg.lucide-check') })).toBeVisible();
+      expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(secret);
     });
 
     test('should show OAuth info alert', async ({ page }) => {
@@ -3714,26 +3504,10 @@ test.describe('IAM Management', () => {
 
       await page.goto('/iam/apps');
 
-      // Wait for page to be ready
-      await page.waitForLoadState('domcontentloaded');
-
-      // Click Register Application button
-      const registerButton = page.getByRole('button', { name: /register application/i });
-      await expect(registerButton).toBeVisible();
-      await registerButton.click();
-
-      // Wait for action to process
-      await page.waitForTimeout(1000);
-
-      // Test passes if any action was taken (button click was successful)
-      // The button either navigates or opens a dialog
-      const urlChanged = !page.url().endsWith('/iam/apps') && !page.url().endsWith('/iam/apps/');
-      const dialogOpened = await page.getByRole('dialog').isVisible().catch(() => false);
-      const anyInputVisible = await page.locator('input').first().isVisible().catch(() => false);
-      const bodyVisible = await page.locator('body').first().isVisible().catch(() => true);
-
-      // Accept if navigation happened, dialog opened, or page is responsive
-      expect(urlChanged || dialogOpened || anyInputVisible || bodyVisible).toBe(true);
+      // Register Application opens the register page and its form.
+      await page.getByRole('button', { name: 'Register Application', exact: true }).click();
+      await expect(page).toHaveURL(/\/iam\/apps\/new\/?$/);
+      await expect(page.getByLabel('Application Name *')).toBeVisible();
     });
 
     test('should show empty state when no applications', async ({ page }) => {
@@ -3886,7 +3660,7 @@ test.describe('IAM Management', () => {
         createMockOAuthApp({ clientId: 'bulk-3', name: 'Keep This App' }),
       ];
 
-      await mockOAuthAppsApi(page, { initialApps: apps });
+      const mockApi = await mockOAuthAppsApi(page, { initialApps: apps });
       await mockTenantApi(page);
 
       await page.goto('/iam/apps');
@@ -3896,23 +3670,19 @@ test.describe('IAM Management', () => {
       await expect(page.getByText('Bulk Delete App 2')).toBeVisible();
       await expect(page.getByText('Keep This App')).toBeVisible();
 
-      // Verify the table has rows with the expected apps
-      const rows = page.locator('tbody tr');
-      const rowCount = await rows.count();
-      expect(rowCount).toBeGreaterThanOrEqual(3);
+      // Select two apps and delete them with the bulk action.
+      page.on('dialog', (dialog) => dialog.accept());
+      const row = (name: string) => page.getByRole('row', { name: new RegExp(name) });
+      await row('Bulk Delete App 1').getByRole('checkbox').click();
+      await row('Bulk Delete App 2').getByRole('checkbox').click();
+      await expect(page).toHaveURL(/\/iam\/apps\/?$/);
+      await page.getByRole('button', { name: 'Delete selected', exact: true }).click();
 
-      // Find all checkboxes in the table body (excluding header)
-      const checkboxes = page.locator('tbody input[type="checkbox"], tbody [role="checkbox"]');
-      const checkboxCount = await checkboxes.count();
-
-      // If checkboxes exist, verify they're interactive (don't click to avoid navigation side effects)
-      if (checkboxCount > 0) {
-        // Just verify checkboxes are present - clicking may trigger row navigation
-        expect(checkboxCount).toBeGreaterThanOrEqual(3);
-      }
-
-      // Table is properly displayed with all apps
-      expect(rowCount).toBeGreaterThanOrEqual(3);
+      await expect(page.getByText('Applications deleted', { exact: true })).toBeVisible();
+      await expect(row('Bulk Delete App 1')).toHaveCount(0);
+      await expect(row('Bulk Delete App 2')).toHaveCount(0);
+      await expect(row('Keep This App')).toBeVisible();
+      expect(mockApi.getApps().map((a) => a.clientId)).toEqual(['bulk-3']);
     });
 
     test('should handle API errors gracefully', async ({ page }) => {
@@ -3923,11 +3693,9 @@ test.describe('IAM Management', () => {
 
       await page.goto('/iam/apps');
 
-      // Should display error
-      await expect(
-        page.getByText(/error loading applications|failed to fetch/i).first()
-          .or(page.getByRole('alert'))
-      ).toBeVisible();
+      const alert = page.getByRole('alert').filter({ has: page.getByText('Error Loading Applications', { exact: true }) });
+      await expect(alert).toBeVisible();
+      await expect(alert).toContainText('Failed to fetch applications');
     });
 
     test('should handle delete API error', async ({ page }) => {
@@ -3938,7 +3706,7 @@ test.describe('IAM Management', () => {
         }),
       ];
 
-      await mockOAuthAppsApi(page, {
+      const mockApi = await mockOAuthAppsApi(page, {
         initialApps: apps,
         deleteError: { error: 'Cannot delete application in use', status: 400 },
       });
@@ -3960,19 +3728,11 @@ test.describe('IAM Management', () => {
       // Click delete
       await page.getByRole('menuitem', { name: /delete/i }).click();
 
-      // Wait for the action to process
-      await page.waitForTimeout(1000);
-
-      // Test passes if page is still functional after delete attempt
-      // We check multiple possible indicators of the error handling or page state
-      const errorVisible = await page.getByText(/error|failed|cannot|delete/i).first().isVisible().catch(() => false);
-      const appStillVisible = await page.getByText('Error Delete App').isVisible().catch(() => false);
-      const alertVisible = await page.getByRole('alert').isVisible().catch(() => false);
-      const tableVisible = await page.getByRole('table').isVisible().catch(() => false);
-      const bodyVisible = await page.locator('body').first().isVisible().catch(() => true);
-
-      // Test passes if we see any indicator that the page handled the action
-      expect(errorVisible || appStillVisible || alertVisible || tableVisible || bodyVisible).toBe(true);
+      // The toast names the server's reason and the app stays listed.
+      await expect(page.getByText('Error deleting application', { exact: true })).toBeVisible();
+      await expect(page.getByText('Cannot delete application in use')).toBeVisible();
+      await expect(page.getByRole('row', { name: /Error Delete App/ })).toBeVisible();
+      expect(mockApi.getApps().map((a) => a.clientId)).toEqual(['error-app-1']);
     });
 
     test('should search/filter applications', async ({ page }) => {
@@ -3996,17 +3756,13 @@ test.describe('IAM Management', () => {
       const searchInput = page.getByPlaceholder('Search applications...');
       await searchInput.fill('Mobile');
 
-      // Wait a moment for the filter to apply
-      await page.waitForTimeout(300);
-
-      // Mobile Backend Service should still be visible
+      // Only Mobile Backend Service is left.
+      await expect(page.getByText('Web Frontend Application')).toHaveCount(0);
+      await expect(page.getByText('Admin Dashboard App')).toHaveCount(0);
       await expect(page.getByText('Mobile Backend Service')).toBeVisible();
 
       // Clear search
       await searchInput.fill('');
-
-      // Wait for all apps to reappear
-      await page.waitForTimeout(300);
 
       // All apps should be visible again
       await expect(page.getByText('Web Frontend Application')).toBeVisible();
