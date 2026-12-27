@@ -1,6 +1,6 @@
 # TPM: user guide
 
-> **Status: NORMATIVE** · Scope: the TPM and vTPM runtime pages of the web console · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: the TPM and vTPM runtime pages of the web console · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
 These pages work on the server's own TPM. The **vTPM Runtime** page works on the virtual TPM of one VM bundle.
@@ -51,7 +51,7 @@ Your browser cannot prove that the channel binding in the quote belongs to its o
 2. To unseal, first choose the same PCRs on **Seal Data**. The **Unseal Data** tab has no PCR list; it uses that choice.
 3. On **Unseal Data**, enter the same common name.
 
-The console sends only the common name and the PCRs when it unseals. Use plain Latin characters in the data.
+The console sends only the common name and the PCRs when it unseals. Text in any language unseals unchanged. A value that is not valid UTF-8 text is shown as hex, with a note that says so. This includes accented text that an earlier version of the page sealed.
 
 ### Extend a PCR
 
@@ -63,11 +63,13 @@ Open **PCR Banks**, extend the PCR you choose and confirm. The default is PCR 16
 2. Use the icons on the row to write text to the index and to read it. After a write, read the index to check it.
 3. Undefine the index when you are done, and confirm.
 
-Text longer than the index is cut to its size. Use plain Latin characters.
+The console writes text in any language as UTF-8, and the write dialog counts its bytes. Text larger than the index is refused, never cut. A read shows the text without the unused bytes after it, and every byte as hex. Bytes that are not valid UTF-8 are shown as hex only.
+
+The define dialog accepts a handle from `0x01000000` to `0x01FFFFFF` and a size from 1 to 2048 bytes.
 
 ### Read the event log
 
-Open **Event Log** and choose **Download .bin**. Read the file with a tool such as `tpm2_eventlog`. The page itself lists events only when the server sends them already decoded, and then only the first 200.
+Open **Event Log** and choose **Download .bin**. Read the file with a tool such as `tpm2_eventlog`. The page itself lists events only when the server sends them already decoded, and then it lists all of them.
 
 ### Provision the TPM
 

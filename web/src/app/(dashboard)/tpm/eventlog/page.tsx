@@ -271,7 +271,7 @@ export default function TPMEventLogPage() {
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {entries.slice(0, 200).map((e, i) => {
+                {entries.map((e, i) => {
                   const display = e.eventString;
                   const label = PCR_LABELS[e.pcrIndex];
                   return (
@@ -291,11 +291,6 @@ export default function TPMEventLogPage() {
                 })}
               </TableBody>
             </Table>
-          )}
-          {entries.length > 200 && (
-            <p className="text-xs text-muted-foreground mt-2">
-              Showing first 200 of {entries.length} events. Filter by PCR to see more.
-            </p>
           )}
         </CardContent>
       </Card>
