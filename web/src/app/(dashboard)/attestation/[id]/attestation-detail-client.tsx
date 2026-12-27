@@ -140,7 +140,12 @@ export default function AttestationDetailPage({ params }: { params: Promise<{ id
       {/* Header */}
       <div className="flex items-start justify-between">
         <div className="flex items-center gap-4">
-          <Button variant="ghost" size="icon" onClick={() => router.push("/attestation")}>
+          <Button
+            variant="ghost"
+            size="icon"
+            aria-label="Back to attestations"
+            onClick={() => router.push("/attestation")}
+          >
             <ArrowLeft className="h-5 w-5" />
           </Button>
           <div>

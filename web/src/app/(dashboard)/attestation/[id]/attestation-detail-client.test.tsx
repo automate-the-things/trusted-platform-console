@@ -1,5 +1,5 @@
 import { Suspense } from 'react';
-import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { ok, stubControlPlane, withControlPlane, type Answer } from '@/test/control-plane-fetch';
@@ -9,8 +9,10 @@ import AttestationDetailPage from './attestation-detail-client';
 // when the server's capabilities listing offers the op (#2038); when the op
 // is off the manifest is not fetched and the server's reason is shown.
 
+const { push } = vi.hoisted(() => ({ push: vi.fn() }));
+
 vi.mock('next/navigation', () => ({
-  useRouter: () => ({ push: vi.fn() }),
+  useRouter: () => ({ push }),
   usePathname: () => '/attestation/m-1',
 }));
 
@@ -48,6 +50,7 @@ describe('AttestationDetailPage capability gate', () => {
   afterEach(() => {
     cleanup();
     vi.unstubAllGlobals();
+    push.mockReset();
   });
 
   it('shows the manifest from GetManifest when the server offers it', async () => {
@@ -56,6 +59,14 @@ describe('AttestationDetailPage capability gate', () => {
 
     expect(await screen.findByRole('heading', { name: 'lab-node-1' })).toBeTruthy();
     expect(sent.some((r) => r.method === 'GET' && r.path === '/api/v1/attestation/manifests/m-1')).toBe(true);
+  });
+
+  it('names the icon-only back button and returns to the attestation list', async () => {
+    stubControlPlane({ [CAPS_PATH]: caps(), [GET_PATH]: manifest });
+    await renderPage();
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Back to attestations' }));
+    expect(push).toHaveBeenCalledWith('/attestation');
   });
 
   it("does not fetch the manifest and shows the server's reason when the op is off", async () => {
