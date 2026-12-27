@@ -18,7 +18,7 @@ A unit is a directory with its own `package.json` and `package-lock.json`. The `
 - `WEB_SKIP.<unit>` skips a unit. The only accepted value is `core-sdk-unpublished`. `make web-skips` prints every skip with its reason. No unit is skipped.
 - Each unit builds into its own `dist/`, which `make dist` packs. `web/next.config.mjs` sets `distDir` for this: with `output: 'export'` it names the directory of the export, and the build itself stays in `web/.next/`.
 - `WEB_TEST_UNITS` lists units that hold only tests. It is empty.
-- `test/integration/web/` is not a unit. It has no lock file, and `make web-check` rejects a unit without one.
+- `test/integration/web/` is not a unit yet. It has its own `package.json` with `lint`, `typecheck` and `e2e` scripts, but no lock file, and `make web-check` rejects a unit without one. It becomes `WEB_TEST_UNITS := test/integration/web:<name>` once its first lock file is committed ([issue #1](https://github.com/automate-the-things/trusted-platform-console/issues/1)).
 
 ## Targets
 
@@ -54,7 +54,7 @@ These run for every unit that is not skipped.
 
 `VERSION` is the release tag without its `v`.
 
-`make e2e` runs the mocked suite of `web/`. The desktop unit has no `e2e` script.
+`make e2e` runs `npm run e2e` in `web/`: the mocked suite, then `npm run build` and the real-server suite against the pinned server. After each suite, `scripts/check-e2e-ran.mjs` reads that suite's Playwright JSON report under `test-results/`, prints the numbers of run and skipped tests, each skip reason and each `gap` annotation, and fails when no test ran. The script fails when either suite fails. The desktop unit has no `e2e` script.
 
 `make check-standalone` runs `scripts/check-standalone.test.mjs`, which requires that:
 
@@ -108,7 +108,7 @@ Each running unit repeats the pins in `package.json`: `engines.node`, `packageMa
 
 The image hash is the first 16 characters of the sha256 over `build/docker/devcontainer/Dockerfile`, `scripts/tool-pins.sh`, `scripts/install-trivy.sh` and `.trivy-version`. A change to any of them gives a new image.
 
-`scripts/core-pins.sh` is the place to pin the go-trusted-platform server for the end-to-end job. `CORE_SERVER_VERSION` is `none`: go-trusted-platform releases the server, but this repository does not pin one, so the job runs no end-to-end suite. [Pending upstream releases](#pending-upstream-releases) has the steps to adopt it.
+`scripts/core-pins.sh` pins the go-trusted-platform server for the end-to-end job: release 0.2.99-alpha, the SDK's, as `go-trusted-platform-server-0.2.99-alpha-linux-amd64.tar.gz` with its SHA-256. [The server pin](#the-server-pin) says how the suites use it.
 
 ## The SDK pin
 
@@ -132,13 +132,24 @@ The SDK has no method to start, stop or restart a daemon service. `web/src/hooks
 |---|---|
 | `make lint` | The React hooks rules of `eslint-config-next` report errors in the pages, components and hooks, most of them `react-hooks/set-state-in-effect` |
 
+## The server pin
+
+go-trusted-platform publishes the `platformd` server for linux-amd64 on its [GitHub releases](https://github.com/automate-the-things/go-trusted-platform/releases), as `go-trusted-platform-server-<version>-linux-amd64.tar.gz` and `platformd-<version>-linux-amd64`. This repository pins the `.tar.gz` of the SDK's release: only its `platformd` has the TPM simulator. The e2e job checks its SHA-256 and unpacks it into `.core/server`; `make e2e` passes that directory as `CORE_SERVER_DIR`. To take a new release, change `CORE_SERVER_VERSION`, `CORE_SERVER_ASSET` and `CORE_SERVER_SHA256_X64` with the SDK URL: `make check-standalone` fails when the SDK and the server are not one release.
+
+- `web/e2e/real-server/global-setup.ts` starts `platformd` itself, not through Playwright's `webServer`, because it needs a run directory and a rendered configuration. It takes the binary from `PLATFORMD_BIN`, else the one `*/bin/platformd` (or `platformd`) in `CORE_SERVER_DIR`, and fails naming `CORE_SERVER_DIR` otherwise. It does not use the archive's `start.sh`, which deletes `trusted-data` in its own directory.
+- The released server has no console built in. It serves the files of its `home`, so global setup copies `web/dist` into the run directory's `trusted-data/www` and fails when `web/dist/index.html` is missing.
+- The server needs `libcrypto.so.3` and glibc 2.34 or newer. When it cannot start, global setup fails with the end of its log.
+- The released server is not built with the `e2e_seed` tag, so the specs `attestation-manifests`, `attestation-manifest-reads` and `attestation-verify` do not find their seeded manifests and fail.
+- The toolchain image has neither Go, `swtpm` nor a container engine: the live container specs skip, and the vTPM specs that need `swtpm` skip or record a `gap`.
+- `test/integration/web/` is given its server in `BACKEND_URL` (the console URL `FRONTEND_URL` defaults to it), and its global setup fails when either cannot be reached. It does not start the pinned release itself yet, and no target runs it: it waits for its first lock file ([issue #1](https://github.com/automate-the-things/trusted-platform-console/issues/1)).
+
 ## Pending upstream releases
 
-go-trusted-platform publishes the `platformd` server for linux-amd64 on its [GitHub releases](https://github.com/automate-the-things/go-trusted-platform/releases), as `go-trusted-platform-server-<version>-linux-amd64.tar.gz` and `platformd-<version>-linux-amd64`, each with its `.sha256`. `web/e2e/real-server/` and `test/integration/web/` need it. This repository does not pin it yet: `CORE_SERVER_VERSION` is `none` in `scripts/core-pins.sh`. [Issue #1](https://github.com/automate-the-things/trusted-platform-console/issues/1) tracks its adoption.
+What the suites need from go-trusted-platform that its 0.2.99-alpha release does not give ([issue #1](https://github.com/automate-the-things/trusted-platform-console/issues/1)):
 
-To adopt the server, set `CORE_SERVER_VERSION`, `CORE_SERVER_ASSET` (the name of the release file) and `CORE_SERVER_SHA256_X64` in `scripts/core-pins.sh`. Take the server from the same release as the SDK.
-
-The pin alone does not run the suites that need a server. `make e2e` runs `npm run e2e`, which is the mocked suite. The job must also run the real-server and integration suites, and give the real-server suite the path of the daemon in `PLATFORMD_BIN`.
+- The SDK package's `dist/cjs/` has no `package.json` with `"type": "commonjs"`, so Node loads its CommonJS build as an ES module and fails (0.2.104-alpha has the same layout). The real-server suite does not need it: `web/e2e/real-server/package.json` sets `"type": "module"`, so Playwright loads the specs, fixtures and global setup as ES modules and the SDK resolves through its `"import"` condition to `dist/esm`. Code that `require`s the SDK still fails.
+- A way to seed the attestation manifests in a released server (the `e2e_seed` tag).
+- The `e2e-init` helper of the live container specs, which global setup builds with Go.
 
 ## Configuration
 
@@ -166,7 +177,7 @@ The pin alone does not run the suites that need a server. `make e2e` runs `npm r
 | typecheck | `make typecheck` |
 | unit | `make test` |
 | build | `make build` |
-| e2e | `make e2e`; prints a skip notice while `CORE_SERVER_VERSION` is `none` |
+| e2e | `make e2e` against the pinned server; would print a skip notice if `CORE_SERVER_VERSION` were `none` |
 | CI Gate | Succeeds only when every other job succeeded |
 
 Only the dependency and end-to-end jobs give the container a network.

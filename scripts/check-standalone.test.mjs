@@ -95,6 +95,45 @@ function sdkRelease(pkg) {
   return /\/releases\/download\/([^/]+)\//.exec(pkg.dependencies?.['trusted-platform-sdk'] ?? '')?.[1];
 }
 
+// The CORE_SERVER_VERSION scripts/core-pins.sh sets.
+function serverVersion(pins) {
+  return /^export CORE_SERVER_VERSION=(\S*)$/m.exec(pins)?.[1];
+}
+
+// Why the SDK release of a package.json and the pinned server differ, or
+// undefined: they are one release (gui-projects.md:81).
+function versionMismatch(pkg, pins) {
+  const sdk = sdkRelease(pkg);
+  const server = serverVersion(pins);
+  return sdk === `v${server}` ? undefined : `the SDK is ${sdk}, the server ${server}`;
+}
+
+// The e2e scripts that do not end their suite with scripts/check-e2e-ran.mjs:
+// every script `npm run e2e` reaches through `npm run <name>` that runs
+// `playwright test` must call the checker, and at least one must run.
+function uncheckedSuites(pkg) {
+  const scripts = pkg.scripts ?? {};
+  if (!scripts.e2e) return ['e2e: no e2e script'];
+  const seen = new Set();
+  const queue = ['e2e'];
+  while (queue.length) {
+    const name = queue.shift();
+    if (seen.has(name) || scripts[name] === undefined) continue;
+    seen.add(name);
+    for (const m of scripts[name].matchAll(/\bnpm run ([\w:.-]+)/g)) queue.push(m[1]);
+  }
+  const suites = [...seen].filter((n) => /\bplaywright test\b/.test(scripts[n]));
+  if (suites.length === 0) return ['e2e: runs no playwright test'];
+  return suites.filter((n) => !/check-e2e-ran\.mjs/.test(scripts[n])).map((n) => `${n}: does not call check-e2e-ran.mjs`);
+}
+
+// The directories whose package.json defines e2e: the units that run, and the
+// integration suite (a test unit once its lock file exists, issue #1).
+function e2eDirs() {
+  return [...new Set([...unitsOn(), 'test/integration/web'])]
+    .filter((dir) => JSON.parse(read(`${dir}/package.json`)).scripts?.e2e);
+}
+
 // The imports of a source file that leave the unit.
 function importsOutside(dir, file, text) {
   const specifier = /(?:\b(?:from|import|require)|\.(?:mock|doMock|unmock|importActual|importMock))\s*\(?\s*(['"`])([^'"`\n]+)\1/g;
@@ -139,6 +178,47 @@ test('the server routes fixture is the unchanged copy of the SDK release', () =>
     `${fixture} is not from the SDK release: copy routes.golden of that release and update release.json`);
   assert.equal(createHash('sha256').update(read(`${fixture}/routes.golden`)).digest('hex'), sha256,
     `${fixture}/routes.golden is not the file release.json names`);
+});
+
+test('the SDK and the pinned server are one release', () => {
+  const pins = read('scripts/core-pins.sh');
+  for (const dir of unitsOn()) {
+    const pkg = JSON.parse(read(`${dir}/package.json`));
+    if (sdkRelease(pkg)) assert.equal(versionMismatch(pkg, pins), undefined, `${dir}/package.json`);
+  }
+});
+
+test('each e2e suite ends with the check that tests ran', () => {
+  const dirs = e2eDirs();
+  assert.ok(dirs.includes('web'), 'web/package.json defines no e2e script');
+  for (const dir of dirs) {
+    assert.deepEqual(uncheckedSuites(JSON.parse(read(`${dir}/package.json`))), [], `${dir}/package.json`);
+  }
+});
+
+test('the release and e2e checks report what is wrong', async (t) => {
+  const pkg = (v) => ({ dependencies: { 'trusted-platform-sdk': `https://github.com/o/r/releases/download/v${v}/sdk-${v}.tgz` } });
+  const pins = (v) => `export CORE_REPO=o/r\nexport CORE_SERVER_VERSION=${v}\n`;
+  await t.test('one release', () => assert.equal(versionMismatch(pkg('0.2.99-alpha'), pins('0.2.99-alpha')), undefined));
+  await t.test('SDK and server differ', () => {
+    assert.equal(versionMismatch(pkg('0.2.99-alpha'), pins('0.2.98-alpha')), 'the SDK is v0.2.99-alpha, the server 0.2.98-alpha');
+    assert.notEqual(versionMismatch(pkg('0.2.99-alpha'), pins('none')), undefined);
+  });
+  const check = 'node ../scripts/check-e2e-ran.mjs mocked r.json';
+  await t.test('every suite checked', () => {
+    assert.deepEqual(uncheckedSuites({ scripts: {
+      e2e: 'npm run e2e:a && npm run e2e:b', 'e2e:a': `playwright test; s=$?; ${check} || exit 1; exit $s`, 'e2e:b': `playwright test -c b.ts; ${check}`,
+    } }), []);
+  });
+  await t.test('a suite without the check', () => {
+    assert.deepEqual(uncheckedSuites({ scripts: { e2e: 'playwright test' } }), ['e2e: does not call check-e2e-ran.mjs']);
+    assert.deepEqual(uncheckedSuites({ scripts: { e2e: 'npm run e2e:a && npm run e2e:b', 'e2e:a': `playwright test; ${check}`, 'e2e:b': 'playwright test -c b.ts' } }),
+      ['e2e:b: does not call check-e2e-ran.mjs']);
+  });
+  await t.test('no suite at all', () => {
+    assert.deepEqual(uncheckedSuites({ scripts: { e2e: 'echo none' } }), ['e2e: runs no playwright test']);
+    assert.deepEqual(uncheckedSuites({ scripts: {} }), ['e2e: no e2e script']);
+  });
 });
 
 test('no source file imports from outside its unit', () => {

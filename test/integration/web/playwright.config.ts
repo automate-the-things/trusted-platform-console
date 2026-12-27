@@ -1,96 +1,69 @@
 /**
- * Playwright configuration for Integration Testing
+ * Playwright configuration for the integration suite: the console against a
+ * running platform server, nothing mocked but what a spec mocks itself.
  *
- * This configuration is for running integration tests against a real backend.
- * Tests should be run in the devcontainer environment with all services running.
+ * The suite is given its server: BACKEND_URL is the server's base URL, and
+ * FRONTEND_URL the console's, by default the same, since the released server
+ * serves the console from its home directory (issue #1). global-setup.ts
+ * fails before any test when either cannot be reached: the suite never runs
+ * without a server. Starting the pinned release from CORE_SERVER_DIR, as the
+ * real-server suite in web/ does, is not wired here yet.
  *
- * Run it with `make web-integration-suite` (WEB_SRC selects the frontend). The
- * target links this directory's node_modules to $(WEB_SRC)/node_modules, so the
- * config, the fixtures and the specs resolve @playwright/test from the frontend's
- * tree, then runs from here:
- *   node node_modules/@playwright/test/cli.js test --config playwright.config.ts
- *
- * The integration image has no package manager (#3089): the launcher and the web
- * server run the packages' own entry points with node.
+ * Run from this directory, with this directory's own node_modules:
+ *   npm run e2e                  the suite, then scripts/check-e2e-ran.mjs
+ *   HEADED=1 npx playwright test  with a visible browser
  *
  * See https://playwright.dev/docs/test-configuration
  */
 
-// @playwright/test resolves through ./node_modules, the link
-// `make web-integration-suite` makes to the frontend's tree.
 import { defineConfig, devices } from '@playwright/test';
 import path from 'path';
 
-// Get the directory where this config file lives
-const integrationTestDir = path.dirname(__filename);
-
-// The frontend Next.js serves: the image's WEB_SRC (web unless it was built
-// for another), at the repository root three levels up.
-const frontendDir = path.resolve(integrationTestDir, '..', '..', '..', process.env.WEB_SRC || 'web');
+const integrationTestDir = __dirname;
+const isCI = !!process.env.CI;
+const isHeaded = process.env.HEADED === '1' || process.env.HEADED === 'true';
+const jsonReport = path.join(integrationTestDir, 'test-results', 'e2e-integration.json');
 
 export default defineConfig({
   testDir: integrationTestDir,
   fullyParallel: true,
-  forbidOnly: !!process.env.CI,
-  retries: process.env.CI ? 2 : 1,
-  workers: process.env.CI ? 1 : 2,
-  reporter: process.env.CI
-    ? [['github'], ['html', { outputFolder: path.join(integrationTestDir, 'playwright-report') }]]
-    : [['html', { outputFolder: path.join(integrationTestDir, 'playwright-report') }], ['list']],
+  forbidOnly: isCI,
+  retries: isCI ? 2 : 1,
+  workers: isCI ? 1 : 2,
+  // The JSON report is what scripts/check-e2e-ran.mjs counts (`npm run e2e`).
+  reporter: isCI
+    ? [['github'], ['json', { outputFile: jsonReport }], ['html', { outputFolder: path.join(integrationTestDir, 'playwright-report'), open: 'never' }]]
+    : [['list'], ['json', { outputFile: jsonReport }], ['html', { outputFolder: path.join(integrationTestDir, 'playwright-report'), open: 'never' }]],
 
   use: {
-    // Base URL for the frontend
-    baseURL: process.env.FRONTEND_URL || 'http://localhost:3000',
-
-    // Collect trace on first retry
+    // The console: FRONTEND_URL, else the server that serves it.
+    baseURL: process.env.FRONTEND_URL || process.env.BACKEND_URL,
+    headless: !isHeaded,
     trace: 'on-first-retry',
-
-    // Take screenshot on failure
     screenshot: 'only-on-failure',
-
-    // Video recording for debugging
     video: 'on-first-retry',
-
-    // Accept self-signed certificates for backend API
+    // The server's certificate is self-signed.
     ignoreHTTPSErrors: true,
-
-    // Extra HTTP headers
     extraHTTPHeaders: {
       'Accept': 'application/json',
     },
   },
 
-  // Timeouts
   timeout: 60000,
   expect: {
     timeout: 10000,
   },
 
-  // Test projects
+  // Chromium only: the WebAuthn virtual authenticator is a CDP feature.
   projects: [
     {
       name: 'chromium',
-      use: { ...devices['Desktop Chrome'] },
+      use: { ...devices['Desktop Chrome'], ignoreHTTPSErrors: true },
     },
   ],
 
-  // Global setup and teardown - use absolute paths
   globalSetup: path.join(integrationTestDir, 'global-setup.ts'),
   globalTeardown: path.join(integrationTestDir, 'global-teardown.ts'),
 
-  // Web server configuration
-  webServer: [
-    {
-      // Frontend Next.js server, started in the frontend's directory whatever
-      // directory Playwright was launched from.
-      command: 'node node_modules/next/dist/bin/next dev --webpack',
-      cwd: frontendDir,
-      url: 'http://localhost:3000',
-      reuseExistingServer: !process.env.CI,
-      timeout: 120000,
-    },
-  ],
-
-  // Output directory for test artifacts
   outputDir: path.join(integrationTestDir, 'test-results'),
 });

@@ -127,25 +127,14 @@ export default function TPMPCRsPage() {
     }
   };
 
-  const copyToClipboard = async (text: string) => {
-    try {
-      await navigator.clipboard.writeText(text);
-      toast({
-        title: "Copied to clipboard",
-        description: "PCR value has been copied to clipboard",
-        variant: "success",
-      });
-    } catch {
-      toast({ title: "Copy failed", description: "The browser refused access to the clipboard", variant: "destructive" });
-    }
-  };
+\1  };
 
   const copyAllPCRs = () => {
     if (!pcrValues) return;
     const pcrText = pcrValues
       .map((pcr) => `PCR[${pcr.index}]: ${pcr.value}`)
       .join("\n");
-    copyToClipboard(pcrText);
+    void copyToClipboard(pcrText);
   };
 
   const isZeroPCR = (value: string) => {
@@ -348,7 +337,7 @@ export default function TPMPCRsPage() {
                             <Button
                               variant="ghost"
                               size="icon"
-                              onClick={() => copyToClipboard(hexValue)}
+                              onClick={() => void copyToClipboard(hexValue)}
                             >
                               <Copy className="h-4 w-4" />
                             </Button>

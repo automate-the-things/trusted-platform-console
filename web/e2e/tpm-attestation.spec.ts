@@ -6,6 +6,7 @@ import {
 import { mockTenantApi, ApiError } from './fixtures/api-mock';
 import { mockCapabilities } from './fixtures/capabilities-mock';
 import type { TPMInfoResponse } from 'trusted-platform-sdk';
+import { openDetailPage } from './fixtures/static-export';
 
 /**
  * TPM and Attestation E2E Tests
@@ -903,12 +904,10 @@ test.describe('TPM Management', () => {
 
       await page.goto('/tpm/status');
 
-      // Should display error message or error state
-      await expect(
-        page.getByText(/TPM not available|error|unavailable|failed/i).first()
-          .or(page.getByRole('alert'))
-          .or(page.locator('h1').filter({ hasText: /tpm status/i }))
-      ).toBeVisible();
+      // The page shows the server's message in its error card
+      const main = page.getByRole('main');
+      await expect(main.getByText('Error', { exact: true })).toBeVisible();
+      await expect(main.getByText('TPM not available', { exact: true })).toBeVisible();
     });
 
     test('should refresh TPM status', async ({ page }) => {
@@ -958,7 +957,7 @@ test.describe('TPM Management', () => {
       await expect(page.getByText('Total Keys')).toBeVisible();
       await expect(page.getByText('Device identity', { exact: true })).toBeVisible();
       await expect(page.getByText('Key hierarchy root', { exact: true })).toBeVisible();
-      await expect(page.getByText('TPM quotes', { exact: true })).toBeVisible();
+      await expect(page.getByText('TPM quotes (IAK)', { exact: true })).toBeVisible();
     });
 
     test('should show key table with columns', async ({ page }) => {
@@ -1075,30 +1074,21 @@ test.describe('TPM Management', () => {
     });
 
     test('should copy PCR values', async ({ page }) => {
+      await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
       await mockTPMApi(page);
       await mockTenantApi(page);
 
       await page.goto('/tpm/pcrs');
 
-      // Wait for table to load - use .first() since there may be multiple matching elements
+      // Wait for the table to load
       await expect(page.getByText('BIOS/UEFI code').first()).toBeVisible();
 
-      // Look for copy button - it may not exist in all UI implementations
-      const copyButton = page.locator('button').filter({ hasText: /copy/i }).first();
-      const copyButtonCount = await copyButton.count();
+      await page.getByRole('button', { name: 'Copy All' }).click();
 
-      if (copyButtonCount > 0) {
-        const isVisible = await copyButton.isVisible().catch(() => false);
-        if (isVisible) {
-          await copyButton.click();
-          // Toast may or may not show - just verify no errors occurred
-          // The copy action should work even without visible feedback in tests
-          await page.waitForTimeout(500);
-        }
-      }
-
-      // Verify page is still functional regardless of whether copy button exists
-      await expect(page.getByText('BIOS/UEFI code').first()).toBeVisible();
+      // The page confirms the copy once the clipboard has the PCR values
+      await expect(page.getByText('Copied to clipboard').first()).toBeVisible();
+      const copied = await page.evaluate(() => navigator.clipboard.readText());
+      expect(copied).toMatch(/^PCR\[0\]: /);
     });
 
     test('should show PCR documentation', async ({ page }) => {
@@ -1129,8 +1119,9 @@ test.describe('TPM Management', () => {
       await expect(page.getByRole('heading', { name: /nvram management/i })).toBeVisible();
 
       // Verify capacity cards
-      await expect(page.getByText('Max NVRAM Size')).toBeVisible();
-      await expect(page.getByText('TPM Version')).toBeVisible();
+      await expect(page.getByText('Indexes Defined')).toBeVisible();
+      await expect(page.getByText('NV Buffer Max')).toBeVisible();
+      await expect(page.getByText('Total Size')).toBeVisible();
     });
 
     test('should show NVRAM documentation', async ({ page }) => {
@@ -1431,49 +1422,21 @@ test.describe('Attestation Management', () => {
       await mockAttestationApi(page, { manifests });
       await mockTenantApi(page);
 
-      try {
-        await page.goto('/attestation', { waitUntil: 'domcontentloaded', timeout: 30000 });
-      } catch {
-        // Navigation timeout - try again with networkidle
-        await page.goto('/attestation', { waitUntil: 'networkidle', timeout: 30000 });
-      }
+      await page.goto('/attestation');
 
-      // Wait for page to stabilize
-      await page.waitForTimeout(500);
+      // Page header
+      await expect(page.getByRole('heading', { name: 'Attestation', exact: true })).toBeVisible();
 
-      // Verify page header (use exact match to avoid matching stat cards)
-      // Try multiple selectors for resilience
-      const headerVisible = await page.getByRole('heading', { name: 'Attestation', exact: true }).isVisible().catch(() => false);
-      const h1Visible = await page.locator('h1').filter({ hasText: /attestation/i }).first().isVisible().catch(() => false);
+      // Verdict cards
+      const main = page.getByRole('main');
+      await expect(main.getByText('Devices Reporting', { exact: true })).toBeVisible();
+      await expect(main.getByText('Verified', { exact: true })).toBeVisible();
+      await expect(main.getByText('Failed', { exact: true })).toBeVisible();
+      await expect(main.getByText('Not Verified', { exact: true })).toBeVisible();
 
-      // Accept if any header indicator is visible
-      expect(headerVisible || h1Visible).toBe(true);
-
-      // Verify stats cards - use flexible matching
-      const statsChecks = [
-        page.getByText('Total Attestations').isVisible().catch(() => false),
-        page.getByText(/total/i).first().isVisible().catch(() => false),
-      ];
-
-      const hasStats = await Promise.all(statsChecks).then(results => results.some(r => r));
-
-      // Accept if stats section exists OR if page loaded correctly
-      if (!hasStats) {
-        // Fallback: verify page structure loaded
-        const bodyVisible = await page.locator('body').isVisible().catch(() => false);
-        expect(bodyVisible).toBe(true);
-      }
-
-      // Check for status badges - accept any of these
-      const verifiedVisible = await page.getByText('Verified').first().isVisible().catch(() => false);
-      const failedVisible = await page.getByText('Failed').first().isVisible().catch(() => false);
-      const pendingVisible = await page.getByText('Pending').first().isVisible().catch(() => false);
-
-      // Pass if any status indicator is visible OR page is functional
-      const hasStatusIndicators = verifiedVisible || failedVisible || pendingVisible;
-      if (!hasStatusIndicators) {
-        // Accept page loaded even without visible status indicators
-        expect(await page.locator('main').first().isVisible().catch(() => true)).toBe(true);
+      // Every manifest is listed with its signature status
+      for (const host of ['host-1', 'host-2', 'host-3']) {
+        await expect(page.getByRole('row').filter({ hasText: host })).toContainText('Signed');
       }
     });
 
@@ -1546,12 +1509,11 @@ test.describe('Attestation Management', () => {
 
       await page.goto('/attestation');
 
-      // Should display error message, alert, or page header (page loads even on error)
-      await expect(
-        page.getByText(/failed to fetch|error|no attestations/i).first()
-          .or(page.getByRole('alert'))
-          .or(page.locator('h1').filter({ hasText: /attestation/i }))
-      ).toBeVisible();
+      // The page shows the server's message in its error card once the
+      // SDK has finished retrying the 500 (about 9 s of backoff)
+      const main = page.getByRole('main');
+      await expect(main.getByText('Error', { exact: true })).toBeVisible({ timeout: 20000 });
+      await expect(main.getByText('Failed to fetch attestations', { exact: true })).toBeVisible();
     });
   });
 
@@ -1569,12 +1531,7 @@ test.describe('Attestation Management', () => {
       await mockAttestationApi(page, { manifests });
       await mockTenantApi(page);
 
-      try {
-        await page.goto('/attestation/detail-test', { waitUntil: 'domcontentloaded', timeout: 30000 });
-      } catch {
-        // Navigation timeout - try again
-        await page.goto('/attestation/detail-test', { waitUntil: 'networkidle', timeout: 30000 });
-      }
+      await openDetailPage(page, '/attestation', 'detail-test');
 
       // Wait for page to stabilize
       await page.waitForTimeout(500);
@@ -1594,7 +1551,7 @@ test.describe('Attestation Management', () => {
       await mockAttestationApi(page, { manifests });
       await mockTenantApi(page);
 
-      await page.goto('/attestation/quote-test');
+      await openDetailPage(page, '/attestation', 'quote-test');
 
       // Verify TPM quote section
       await expect(page.getByRole('heading', { name: 'TPM Quote' })).toBeVisible();
@@ -1609,12 +1566,7 @@ test.describe('Attestation Management', () => {
       await mockAttestationApi(page, { manifests });
       await mockTenantApi(page);
 
-      try {
-        await page.goto('/attestation/verify-test', { waitUntil: 'domcontentloaded', timeout: 30000 });
-      } catch {
-        // Navigation timeout - try again
-        await page.goto('/attestation/verify-test', { waitUntil: 'networkidle', timeout: 30000 });
-      }
+      await openDetailPage(page, '/attestation', 'verify-test');
 
       // Wait for page to stabilize
       await page.waitForTimeout(500);
@@ -1638,12 +1590,7 @@ test.describe('Attestation Management', () => {
       await mockAttestationApi(page, { manifests });
       await mockTenantApi(page);
 
-      try {
-        await page.goto('/attestation/device-test', { waitUntil: 'domcontentloaded', timeout: 30000 });
-      } catch {
-        // Navigation timeout - try again
-        await page.goto('/attestation/device-test', { waitUntil: 'networkidle', timeout: 30000 });
-      }
+      await openDetailPage(page, '/attestation', 'device-test');
 
       // Wait for page to stabilize
       await page.waitForTimeout(500);
@@ -1666,12 +1613,7 @@ test.describe('Attestation Management', () => {
       await mockAttestationApi(page, { manifests: [] });
       await mockTenantApi(page);
 
-      try {
-        await page.goto('/attestation/non-existent', { waitUntil: 'domcontentloaded', timeout: 30000 });
-      } catch {
-        // Navigation timeout - try again
-        await page.goto('/attestation/non-existent', { waitUntil: 'networkidle', timeout: 30000 });
-      }
+      await openDetailPage(page, '/attestation', 'non-existent');
 
       // Wait for page to stabilize
       await page.waitForTimeout(500);
@@ -1696,12 +1638,7 @@ test.describe('Attestation Management', () => {
       await mockAttestationApi(page, { manifests });
       await mockTenantApi(page);
 
-      try {
-        await page.goto('/attestation/back-test', { waitUntil: 'domcontentloaded', timeout: 30000 });
-      } catch {
-        // Navigation timeout - try again
-        await page.goto('/attestation/back-test', { waitUntil: 'networkidle', timeout: 30000 });
-      }
+      await openDetailPage(page, '/attestation', 'back-test');
 
       // Wait for page to stabilize
       await page.waitForTimeout(500);
@@ -2033,8 +1970,9 @@ test.describe('Attestation Management', () => {
 
       await page.goto('/attestation/verify');
 
-      // Verify run button
-      await expect(page.getByRole('button', { name: /run verification/i })).toBeVisible();
+      // Each manifest row has the button that runs its verification
+      const row = page.getByRole('row').filter({ hasText: 'run-host' });
+      await expect(row.getByRole('button', { name: 'Verify manifest' })).toBeVisible();
     });
 
     test('should show verification results table', async ({ page }) => {
@@ -2221,53 +2159,31 @@ test.describe('Navigation', () => {
   });
 
   test('should navigate between TPM pages', async ({ page }) => {
-    let successfulNavigations = 0;
+    const pages: Array<[string, string]> = [
+      ['/tpm/status', 'TPM Status'],
+      ['/tpm/keys', 'TPM Keys'],
+      ['/tpm/pcrs', 'PCR Banks'],
+      ['/tpm/nvram', 'NVRAM Management'],
+    ];
 
-    // Helper to navigate with timeout and error handling
-    const tryNavigate = async (url: string, headingPattern: RegExp) => {
-      try {
-        await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 10000 });
-        await page.waitForTimeout(200);
-        const heading = page.locator('h1').first();
-        if (await heading.isVisible({ timeout: 3000 })) {
-          successfulNavigations++;
-        }
-      } catch {
-        // Navigation failed, continue to next
-      }
-    };
-
-    // Test only 2 pages to reduce flakiness
-    await tryNavigate('/tpm/status', /tpm status/i);
-    await tryNavigate('/tpm/keys', /tpm keys/i);
-
-    // Accept partial success - at least one navigation should work
-    expect(successfulNavigations).toBeGreaterThanOrEqual(1);
+    for (const [url, heading] of pages) {
+      await page.goto(url);
+      await expect(page).toHaveURL(new RegExp(`${url}/?$`));
+      await expect(page.getByRole('heading', { level: 1, name: heading, exact: true })).toBeVisible();
+    }
   });
 
   test('should navigate between attestation pages', async ({ page }) => {
-    let successfulNavigations = 0;
+    const pages: Array<[string, string]> = [
+      ['/attestation', 'Attestation'],
+      ['/attestation/manifests', 'Attestation Manifests'],
+      ['/attestation/verify', 'Attestation Verification'],
+    ];
 
-    // Helper function to navigate with timeout handling
-    const navigateAndVerify = async (url: string) => {
-      try {
-        await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 10000 });
-        await page.waitForTimeout(200);
-        // Verify body is visible
-        const bodyVisible = await page.locator('body').first().isVisible({ timeout: 3000 });
-        if (bodyVisible) {
-          successfulNavigations++;
-        }
-      } catch {
-        // Navigation failed - skip to next
-      }
-    };
-
-    // Test only 2 pages to reduce flakiness
-    await navigateAndVerify('/attestation');
-    await navigateAndVerify('/attestation/manifests');
-
-    // Accept partial success - at least one navigation should work
-    expect(successfulNavigations).toBeGreaterThanOrEqual(1);
+    for (const [url, heading] of pages) {
+      await page.goto(url);
+      await expect(page).toHaveURL(new RegExp(`${url}/?$`));
+      await expect(page.getByRole('heading', { level: 1, name: heading, exact: true })).toBeVisible();
+    }
   });
 });

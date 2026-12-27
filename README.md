@@ -4,8 +4,8 @@ The web console and the desktop GUI of [go-trusted-platform](https://github.com/
 
 | Path | What |
 |---|---|
-| `web/` | The web console (Next.js), its unit tests and its two Playwright suites |
-| `test/integration/web/` | A further Playwright suite, run against a platform server |
+| `web/` | The web console (Next.js), its unit tests and its two Playwright suites: mocked, and against the pinned platform server |
+| `test/integration/web/` | A further Playwright suite, given a running platform server |
 | `cmd/platformctl/frontend/` | The front end of the desktop GUI (Svelte, Vite) |
 | `build/`, `scripts/` | The build targets, the toolchain image and the tool pins |
 | `docs/` | The specification and the feature documentation |
@@ -14,7 +14,7 @@ The three source directories have the same paths in go-trusted-platform, so a ch
 
 ## Status
 
-Alpha, with no release yet. The desktop front end and the web console build here on their own, the web console against the released JavaScript SDK of go-trusted-platform. The web console does not pass `make lint` yet ([open failures](docs/standalone-build/engineering.md#open-failures-in-the-web-unit)), and no end-to-end suite runs, because this repository does not pin the published platform server yet ([pending upstream releases](docs/standalone-build/engineering.md#pending-upstream-releases)).
+Alpha, with no release yet. The desktop front end and the web console build here on their own, the web console against the released JavaScript SDK of go-trusted-platform. The web console does not pass `make lint` yet ([open failures](docs/standalone-build/engineering.md#open-failures-in-the-web-unit)). `make e2e` runs the mocked suite and the real-server suite against the go-trusted-platform server of the SDK's release, 0.2.99-alpha ([the server pin](docs/standalone-build/engineering.md#the-server-pin)). The integration suite is not wired in yet ([pending upstream releases](docs/standalone-build/engineering.md#pending-upstream-releases)).
 
 ## Features
 
