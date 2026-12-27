@@ -3362,11 +3362,12 @@ test.describe('IAM Management', () => {
       await page.waitForLoadState('networkidle').catch(() => {});
 
       // Should display error alert - look for the alert with error heading
-      // The AlertTitle renders as h5 inside an alert role
+      // The AlertTitle renders as h5 inside an alert role. The SDK retries
+      // the 500 with backoff (about 9 s) before the page sees it.
       const errorAlert = page.getByRole('alert').filter({
         has: page.getByText(/error loading applications/i),
       });
-      await expect(errorAlert.first()).toBeVisible({ timeout: 10000 });
+      await expect(errorAlert.first()).toBeVisible({ timeout: 20000 });
 
       // Retry button should be visible
       await expect(page.getByRole('button', { name: /retry/i })).toBeVisible();
