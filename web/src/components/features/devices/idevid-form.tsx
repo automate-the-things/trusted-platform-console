@@ -32,6 +32,8 @@ import { useToast } from '@/hooks/use-toast';
 import { useIDevID, useDevice, useMutation } from '@/hooks';
 import { useCapabilities } from '@/hooks/use-capabilities';
 import { Gated } from '@/components/features/capabilities/gated';
+import { errorMessage } from '@/lib/backend-unavailable';
+import type { DeviceKeyAlgorithm } from 'trusted-platform-sdk';
 
 // #2033 slice 3: the issue flow requests POST /api/v1/idevid/generate first.
 const issueOp = 'POST /api/v1/idevid/generate';
@@ -45,6 +47,21 @@ const idevidFormSchema = z.object({
 });
 
 type IDevIDFormValues = z.infer<typeof idevidFormSchema>;
+type KeyType = IDevIDFormValues['keyAlgorithm'];
+
+// The sizes and curves the server takes (the SDK's DeviceKeyAlgorithm):
+// RSA 2048 and 3072, ECDSA P-256 and P-384. The form offers no other.
+const KEY_ALGORITHMS: Record<KeyType, Record<number, DeviceKeyAlgorithm>> = {
+  RSA: { 2048: 'RSA_2048', 3072: 'RSA_3072' },
+  ECC: { 256: 'ECDSA_P256', 384: 'ECDSA_P384' },
+};
+
+const DEFAULT_KEY_SIZE: Record<KeyType, number> = { RSA: 2048, ECC: 256 };
+
+/** The algorithm sent for a key type and its chosen size or curve. */
+function deviceKeyAlgorithm(type: KeyType, size: number | undefined): DeviceKeyAlgorithm {
+  return KEY_ALGORITHMS[type][size ?? DEFAULT_KEY_SIZE[type]] ?? KEY_ALGORITHMS[type][DEFAULT_KEY_SIZE[type]];
+}
 
 interface IDevIDFormProps {
   onSuccess?: () => void;
@@ -57,6 +74,7 @@ export function IDevIDForm({ onSuccess, onCancel }: IDevIDFormProps) {
   const deviceService = useDevice();
   const [devices, setDevices] = useState<Array<{ id: string; name: string }>>([]);
   const [isLoadingDevices, setIsLoadingDevices] = useState(true);
+  const [devicesError, setDevicesError] = useState<string | undefined>(undefined);
 
   const form = useForm<IDevIDFormValues>({
     resolver: zodResolver(idevidFormSchema),
@@ -75,15 +93,14 @@ export function IDevIDForm({ onSuccess, onCancel }: IDevIDFormProps) {
     const fetchDevices = async () => {
       try {
         const response = await deviceService.listDevices();
-        if (response.data?.devices) {
-          setDevices(response.data.devices.map((d) => ({ id: d.id.toString(), name: d.serial || d.id.toString() })));
+        if (response.error !== undefined || !response.data) {
+          setDevicesError(errorMessage(response.error, 'The server returned no device list'));
+          return;
         }
-      } catch {
-        toast({
-          title: 'Error',
-          description: 'Failed to load devices',
-          variant: 'destructive',
-        });
+        setDevicesError(undefined);
+        setDevices((response.data.devices ?? []).map((d) => ({ id: d.id.toString(), name: d.serial || d.id.toString() })));
+      } catch (error) {
+        setDevicesError(errorMessage(error, 'Failed to load devices'));
       } finally {
         setIsLoadingDevices(false);
       }
@@ -94,13 +111,19 @@ export function IDevIDForm({ onSuccess, onCancel }: IDevIDFormProps) {
 
   const issueMutation = useMutation(
     async (values: IDevIDFormValues) => {
-      // Generate IDevID key pair
-      await idevid.generateIDevID({
+      // Generate IDevID key pair with the chosen size or curve. A refusal
+      // ends the flow: no certificate request follows it.
+      const generated = await idevid.generateIDevID({
         config: {
-          algorithm: values.keyAlgorithm === 'RSA' ? 'RSA_2048' : 'ECDSA_P256',
+          algorithm: deviceKeyAlgorithm(values.keyAlgorithm, values.keySize),
           hierarchy: 'endorsement',
         }
       });
+      if (generated.error !== undefined || generated.success === false) {
+        return { success: false, error: generated.error } as unknown as Awaited<
+          ReturnType<typeof idevid.createIDevIDCSR>
+        >;
+      }
 
       // Create CSR
       const csrResponse = await idevid.createIDevIDCSR({
@@ -124,7 +147,7 @@ export function IDevIDForm({ onSuccess, onCancel }: IDevIDFormProps) {
       onError: (error) => {
         toast({
           title: 'Error',
-          description: error instanceof Error ? error.message : 'Failed to issue certificate',
+          description: errorMessage(error, 'Failed to issue certificate'),
           variant: 'destructive',
         });
       },
@@ -174,6 +197,11 @@ export function IDevIDForm({ onSuccess, onCancel }: IDevIDFormProps) {
                     ))}
                 </SelectContent>
               </Select>
+              {devicesError !== undefined && (
+                <p role="alert" className="text-sm text-destructive">
+                  Could not load devices: {devicesError}
+                </p>
+              )}
               <FormDescription>
                 The device to issue the IDevID certificate for
               </FormDescription>
@@ -225,7 +253,14 @@ export function IDevIDForm({ onSuccess, onCancel }: IDevIDFormProps) {
             render={({ field }) => (
               <FormItem>
                 <FormLabel>Key Algorithm</FormLabel>
-                <Select onValueChange={field.onChange} defaultValue={field.value}>
+                <Select
+                  onValueChange={(value) => {
+                    field.onChange(value);
+                    // A size of the other key type is never left behind.
+                    form.setValue('keySize', DEFAULT_KEY_SIZE[value as KeyType]);
+                  }}
+                  defaultValue={field.value}
+                >
                   <FormControl>
                     <SelectTrigger>
                       <SelectValue placeholder="Select algorithm" />
@@ -253,7 +288,7 @@ export function IDevIDForm({ onSuccess, onCancel }: IDevIDFormProps) {
                   <FormLabel>Key Size (bits)</FormLabel>
                   <Select
                     onValueChange={(value) => field.onChange(parseInt(value))}
-                    defaultValue={field.value?.toString()}
+                    value={field.value?.toString()}
                   >
                     <FormControl>
                       <SelectTrigger>
@@ -263,7 +298,6 @@ export function IDevIDForm({ onSuccess, onCancel }: IDevIDFormProps) {
                     <SelectContent>
                       <SelectItem value="2048">2048 bits</SelectItem>
                       <SelectItem value="3072">3072 bits</SelectItem>
-                      <SelectItem value="4096">4096 bits</SelectItem>
                     </SelectContent>
                   </Select>
                   <FormDescription>
@@ -284,7 +318,7 @@ export function IDevIDForm({ onSuccess, onCancel }: IDevIDFormProps) {
                   <FormLabel>Curve</FormLabel>
                   <Select
                     onValueChange={(value) => field.onChange(parseInt(value))}
-                    defaultValue={field.value?.toString()}
+                    value={field.value?.toString()}
                   >
                     <FormControl>
                       <SelectTrigger>
@@ -294,7 +328,6 @@ export function IDevIDForm({ onSuccess, onCancel }: IDevIDFormProps) {
                     <SelectContent>
                       <SelectItem value="256">P-256 (NIST)</SelectItem>
                       <SelectItem value="384">P-384 (NIST)</SelectItem>
-                      <SelectItem value="521">P-521 (NIST)</SelectItem>
                     </SelectContent>
                   </Select>
                   <FormDescription>
