@@ -25,11 +25,38 @@ import { useApi, useCompute, useMutation, useToast } from '@/hooks';
 import { useCapabilities } from '@/hooks/use-capabilities';
 import type { Snapshot, VM } from 'trusted-platform-sdk';
 import { vmStateName } from '@/lib/compute-state';
+import { errorMessage } from '@/lib/backend-unavailable';
 
 // Extended snapshot type with source name
 interface SnapshotWithSource extends Snapshot {
   sourceName: string;
   sourceType: 'vm';
+  // The VM whose list held the snapshot.
+  sourceVmId: string;
+}
+
+// A VM whose snapshot list could not be read.
+interface SnapshotReadFailure {
+  vmId: string;
+  vmName: string;
+  error: string;
+}
+
+// restoreQuestion says what a restore replaces, from the snapshot's own
+// memory and disk flags; with neither flag it makes no claim.
+function restoreQuestion(snapshot: Snapshot, name: string): string {
+  const memory = snapshot.config?.memorySnapshot === true;
+  const disk = snapshot.config?.diskSnapshot === true;
+  if (memory && disk) {
+    return `Restoring snapshot ${name} replaces the VM's memory and disk contents with the snapshot's.`;
+  }
+  if (memory) {
+    return `Restoring snapshot ${name} replaces the VM's memory with the snapshot's.`;
+  }
+  if (disk) {
+    return `Restoring snapshot ${name} replaces the VM's disk contents with the snapshot's.`;
+  }
+  return `The VM will be restored from snapshot ${name}.`;
 }
 
 const sourceTypeColors = {
@@ -93,20 +120,41 @@ export default function SnapshotsPage() {
     refetch: refetchSnapshots,
   } = useApi(
     async () => {
+      const none = { snapshots: [] as SnapshotWithSource[], failures: [] as SnapshotReadFailure[] };
       if (!vms.length) {
-        return { success: true, data: { snapshots: [] as SnapshotWithSource[] } };
+        return { success: true, data: none };
       }
 
-      // Fetch snapshots for all VMs in parallel
-      const snapshotPromises = vms.map((vm: VM) =>
-        compute.listSnapshots(vm.id).then((response) => ({
-          vmId: vm.id,
-          vmName: vm.config?.name || vm.id,
-          snapshots: response.data?.snapshots || [],
-        }))
-      );
+      // Fetch snapshots for all VMs in parallel. A refused or thrown read
+      // for one VM is kept as that VM's failure, so the other VMs' snapshots
+      // still show.
+      const snapshotPromises = vms.map(async (vm: VM) => {
+        const vmName = vm.config?.name || vm.id;
+        try {
+          const response = await compute.listSnapshots(vm.id);
+          if (response.success === false) {
+            return {
+              vmId: vm.id,
+              vmName,
+              snapshots: [] as Snapshot[],
+              error: errorMessage(response.error, 'the control plane refused the read'),
+            };
+          }
+          return { vmId: vm.id, vmName, snapshots: response.data?.snapshots || [], error: undefined };
+        } catch (err) {
+          return {
+            vmId: vm.id,
+            vmName,
+            snapshots: [] as Snapshot[],
+            error: errorMessage(err, 'the connection to the control plane failed'),
+          };
+        }
+      });
 
       const results = await Promise.all(snapshotPromises);
+      const failures: SnapshotReadFailure[] = results.flatMap((result) =>
+        result.error === undefined ? [] : [{ vmId: result.vmId, vmName: result.vmName, error: result.error }]
+      );
 
       // Flatten and enrich snapshots with VM name
       const allSnapshots: SnapshotWithSource[] = results.flatMap((result) =>
@@ -114,10 +162,11 @@ export default function SnapshotsPage() {
           ...snapshot,
           sourceName: result.vmName,
           sourceType: 'vm' as const,
+          sourceVmId: result.vmId,
         }))
       );
 
-      return { success: true, data: { snapshots: allSnapshots } };
+      return { success: true, data: { snapshots: allSnapshots, failures } };
     },
     [vms],
     {
@@ -132,7 +181,17 @@ export default function SnapshotsPage() {
     }
   );
 
-  const snapshots = useMemo(() => snapshotsData?.snapshots || [], [snapshotsData]);
+  // useApi keeps its last answer when the read is switched off (no VMs) or
+  // fails, so only rows and failures of VMs still listed are shown.
+  const vmIds = useMemo(() => new Set(vms.map((vm: VM) => vm.id)), [vms]);
+  const snapshots = useMemo(
+    () => (snapshotsData?.snapshots || []).filter((s) => vmIds.has(s.sourceVmId)),
+    [snapshotsData, vmIds]
+  );
+  const readFailures = useMemo(
+    () => (snapshotsData?.failures || []).filter((f) => vmIds.has(f.vmId)),
+    [snapshotsData, vmIds]
+  );
 
   // Filter snapshots based on status
   const filteredSnapshots = useMemo(() => {
@@ -331,7 +390,7 @@ export default function SnapshotsPage() {
           </p>
         </div>
         <div className="flex gap-2">
-          <Button variant="outline" size="icon" onClick={handleRefresh} disabled={isLoading}>
+          <Button variant="outline" size="icon" aria-label="Refresh" onClick={handleRefresh} disabled={isLoading}>
             <RefreshCw className={`h-4 w-4 ${isLoading ? 'animate-spin' : ''}`} />
           </Button>
           <Gated op="POST /api/v1/compute/vms/{id}/snapshots">
@@ -411,7 +470,9 @@ export default function SnapshotsPage() {
           <p className="text-sm text-muted-foreground">
             {pending?.kind === 'delete'
               ? `Snapshot ${pendingName} will be deleted. This cannot be undone.`
-              : `The VM will be restored from snapshot ${pendingName}.`}
+              : pending
+                ? restoreQuestion(pending.snapshot, pendingName)
+                : ''}
           </p>
           <DialogFooter>
             <Button variant="outline" onClick={() => setPending(null)}>
@@ -439,6 +500,18 @@ export default function SnapshotsPage() {
         </div>
       </div>
 
+      {!vmsOff && !snapsOff && readFailures.length > 0 ? (
+        <Alert variant="destructive" data-testid="snapshots-vm-errors">
+          <AlertCircle className="h-4 w-4" />
+          <AlertTitle>Error loading snapshots</AlertTitle>
+          <AlertDescription>
+            {readFailures.map((failure) => (
+              <div key={failure.vmId}>{`${failure.vmName}: ${failure.error}`}</div>
+            ))}
+          </AlertDescription>
+        </Alert>
+      ) : null}
+
       {vmsOff ? (
         <div className="rounded-lg border border-border bg-card p-6" data-testid="snapshots-vms-off">
           <p className="font-medium">Listing VMs is not enabled on this server</p>
@@ -453,13 +526,13 @@ export default function SnapshotsPage() {
         <div className="flex items-center justify-center h-64">
           <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
         </div>
-      ) : filteredSnapshots.length === 0 ? (
+      ) : filteredSnapshots.length === 0 && readFailures.length > 0 ? null : filteredSnapshots.length === 0 ? (
         <Alert>
           <AlertCircle className="h-4 w-4" />
           <AlertTitle>No Snapshots Found</AlertTitle>
           <AlertDescription>
             {vms.length === 0
-              ? 'No VMs are currently running. Create a VM first to take snapshots.'
+              ? 'There are no virtual machines. Create a VM first to take snapshots.'
               : 'No snapshots have been created yet. Use Create Snapshot to take one.'}
           </AlertDescription>
         </Alert>

@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { ok, stubControlPlane, withControlPlane } from '@/test/control-plane-fetch';
+import { ok, stubControlPlane, withControlPlane, type SentRequest } from '@/test/control-plane-fetch';
 import { VMForm } from './vm-form';
 
 // #14: Create VM sends every value the form shows, and only those: the typed
@@ -33,7 +33,7 @@ async function submit() {
   });
 }
 
-const creates = (sent: { method: string; path: string }[]) =>
+const creates = (sent: SentRequest[]) =>
   sent.filter((r) => r.method === 'POST' && r.path === CREATE_PATH);
 
 describe('VMForm request', () => {

@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { ok, refused, stubControlPlane, withControlPlane, type Answer, type SentRequest } from '@/test/control-plane-fetch';
+import { lost, ok, refused, stubControlPlane, withControlPlane, type Answer, type SentRequest } from '@/test/control-plane-fetch';
 import SnapshotDetailClient from './snapshot-detail-client';
 
 // #2044: the snapshot detail page reads one snapshot through the SDK's
@@ -138,6 +138,28 @@ describe('SnapshotDetailClient', () => {
       screen.queryAllByTestId('toast').some((t) => t.getAttribute('data-variant') === 'destructive'),
     ).toBe(false);
     expect(screen.queryByText('Snapshot not found')).toBeNull();
+  }, 20000);
+
+  it.each([
+    ['refused', refused(409, 'compute: snapshot store locked')],
+    ['thrown', lost()],
+  ])('keeps an error card with Retry after a %s read', async (_kind, answer) => {
+    const answers: Record<string, Answer> = { 'GET /api/v1/capabilities': caps(), [`GET ${SNAPSHOT_PATH}`]: answer };
+    const sent = stubControlPlane(answers);
+    render(withControlPlane(<SnapshotDetailClient />));
+
+    const card = await screen.findByTestId('snapshot-detail-error', {}, { timeout: 15000 });
+    expect(card.textContent).toContain('Error loading snapshot');
+    expect(screen.queryByText('Snapshot not found')).toBeNull();
+    const before = reads(sent).length;
+
+    answers[`GET ${SNAPSHOT_PATH}`] = storedSnapshot();
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    });
+    await screen.findByRole('heading', { level: 1, name: 'pre-upgrade' });
+    expect(reads(sent).length).toBeGreaterThan(before);
+    expect(screen.queryByTestId('snapshot-detail-error')).toBeNull();
   }, 20000);
 
   it('asks for the VM when the vm query is missing', async () => {

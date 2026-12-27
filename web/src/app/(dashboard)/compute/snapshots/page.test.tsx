@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { ok, refused, stubControlPlane, withControlPlane, type Answer, type SentRequest } from '@/test/control-plane-fetch';
+import { lost, ok, refused, stubControlPlane, withControlPlane, type Answer, type SentRequest } from '@/test/control-plane-fetch';
 import SnapshotsPage from './page';
 
 // #2044: the Snapshots page's Create Snapshot opens a gated dialog (source
@@ -354,5 +354,105 @@ describe('SnapshotsPage row actions', () => {
     await waitFor(() =>
       expect(toasts('destructive').some((t) => (t.textContent ?? '').includes('in use'))).toBe(true),
     );
+  });
+});
+
+// #14 items 16 to 19: a failed read for one machine is named and the others
+// stay listed; rows of machines that are gone do not stay; the empty state
+// tells no machines from no snapshots; the restore question says what the
+// snapshot replaces.
+describe('SnapshotsPage per-machine reads and the restore question', () => {
+  const LIST2 = '/api/v1/compute/vms/vm-2/snapshots';
+
+  function snapshot(id: string, vmId: string, name: string, flags: Record<string, boolean> = {}) {
+    return {
+      id,
+      vmId,
+      config: { name, ...flags },
+      createdAt: '2026-11-01T00:00:00Z',
+      sizeBytes: 1048576,
+      vmState: 'VM_STATE_RUNNING',
+    };
+  }
+
+  function twoMachines(second: Answer): Record<string, Answer> {
+    return {
+      'GET /api/v1/capabilities': caps(),
+      'GET /api/v1/compute/vms': ok({
+        vms: [
+          { id: 'vm-1', config: { name: 'web-1' }, state: 'VM_STATE_RUNNING' },
+          { id: 'vm-2', config: { name: 'db-1' }, state: 'VM_STATE_RUNNING' },
+        ],
+      }),
+      [`GET ${LIST}`]: ok({ snapshots: [snapshot('s1', 'vm-1', 'nightly')] }),
+      [`GET ${LIST2}`]: second,
+    };
+  }
+
+  it.each([
+    ['refused', refused(409, 'compute: snapshot store locked')],
+    ['thrown', lost()],
+  ])('names the machine whose read is %s and keeps the others listed', async (_kind, second) => {
+    stubControlPlane(twoMachines(second));
+    render(withControlPlane(<SnapshotsPage />));
+
+    const alert = await screen.findByTestId('snapshots-vm-errors', {}, { timeout: 15000 });
+    expect(alert.textContent).toContain('Error loading snapshots');
+    expect(alert.textContent).toContain('db-1');
+    expect(alert.textContent).not.toContain('web-1');
+    expect(screen.getByText('nightly')).toBeTruthy();
+  }, 20000);
+
+  it('drops the old rows when the VM list becomes empty', async () => {
+    const answers = twoMachines(ok({ snapshots: [] }));
+    stubControlPlane(answers);
+    render(withControlPlane(<SnapshotsPage />));
+    await screen.findByText('nightly');
+
+    answers['GET /api/v1/compute/vms'] = ok({ vms: [] });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Refresh' }));
+    });
+
+    await waitFor(() => expect(screen.queryByText('nightly')).toBeNull());
+  });
+
+  it('says there are no virtual machines when there are none', async () => {
+    stubControlPlane({ ...shared(), 'GET /api/v1/compute/vms': ok({ vms: [] }) });
+    await renderPage();
+
+    expect(screen.getByText(/There are no virtual machines/)).toBeTruthy();
+    expect(screen.queryByText(/currently running/)).toBeNull();
+  });
+
+  async function restoreQuestion(flags: Record<string, boolean>) {
+    stubControlPlane({ ...shared(), [`GET ${LIST}`]: ok({ snapshots: [snapshot('s1', 'vm-1', 'nightly', flags)] }) });
+    render(withControlPlane(<SnapshotsPage />));
+    await screen.findByText('nightly');
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Restore nightly' }).getAttribute('data-capability-enabled')).toBe('true'),
+    );
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Restore nightly' }));
+    });
+    return (await screen.findByRole('dialog')).textContent ?? '';
+  }
+
+  it('says the memory and the disks are replaced when the snapshot holds both', async () => {
+    const text = await restoreQuestion({ memorySnapshot: true, diskSnapshot: true });
+    expect(text).toContain("replaces the VM's memory and disk contents");
+  });
+
+  it('says only the memory is replaced for a memory snapshot', async () => {
+    const text = await restoreQuestion({ memorySnapshot: true });
+    expect(text).toContain("replaces the VM's memory with");
+    expect(text).not.toContain('disk');
+  });
+
+  it('makes no claim about what is replaced when the snapshot has neither flag', async () => {
+    const text = await restoreQuestion({});
+    expect(text).toContain('The VM will be restored from snapshot nightly.');
+    expect(text).not.toContain('memory');
+    expect(text).not.toContain('disk');
   });
 });

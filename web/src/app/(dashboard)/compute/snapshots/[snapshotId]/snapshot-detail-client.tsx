@@ -118,6 +118,20 @@ export default function SnapshotDetailClient() {
 
       {notFound && <p>Snapshot not found</p>}
 
+      {failure && !unavailable && !notFound && (
+        <Card data-testid="snapshot-detail-error" className="border-destructive/50">
+          <CardHeader>
+            <CardTitle>Error loading snapshot</CardTitle>
+          </CardHeader>
+          <CardContent className="flex items-center gap-4">
+            <p className="text-sm text-destructive">{failure.message || 'The read failed.'}</p>
+            <Button variant="outline" size="sm" onClick={() => void load()} disabled={loading}>
+              Retry
+            </Button>
+          </CardContent>
+        </Card>
+      )}
+
       {snapshot && (
         <Card>
           <CardHeader>
