@@ -37,7 +37,7 @@ These do not all go through SDK services.
 |---|---|
 | Passkey registration | `POST /api/v1/webauthn/registration/begin`, `/finish` |
 | Passkey login | `POST /api/v1/webauthn/login/begin`, `/finish` |
-| Client certificate login | `POST /api/v1/login`; availability from `HEAD /api/v1/auth/mtls/probe` |
+| Client certificate login | `POST /api/v1/login`; availability from `HEAD /api/v1/auth/mtls/probe`. The server declines it for now |
 | Factors | `/api/v1/users/{id}/factors` and, below it, `/{factor_id}`, `/{factor_id}/rotate`, `/{factor_id}/label`, `/mtls/issue-cert` |
 | Adding a FIDO2 factor | `POST /api/v1/webauthn/register/begin` |
 | Two-factor policy | `PUT /api/v1/tenants/{id}/security/mfa-policy` |
@@ -60,6 +60,7 @@ The SDK reports an HTTP refusal as a response with `success: false`; it does not
 - The token form toggles a scope with a functional update; a row click ignores clicks that come from the checkbox or its hidden input, so one click toggles once. The form is reset when it opens, during render, not in an effect.
 - `/iam/permissions` shows a dash count and a not-enabled notice with the reason for each list whose read op the server does not offer (permissions follow the roles op), and sends no read for it.
 - `/iam/tenants` keeps **Previous** and **Retry** in the error notice when a page read fails.
+- **Generate new cert** in the factor wizard makes an ECDSA P-256 key pair in the browser, sends a PKCS#10 request as `csr_pem` to `/mtls/issue-cert` (`web/src/utils/pkcs10.ts`), and keeps **Next** disabled until the private key is saved. After a certificate factor is added, the wizard says that the server does not accept certificate sign-in yet; it does not call the certificate a way to sign in.
 - `getUserFromToken` decodes the JWT payload as UTF-8 (`TextDecoder` with `fatal`), so an accented email decodes; a malformed token still gives no user.
 
 ## Known limits

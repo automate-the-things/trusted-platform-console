@@ -7,7 +7,7 @@ These pages manage how you sign in, and the users, roles, groups, policies and a
 
 ## Prerequisites
 
-- A browser that supports passkeys, and a passkey, security key or client certificate.
+- A browser that supports passkeys, and a passkey or security key.
 - For the administration pages, an account that the server allows to administer your tenant.
 - A control that the server does not offer is greyed out, and its tooltip gives the reason. If the server does not offer a list, the page says that it is not enabled and gives the reason.
 
@@ -24,7 +24,7 @@ After sign-in the console opens the dashboard.
 | Page | Address | What you can do |
 |---|---|---|
 | Passkey sign-in | `/auth/webauthn` | Register, or sign in with a passkey |
-| Other sign-in methods | `/auth/login` | Sign in with a client certificate or a FIDO2 key |
+| Other sign-in methods | `/auth/login` | Sign in with a FIDO2 key; see whether certificate sign-in is available |
 | Sign out | `/logout` | Sign out of the console in this browser |
 | Account security | `/account/security` | Manage your authentication factors |
 | Users | `/iam/users` | List, create, edit and delete users |
@@ -39,16 +39,16 @@ The menu does not link to `/account/security`, `/iam/permissions` or `/auth/logi
 
 ## Common tasks
 
-### Sign in with a client certificate
+### Certificate sign-in
 
-Open `/auth/login`. The page tests whether certificate sign-in is available and says why when it is not. PIV sign-in needs the desktop application.
+The server declines certificate sign-in for now: sign in with a passkey or a FIDO2 key. `/auth/login` tests whether certificate sign-in is available and says why when it is not. PIV sign-in needs the desktop application.
 
 ### Manage your authentication factors
 
 On `/account/security`, choose **Add factor** and then a type:
 
 - **FIDO2 / Passkey**: follow your browser's prompts.
-- **mTLS Certificate**: choose **Upload existing cert**, and upload the PEM file of a certificate whose private key you already hold. Do the same when you rotate a certificate.
+- **mTLS Certificate**: choose **Generate new cert** to make a key pair in the browser and have the platform CA sign it; save the private key when the wizard offers it, because it cannot be fetched again. Or choose **Upload existing cert** and upload the PEM file of a certificate whose private key you already hold. Do the same when you rotate a certificate. The server stores the certificate with your account but does not accept it for sign-in yet, and the wizard says so.
 
 PIV needs the desktop application. You can also rename, rotate or remove a factor. You cannot remove the last one. Rotating a factor opens the wizard at its second step; **Add factor** opens it at the first.
 
@@ -57,7 +57,7 @@ PIV needs the desktop application. You can also rename, rotate or remove a facto
 1. Open **Identity & Access > Users** and choose **Add User**.
 2. Complete the form, choose the roles, and choose **Create User**.
 
-The console's sign-in pages accept passkeys, FIDO2 keys and client certificates. They do not accept a password.
+The console's sign-in pages accept passkeys and FIDO2 keys. They do not accept a password, and the server does not accept a client certificate yet.
 
 When you delete several users, applications, tokens, roles, groups or policies at once, the console says how many of them could not be deleted and reads the list again. If **Edit User** is refused, the dialog stays open with what you typed. When you edit a user, leave the password empty to keep it; a new password needs at least 8 characters.
 
