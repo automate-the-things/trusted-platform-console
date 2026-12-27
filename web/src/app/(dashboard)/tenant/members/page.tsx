@@ -130,14 +130,16 @@ export default function MembersPage() {
     if (!tenantId) {
       throw new Error("No tenant context");
     }
-    updateRoleMutation.mutate({ userId: memberId, role });
+    // #27: wait for the request, so the table keeps the row locked until it
+    // ends and sees a refusal. The mutation's onError has already shown it.
+    await updateRoleMutation.mutateAsync({ userId: memberId, role });
   };
 
   const handleRemove = async (memberId: string) => {
     if (!tenantId) {
       throw new Error("No tenant context");
     }
-    removeMemberMutation.mutate(memberId);
+    await removeMemberMutation.mutateAsync(memberId);
   };
 
   const handleSendInvitation = async (data: SendInvitationInput) => {
