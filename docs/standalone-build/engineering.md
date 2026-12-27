@@ -41,7 +41,7 @@ These run for every unit that is not skipped.
 | Target | Does |
 |---|---|
 | `make deps` | Runs `web-check`, compares the installed Node and npm and each `package.json` with the pins, then runs `npm ci` |
-| `make lint` | Runs `check-standalone`, then each unit's `lint` script |
+| `make lint` | Runs `check-standalone`, then each unit's `lint` script. Warnings do not fail it |
 | `make typecheck` | Runs each unit's `typecheck` script |
 | `make test` | Runs each GUI unit's `test` script |
 | `make build` | Runs each GUI unit's `build` script |
@@ -125,14 +125,6 @@ To take a new release, in one commit:
 3. Run `make check-standalone` and `make test`. `web/src/lib/capability-gate-coverage.test.ts` lists the operations that the console gates but the server does not serve; it fails when the new release serves one of them.
 
 The SDK has no method to start, stop or restart a daemon service. `web/src/hooks/use-platform-services.ts` sends those requests through the SDK's `ApiClient`. The v0.2.99-alpha server does not serve the routes either, so it does not offer the three controls.
-
-## Open failures in the web unit
-
-`web/` installs, type-checks, passes its unit tests and builds. One target does not pass for it yet ([issue #1](https://github.com/automate-the-things/trusted-platform-console/issues/1)):
-
-| Target | Cause |
-|---|---|
-| `make lint` | The React hooks rules of `eslint-config-next` report errors in the pages, components and hooks, most of them `react-hooks/set-state-in-effect` |
 
 ## The server pin
 
