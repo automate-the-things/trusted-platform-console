@@ -17,6 +17,6 @@
 #                        asset; empty with `none`
 
 export CORE_REPO=automate-the-things/go-trusted-platform
-export CORE_SERVER_VERSION=none
+export CORE_SERVER_VERSION=0.2.99-alpha
 export CORE_SERVER_ASSET="${CORE_REPO#*/}-server-${CORE_SERVER_VERSION}-linux-amd64.tar.gz"
-export CORE_SERVER_SHA256_X64=
+export CORE_SERVER_SHA256_X64=9bb705c062e6d9ce23edc71dad6a9b764e5f2006a079931e2f8c39e7fd9f2947

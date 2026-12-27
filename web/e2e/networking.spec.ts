@@ -1766,8 +1766,8 @@ test.describe('Networking Management', () => {
 
       await page.goto('/networking/gateway');
 
-      // Verify page header
-      await expect(page.getByRole('heading', { name: /gateway/i })).toBeVisible();
+      // Verify page header (level 1: the Reported Gateways card title is a heading too)
+      await expect(page.getByRole('heading', { level: 1, name: /gateway/i })).toBeVisible();
 
       // Verify gateway status is displayed
       await expect(page.getByText(/healthy|active/i).first()).toBeVisible();

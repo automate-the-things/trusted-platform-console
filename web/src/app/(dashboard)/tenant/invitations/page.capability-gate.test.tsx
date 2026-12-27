@@ -1,6 +1,6 @@
 // #2033: the tenant Invitations page reads the capability gate. The list is
 // not fetched when its GET op is off, Send Invitation follows POST, each row's
-// Resend follows POST .../resend and Cancel follows DELETE.
+// Resend follows POST .../resend and Cancel follows POST .../revoke.
 import * as React from 'react';
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -101,7 +101,7 @@ vi.mock('@/components/ui/dropdown-menu', async (importOriginal) => {
 const listOp = 'GET /api/v1/invitations';
 const createOp = 'POST /api/v1/invitations';
 const resendOp = 'POST /api/v1/invitations/{id:[0-9]+}/resend';
-const deleteOp = 'DELETE /api/v1/invitations/{id:[0-9]+}';
+const revokeOp = 'POST /api/v1/invitations/{id:[0-9]+}/revoke';
 const getOp = 'GET /api/v1/invitations/{id:[0-9]+}';
 const reason = 'not-configured: invitation';
 
@@ -169,8 +169,8 @@ describe('InvitationsPage capability gate', () => {
     expect(h.resend).not.toHaveBeenCalled();
   });
 
-  it('withholds Cancel while the delete op is off', () => {
-    offOnly(deleteOp);
+  it('withholds Cancel while the revoke op is off', () => {
+    offOnly(revokeOp);
     render(<InvitationsPage />);
 
     const cancel = item('Cancel Invitation');

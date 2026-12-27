@@ -17,7 +17,7 @@ The versions are pinned in the repository: Node 26.15.0 and npm 11.21.3. Run the
 | `make lint`, `make typecheck` | Check the source |
 | `make test` | Run the unit tests |
 | `make build` | Build the static files |
-| `make e2e` | Run the mocked browser tests |
+| `make e2e` | Run the mocked browser tests, then build and run the real-server tests against the pinned platform server |
 | `make lock` | Update the lockfiles. Do not change them in another way |
 
 The scripts in `web/package.json` do the work: `dev`, `build`, `lint`, `typecheck`, `test` and `e2e`. Tests are described in [docs/testing.md](docs/testing.md).
