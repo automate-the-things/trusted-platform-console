@@ -114,7 +114,7 @@ describe('MemberRoleEditor', () => {
     }
   });
 
-  it('reports the picked role, closes and shows it on the trigger', () => {
+  it('reports the picked role and closes', () => {
     const onRoleChange = vi.fn();
     render(<MemberRoleEditor currentRole="member" onRoleChange={onRoleChange} />);
     fireEvent.click(trigger());
@@ -123,6 +123,29 @@ describe('MemberRoleEditor', () => {
     expect(onRoleChange).toHaveBeenCalledWith('viewer');
     expect(screen.queryByRole('option')).toBeNull();
     expect(trigger().getAttribute('aria-expanded')).toBe('false');
+  });
+
+  // #27: the server may refuse the change; the control shows the role the
+  // member has until the page gives it the new one.
+  it('keeps the given role after a pick the page does not apply', () => {
+    const onRoleChange = vi.fn();
+    render(<MemberRoleEditor currentRole="member" onRoleChange={onRoleChange} />);
+    fireEvent.click(trigger());
+    fireEvent.click(option('Viewer'));
+    expect(onRoleChange).toHaveBeenCalledWith('viewer');
+    expect(trigger().textContent).toBe('Member');
+
+    fireEvent.click(trigger());
+    expect(option('Member').querySelector('svg.opacity-100')).not.toBeNull();
+    expect(option('Viewer').querySelector('svg.opacity-100')).toBeNull();
+  });
+
+  it('shows the picked role once the page gives it', () => {
+    const onRoleChange = vi.fn();
+    const { rerender } = render(<MemberRoleEditor currentRole="member" onRoleChange={onRoleChange} />);
+    fireEvent.click(trigger());
+    fireEvent.click(option('Viewer'));
+    rerender(<MemberRoleEditor currentRole="viewer" onRoleChange={onRoleChange} />);
     expect(trigger().textContent).toBe('Viewer');
 
     fireEvent.click(trigger());
@@ -197,6 +220,6 @@ describe('MemberRoleEditor', () => {
     fireEvent.click(option('Viewer'));
     expect(onRoleChange).toHaveBeenCalledTimes(1);
     expect(onRoleChange).toHaveBeenCalledWith('viewer');
-    expect(trigger().textContent).toBe('Viewer');
+    expect(trigger().textContent).toBe('operator');
   });
 });

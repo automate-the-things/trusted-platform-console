@@ -70,17 +70,12 @@ export function MemberRoleEditor({
   const [open, setOpen] = React.useState(false);
   // The trigger's Slot lets the button's own disabled win, so it reads the gate too.
   const canAssign = useCapabilities().capability(ASSIGN_ROLE_OP).enabled;
-  const [selectedRole, setSelectedRole] = React.useState<TenantRole>(currentRole);
-  // #27: the page may resolve a role ID to its name after the first render, or
-  // refetch the member; the trigger follows the role it is given.
-  const [givenRole, setGivenRole] = React.useState<TenantRole>(currentRole);
-  if (givenRole !== currentRole) {
-    setGivenRole(currentRole);
-    setSelectedRole(currentRole);
-  }
+  // #27: the control shows only the role it is given. The page may resolve a
+  // role ID to its name after the first render, refetch the member after a
+  // change, or leave it as it was when the server refuses one.
+  const selectedRole = currentRole;
 
   const handleRoleSelect = (role: TenantRole) => {
-    setSelectedRole(role);
     onRoleChange(role);
     setOpen(false);
   };
