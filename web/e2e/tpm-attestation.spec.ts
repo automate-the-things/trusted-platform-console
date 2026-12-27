@@ -1179,6 +1179,41 @@ test.describe('TPM Management', () => {
       await expect(dialog.getByText(text, { exact: true })).toBeVisible();
     });
 
+    test('should choose NV index attributes from the keyboard', async ({ page }) => {
+      await mockTPMApi(page);
+      await mockTenantApi(page);
+      await mockCapabilities(page, ['GET /api/v1/tpm/info', 'POST /api/v1/tpm/nvram']);
+      let sent: { attributes?: string[] } | undefined;
+      await page.route('**/api/v1/tpm/nvram', async (route: Route, request: Request) => {
+        if (request.method() !== 'POST') return route.fallback();
+        sent = request.postDataJSON();
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({ status: { success: true } }),
+        });
+      });
+
+      await page.goto('/tpm/nvram');
+      await page.getByRole('button', { name: 'Define Index' }).click();
+      const dialog = page.getByRole('dialog');
+      const attrs = dialog.getByRole('group', { name: 'Attributes' });
+      const ownerRead = attrs.getByRole('button', { name: 'OWNERREAD', exact: true });
+
+      await expect(attrs.getByRole('button', { name: 'AUTHREAD', exact: true })).toHaveAttribute('aria-pressed', 'true');
+      await expect(ownerRead).toHaveAttribute('aria-pressed', 'false');
+
+      await dialog.getByLabel(/^Owner-hierarchy password/).focus();
+      for (let i = 0; i < 3; i++) await page.keyboard.press('Tab');
+      await expect(ownerRead).toBeFocused();
+      await page.keyboard.press('Space');
+      await expect(ownerRead).toHaveAttribute('aria-pressed', 'true');
+
+      await dialog.getByRole('button', { name: 'Define', exact: true }).click();
+      await expect(dialog).toBeHidden();
+      expect(sent?.attributes).toEqual(['AUTHREAD', 'AUTHWRITE', 'OWNERREAD']);
+    });
+
     test('should handle NVRAM load error', async ({ page }) => {
       await mockTPMApi(page, {
         fetchError: { error: 'Failed to load NVRAM info', status: 500 },
