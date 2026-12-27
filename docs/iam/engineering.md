@@ -62,7 +62,8 @@ The SDK reports an HTTP refusal as a response with `success: false`; it does not
 - `/iam/roles` and `/iam/roles/[id]` show 0 users for each role. The edit form gets an empty permission catalogue, so it cannot add or remove permissions; it sends the existing ones again.
 - The lists on `/iam/groups` and `/iam/permissions` show 0 members when the server returned none.
 - `/iam/groups/[id]` edits only the name and description; the group ID cannot change.
-- The pinned server release leaves the description out of the group read (`getGroup`), while create and update store it and send it back. After a reload `/iam/groups/[id]` shows no description and an empty Description field, even when the group has one.
+- The pinned server release leaves the description out of the group read (`getGroup`), while create and update store it and send it back. After a reload `/iam/groups/[id]` shows no description and an empty Description field, even when the group has one. The real-server test `web/e2e/real-server/iam-group-edit.spec.ts` reads a new group through the SDK first; when the read has no description, it skips only the check that a description survives a reload and names this limit as the reason. The PUT bodies, the responses and the renamed group after a reload are still checked.
+- The pinned server release answers a group update with an empty description (`''`) with success and the old description, so a description cannot be cleared. `/iam/groups/[id]` shows the description the server answered. The real-server test checks that the page shows that answer and notes the limit.
 - `/iam/policies/new` builds a policy with one rule. No page edits the rules afterwards.
 - `/iam/permissions`, `/account/security` and `/auth/login` have no navigation entry.
 
