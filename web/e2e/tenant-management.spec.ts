@@ -737,7 +737,7 @@ test.describe('Tenant Members Management', () => {
 
       // Find the row with the member and click the actions menu (three dots button)
       const memberRow = page.getByRole('row').filter({ hasText: 'remove@example.com' });
-      await memberRow.getByRole('button', { name: /open menu/i }).click();
+      await memberRow.getByRole('button', { name: 'Actions for remove@example.com' }).click();
 
       // Click "Remove Member" in the dropdown
       await page.getByRole('menuitem', { name: /remove member/i }).click();
@@ -767,7 +767,7 @@ test.describe('Tenant Members Management', () => {
       page.on('dialog', (dialog) => dialog.accept());
 
       const memberRow = page.getByRole('row').filter({ hasText: 'error@example.com' });
-      await memberRow.getByRole('button', { name: /open menu/i }).click();
+      await memberRow.getByRole('button', { name: 'Actions for error@example.com' }).click();
       await page.getByRole('menuitem', { name: /remove member/i }).click();
 
       // Should show error toast (use .first() to match title, not description)
@@ -1052,7 +1052,7 @@ test.describe('Tenant Invitations', () => {
 
       // Each summary card shows its count; the accepted one counts in the total only
       const cardCount = (title: string) =>
-        page.getByRole('heading', { name: title, exact: true }).locator('xpath=../..').locator('p');
+        page.getByRole('heading', { name: title, exact: true }).locator('xpath=../..').locator('.font-bold');
       await expect(cardCount('Total Invitations')).toHaveText('4');
       await expect(cardCount('Pending')).toHaveText('2');
       await expect(cardCount('Expired')).toHaveText('1');
@@ -1072,7 +1072,7 @@ test.describe('Tenant Invitations', () => {
 
       // Find the row and click actions menu
       const invitationRow = page.getByRole('row').filter({ hasText: 'cancel@example.com' });
-      await invitationRow.getByRole('button', { name: /open menu/i }).click();
+      await invitationRow.getByRole('button', { name: 'Actions for cancel@example.com' }).click();
 
       // Click cancel invitation
       await page.getByRole('menuitem', { name: /cancel invitation/i }).click();
@@ -1098,7 +1098,7 @@ test.describe('Tenant Invitations', () => {
 
       // Find the row and click actions menu
       const invitationRow = page.getByRole('row').filter({ hasText: 'resend@example.com' });
-      await invitationRow.getByRole('button', { name: /open menu/i }).click();
+      await invitationRow.getByRole('button', { name: 'Actions for resend@example.com' }).click();
 
       // Click resend invitation
       await page.getByRole('menuitem', { name: /resend invitation/i }).click();
@@ -1122,7 +1122,7 @@ test.describe('Tenant Invitations', () => {
       await page.goto('/tenant/invitations');
 
       const invitationRow = page.getByRole('row').filter({ hasText: 'error@example.com' });
-      await invitationRow.getByRole('button', { name: /open menu/i }).click();
+      await invitationRow.getByRole('button', { name: 'Actions for error@example.com' }).click();
       await page.getByRole('menuitem', { name: /resend invitation/i }).click();
 
       // Should show error toast (use .first() to match title, not description)
