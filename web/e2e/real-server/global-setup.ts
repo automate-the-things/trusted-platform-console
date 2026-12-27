@@ -1,11 +1,11 @@
 import { execFileSync, spawn } from 'child_process';
 import fs from 'fs';
-import https from 'https';
 import os from 'os';
 import path from 'path';
 import { generateAttestationCA, loadAttestation, type AttestationMaterial } from './fixtures/soft-authenticator';
 import { manifestSeedDir, SEED_DIR_ENV, seedManifests } from './fixtures/seed-manifests';
 import { pickPorts, renderConfig } from './ports';
+import { notReady, probeWithCAFile, SERVER_CA_FILE, type Probe } from './fixtures/ready-probe';
 
 /**
  * Real-server Playwright global setup (#2034, epic #1665).
@@ -162,20 +162,6 @@ export function requireConsole(dist: string = CONSOLE_DIST): void {
 
 const READY_TIMEOUT_MS = Number(process.env.E2E_READY_TIMEOUT_MS || 240_000);
 
-function probe(url: string): Promise<number> {
-  return new Promise((resolve) => {
-    const req = https.get(url, { rejectUnauthorized: false }, (res) => {
-      res.resume();
-      resolve(res.statusCode ?? 0);
-    });
-    req.on('error', () => resolve(0));
-    req.setTimeout(5_000, () => {
-      req.destroy();
-      resolve(0);
-    });
-  });
-}
-
 function tail(file: string, lines = 40): string {
   try {
     return fs.readFileSync(file, 'utf8').split('\n').slice(-lines).join('\n');
@@ -251,7 +237,11 @@ async function globalSetup(): Promise<void> {
   fs.writeFileSync(stateFile(port), JSON.stringify(state));
   console.log(`[real-server] platformd pid ${child.pid} in ${dir}, waiting for /health/ready on ${port}`);
 
+  // The probe trusts only the CAs platformd writes into its run directory;
+  // until that file exists the server is not ready.
   const ready = `https://localhost:${port}/health/ready`;
+  const caFile = path.join(dir, SERVER_CA_FILE);
+  let last: Probe | undefined;
   const deadline = Date.now() + READY_TIMEOUT_MS;
   let failure: string;
   for (;;) {
@@ -261,12 +251,13 @@ async function globalSetup(): Promise<void> {
       failure = `platformd exited with ${status.exited} before ready${status.exited === 127 ? ' (a missing shared library? see the log)' : ''}`;
       break;
     }
-    if ((await probe(ready)) === 200) {
+    last = await probeWithCAFile(ready, caFile);
+    if (last.status === 200) {
       console.log('[real-server] platformd ready');
       return;
     }
     if (Date.now() >= deadline) {
-      failure = `${ready} not 200 after ${READY_TIMEOUT_MS} ms`;
+      failure = `${ready} not 200 after ${READY_TIMEOUT_MS} ms (${notReady(last, caFile)})`;
       break;
     }
     await new Promise((r) => setTimeout(r, 1_000));
