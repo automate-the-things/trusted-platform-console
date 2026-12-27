@@ -362,7 +362,10 @@ test.describe('Fleet table attestation column (#428)', () => {
     await mockTenantApi(page);
     await page.goto('/devices');
 
-    const rowFor = (name: string) => page.getByRole('row').filter({ hasText: name });
+    // By the name's own button: a text filter for 'Synced-Node' also matches
+    // the row of 'Unsynced-Node'.
+    const rowFor = (name: string) =>
+      page.getByRole('row').filter({ has: page.getByRole('button', { name, exact: true }) });
     await expect(rowFor('Unsynced-Node').getByTestId('fleet-clock-unsynced')).toContainText('Clock unsynced');
     await expect(rowFor('Synced-Node').getByTestId('fleet-clock-unsynced')).toHaveCount(0);
   });
