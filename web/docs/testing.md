@@ -40,7 +40,7 @@ Do not add browsers or packages by hand in CI. The toolchain image has the syste
 
 Vitest runs in jsdom on an `https://localhost/` origin, so the `Secure` session cookie is kept. The setup file `web/src/test/setup.ts` gives Testing Library's async queries 5 seconds; a test times out after 10 seconds. A test sits beside the file that it tests.
 
-Some tests in `web/src/lib/` check the whole console: `capability-gate-coverage.test.ts`, the `feature-files-*.test.ts` files and `browser-spec-files.test.ts` check that controls are gated, `compute-gated-ops.test.ts` checks that every operation a compute page gates on is a route the server serves, and that server operations are covered by unit tests and browser specs. When you add a control that calls the server, expect to update them.
+Some tests in `web/src/lib/` check the whole console: `capability-gate-coverage.test.ts`, the `feature-files-*.test.ts` files and `browser-spec-files.test.ts` check that controls are gated and that server operations are covered by unit tests and browser specs. `compute-gated-ops.test.ts` checks that every operation a compute page gates on is a route the server serves. When you add a control that calls the server, expect to update them.
 
 ## Mocked browser suite
 
