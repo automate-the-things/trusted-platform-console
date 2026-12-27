@@ -1,6 +1,6 @@
 # Tenants: engineering
 
-> **Status: NORMATIVE** · Scope: the tenant administration, member list, invitation and quota routes, their calls and limits in `web/src` · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: the tenant administration, member list, invitation and quota routes, their calls and limits in `web/src` · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
 Pages are `web/src/app/(dashboard)/iam/tenants/` and `web/src/app/(dashboard)/tenant/`. Components are in `web/src/components/features/tenant/`. Gating and sign-in are common to all features: see [web/README.md](../../web/README.md).
@@ -18,7 +18,7 @@ Gates are relative to `/api/v1`. For `/tenant/members` the table covers the read
 | `/tenant/members` | `listUsers` | `GET /iam/tenants/{tenant}/users` |
 | | `listRoles` | also `GET /iam/tenants/{tenant}/roles` |
 | | `create` from `useInvitation` | `POST /invitations` |
-| `/tenant/invitations` | `useInvitationList`; `create`, `resend`, `revoke` and `service.get` from `useInvitation` | `GET`, `POST /invitations`; `POST /invitations/{id:[0-9]+}/resend`; `DELETE`, `GET /invitations/{id:[0-9]+}` |
+| `/tenant/invitations` | `useInvitationList`; `create`, `resend`, `revoke` and `service.get` from `useInvitation` | `GET`, `POST /invitations`; `POST /invitations/{id:[0-9]+}/resend`; `POST /invitations/{id:[0-9]+}/revoke`; `GET /invitations/{id:[0-9]+}` |
 | | `listRoles` | none |
 | `/tenant/quotas` | `getQuotas`, `getUsage` | `GET /tenants/{id}/quotas` and `GET /tenants/{id}/usage`, both needed |
 | | `updateQuotas` | `PUT /tenants/{id}/quotas` |
