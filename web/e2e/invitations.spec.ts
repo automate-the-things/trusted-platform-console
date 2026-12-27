@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test';
+import { test, expect, type Page, type Request } from '@playwright/test';
 import {
   createTenantOwnerSession,
   createTenantMemberSession,
@@ -9,6 +9,32 @@ import {
   createMockInvitation,
 } from './fixtures/api-mock';
 
+/** The list and create endpoint, with or without the trailing slash. */
+const isInvitationsUrl = (url: URL) => /\/api\/v1\/invitations\/?$/.test(url.pathname);
+
+const isCreate = (request: Request) =>
+  request.method() === 'POST' && isInvitationsUrl(new URL(request.url()));
+
+/** Records every invitation POST the page sends. */
+function recordCreates(page: Page): Request[] {
+  const sent: Request[] = [];
+  page.on('request', (request) => {
+    if (isCreate(request)) sent.push(request);
+  });
+  return sent;
+}
+
+/** Lets the page finish the click's handler before the test reads what it sent. */
+async function settle(page: Page) {
+  await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(resolve)));
+}
+
+const invitationItem = (page: Page, email: string) =>
+  page.locator('[class*="invitationItem"]').filter({ hasText: email });
+
+const roleBadge = (page: Page, email: string) =>
+  invitationItem(page, email).locator('[class*="role"]');
+
 test.describe('Invitations Management', () => {
   test.describe('Tenant Owner Access', () => {
     test.beforeEach(async ({ page }) => {
@@ -17,13 +43,11 @@ test.describe('Invitations Management', () => {
     });
 
     test('should display invitation form for tenant owners', async ({ page }) => {
-      // Mock APIs
       await mockInvitationApi(page);
       await mockTenantApi(page);
 
       await page.goto('/admin/invitations');
 
-      // Verify page loaded with correct elements
       await expect(page.getByRole('heading', { name: /manage invitations/i })).toBeVisible();
       await expect(page.locator('label[for="email"]')).toBeVisible();
       await expect(page.locator('label[for="role"]')).toBeVisible();
@@ -32,8 +56,9 @@ test.describe('Invitations Management', () => {
 
     test('should display existing invitations in the list', async ({ page }) => {
       const existingInvitations = [
-        createMockInvitation({ id: 'inv-1', email: 'user1@example.com', role: 'member' }),
-        createMockInvitation({ id: 'inv-2', email: 'user2@example.com', role: 'admin' }),
+        createMockInvitation({ id: 'inv-1', email: 'owner1@example.com', role: 'owner' }),
+        createMockInvitation({ id: 'inv-2', email: 'admin1@example.com', role: 'admin' }),
+        createMockInvitation({ id: 'inv-3', email: 'member1@example.com', role: 'member' }),
       ];
 
       await mockInvitationApi(page, { initialInvitations: existingInvitations });
@@ -41,36 +66,31 @@ test.describe('Invitations Management', () => {
 
       await page.goto('/admin/invitations');
 
-      // Wait for invitations to load
-      await expect(page.getByText('user1@example.com')).toBeVisible();
-      await expect(page.getByText('user2@example.com')).toBeVisible();
-      // Use locators that are specific to the invitation items' role badges
-      await expect(page.locator('[class*="role"]').filter({ hasText: 'member' }).first()).toBeVisible();
-      await expect(page.locator('[class*="role"]').filter({ hasText: 'admin' }).first()).toBeVisible();
+      // Each invitation is listed with its own role
+      await expect(roleBadge(page, 'owner1@example.com')).toHaveText('owner');
+      await expect(roleBadge(page, 'admin1@example.com')).toHaveText('admin');
+      await expect(roleBadge(page, 'member1@example.com')).toHaveText('member');
     });
 
     test('should create a new invitation', async ({ page }) => {
-      const mockApi = await mockInvitationApi(page);
+      await mockInvitationApi(page, { initialInvitations: [] });
       await mockTenantApi(page);
 
       await page.goto('/admin/invitations');
+      await expect(page.getByText('No pending invitations')).toBeVisible();
 
-      // Fill out the form
       await page.fill('#email', 'newuser@example.com');
       await page.selectOption('#role', 'member');
 
-      // Submit the form
+      const created = page.waitForRequest(isCreate);
       await page.click('button:has-text("Create Invitation")');
 
-      // Should show success message
-      await expect(page.getByText(/invitation created successfully/i)).toBeVisible();
+      expect((await created).postDataJSON()).toEqual({ email: 'newuser@example.com', role: 'member' });
+      await expect(page.getByText('Invitation created successfully!')).toBeVisible();
 
-      // Should display the new invitation in the list
-      await expect(page.getByText('newuser@example.com')).toBeVisible();
-
-      // Verify the invitation was added to the mock state
-      const invitations = mockApi.getInvitations();
-      expect(invitations.some((inv) => inv.email === 'newuser@example.com')).toBe(true);
+      // The new invitation replaces the empty list
+      await expect(roleBadge(page, 'newuser@example.com')).toHaveText('member');
+      await expect(page.getByText('No pending invitations')).toHaveCount(0);
     });
 
     test('should create invitation with admin role', async ({ page }) => {
@@ -81,10 +101,12 @@ test.describe('Invitations Management', () => {
 
       await page.fill('#email', 'admin@example.com');
       await page.selectOption('#role', 'admin');
+
+      const created = page.waitForRequest(isCreate);
       await page.click('button:has-text("Create Invitation")');
 
-      await expect(page.getByText(/invitation created successfully/i)).toBeVisible();
-      await expect(page.getByText('admin@example.com')).toBeVisible();
+      expect((await created).postDataJSON()).toEqual({ email: 'admin@example.com', role: 'admin' });
+      await expect(roleBadge(page, 'admin@example.com')).toHaveText('admin');
     });
 
     test('should copy invitation link to clipboard', async ({ page, context }) => {
@@ -118,55 +140,28 @@ test.describe('Invitations Management', () => {
     });
 
     test('should revoke an invitation', async ({ page }) => {
-      const existingInvitation = createMockInvitation({
-        id: 'inv-revoke-test',
-        email: 'revoke@example.com',
-      });
+      const invitations = [
+        createMockInvitation({ id: 'inv-keep-1', email: 'keep1@example.com' }),
+        createMockInvitation({ id: 'inv-remove', email: 'remove@example.com' }),
+        createMockInvitation({ id: 'inv-keep-2', email: 'keep2@example.com' }),
+      ];
 
-      const mockApi = await mockInvitationApi(page, { initialInvitations: [existingInvitation] });
+      await mockInvitationApi(page, { initialInvitations: invitations });
       await mockTenantApi(page);
 
       await page.goto('/admin/invitations');
-
-      // Verify invitation is displayed
-      await expect(page.getByText('revoke@example.com')).toBeVisible();
-
-      // Set up dialog handler for confirmation
       page.on('dialog', (dialog) => dialog.accept());
 
-      // Click revoke button
-      await page.click('button:has-text("Revoke")');
+      const revoked = page.waitForRequest((request) => request.method() === 'DELETE');
+      await invitationItem(page, 'remove@example.com').getByRole('button', { name: 'Revoke' }).click();
 
-      // Should show success message
-      await expect(page.getByText(/invitation revoked/i)).toBeVisible();
+      expect(new URL((await revoked).url()).pathname).toMatch(/\/api\/v1\/invitations\/inv-remove\/?$/);
+      await expect(page.getByText('Invitation revoked successfully')).toBeVisible();
 
-      // Invitation should be removed from the list
-      await expect(page.getByText('revoke@example.com')).not.toBeVisible();
-
-      // Verify the invitation was removed from mock state
-      const invitations = mockApi.getInvitations();
-      expect(invitations.some((inv) => inv.id === 'inv-revoke-test')).toBe(false);
-    });
-
-    test('should show invitation in list after creation', async ({ page }) => {
-      await mockInvitationApi(page, { initialInvitations: [] });
-      await mockTenantApi(page);
-
-      await page.goto('/admin/invitations');
-
-      // Initially show no invitations message
-      await expect(page.getByText(/no pending invitations/i)).toBeVisible();
-
-      // Create an invitation
-      await page.fill('#email', 'newmember@example.com');
-      await page.selectOption('#role', 'member');
-      await page.click('button:has-text("Create Invitation")');
-
-      // The new invitation should now appear
-      await expect(page.getByText('newmember@example.com')).toBeVisible();
-
-      // No pending invitations message should disappear
-      await expect(page.getByText(/no pending invitations/i)).not.toBeVisible();
+      // Only the revoked invitation leaves the list
+      await expect(invitationItem(page, 'remove@example.com')).toHaveCount(0);
+      await expect(invitationItem(page, 'keep1@example.com')).toBeVisible();
+      await expect(invitationItem(page, 'keep2@example.com')).toBeVisible();
     });
 
     test('should handle API error when fetching invitations', async ({ page }) => {
@@ -189,15 +184,12 @@ test.describe('Invitations Management', () => {
 
       await page.goto('/admin/invitations');
 
-      // Wait for form to be ready
-      await expect(page.locator('#email')).toBeVisible({ timeout: 10000 });
-
       await page.fill('#email', 'duplicate@example.com');
       await page.click('button:has-text("Create Invitation")');
 
-      // Should show error notification - the API mock returns 'error' field
-      // and the frontend shows it via showNotification
-      await expect(page.getByText(/email already invited|failed to create invitation/i)).toBeVisible({ timeout: 10000 });
+      // The page shows the server's own reason
+      await expect(page.getByText('Email already invited')).toBeVisible();
+      await expect(invitationItem(page, 'duplicate@example.com')).toHaveCount(0);
     });
 
     test('should handle API error when revoking invitation', async ({ page }) => {
@@ -225,25 +217,18 @@ test.describe('Invitations Management', () => {
     test('should require email input before creating invitation', async ({ page }) => {
       await mockInvitationApi(page);
       await mockTenantApi(page);
+      const creates = recordCreates(page);
 
       await page.goto('/admin/invitations');
 
-      // The email input has required attribute, so HTML5 validation will trigger
-      // We need to check that the form doesn't submit without email
       const emailInput = page.locator('#email');
-      await expect(emailInput).toBeVisible();
+      await expect(emailInput).toHaveValue('');
+      await page.getByRole('button', { name: /create invitation/i }).click();
+      await settle(page);
 
-      // Check that the input is required
-      const isRequired = await emailInput.evaluate((el: HTMLInputElement) => el.required);
-      expect(isRequired).toBe(true);
-
-      // Try to submit without email - the form should not submit
-      const submitButton = page.getByRole('button', { name: /create invitation/i });
-      await submitButton.click();
-
-      // The form should still be visible (not submitted) and email field should be invalid
-      const isValid = await emailInput.evaluate((el: HTMLInputElement) => el.validity.valid);
-      expect(isValid).toBe(false);
+      // The browser refuses the empty field and the page sends nothing
+      expect(await emailInput.evaluate((el: HTMLInputElement) => el.validity.valueMissing)).toBe(true);
+      expect(creates).toHaveLength(0);
     });
 
     test('should navigate back to dashboard', async ({ page }) => {
@@ -252,66 +237,38 @@ test.describe('Invitations Management', () => {
 
       await page.goto('/admin/invitations');
 
-      // Wait for page to fully load
-      await expect(page.getByRole('heading', { name: /manage invitations/i })).toBeVisible({ timeout: 10000 });
+      await expect(page.getByRole('heading', { name: /manage invitations/i })).toBeVisible();
+      await page.getByRole('button', { name: 'Back to Dashboard' }).click();
 
-      // Find and click the back button - it may be a link styled as button
-      const backButton = page.locator('button:has-text("Back to Dashboard"), a:has-text("Back to Dashboard")').first();
-      await expect(backButton).toBeVisible({ timeout: 5000 });
-      await backButton.click();
-
-      // Wait for navigation with timeout
-      await page.waitForURL(/\/admin\/tenant/, { timeout: 15000 });
       await expect(page).toHaveURL(/\/admin\/tenant/);
     });
   });
 
   test.describe('Non-Owner Access', () => {
-    test('should display access denied for non-owners', async ({ page }) => {
+    test.beforeEach(async ({ page }) => {
       // Set up authenticated session as tenant member (not owner)
       await createTenantMemberSession(page.context());
       await mockInvitationApi(page);
       await mockTenantApi(page);
+    });
 
+    test('should display access denied and no invitation form for non-owners', async ({ page }) => {
       await page.goto('/admin/invitations');
 
-      // Should show access denied message
       await expect(page.getByRole('heading', { name: /access denied/i })).toBeVisible();
       await expect(page.getByText(/only tenant owners can manage invitations/i)).toBeVisible();
 
-      // Should show button to go back to dashboard
-      await expect(page.getByRole('button', { name: /back to dashboard/i })).toBeVisible();
-    });
-
-    test('should not show invitation form to non-owners', async ({ page }) => {
-      await createTenantMemberSession(page.context());
-      await mockInvitationApi(page);
-      await mockTenantApi(page);
-
-      await page.goto('/admin/invitations');
-
-      // Form elements should not be visible
-      await expect(page.locator('label[for="email"]')).not.toBeVisible();
-      await expect(page.getByRole('button', { name: /create invitation/i })).not.toBeVisible();
+      // The page has decided: no form is offered
+      await expect(page.locator('#email')).toHaveCount(0);
+      await expect(page.getByRole('button', { name: /create invitation/i })).toHaveCount(0);
     });
 
     test('should navigate back to dashboard from access denied page', async ({ page }) => {
-      await createTenantMemberSession(page.context());
-      await mockInvitationApi(page);
-      await mockTenantApi(page);
-
       await page.goto('/admin/invitations');
 
-      // Wait for access denied page to load
-      await expect(page.getByRole('heading', { name: /access denied/i })).toBeVisible({ timeout: 10000 });
+      await expect(page.getByRole('heading', { name: /access denied/i })).toBeVisible();
+      await page.getByRole('button', { name: 'Back to Dashboard' }).click();
 
-      // Find and click the back button
-      const backButton = page.locator('button:has-text("Back to Dashboard"), a:has-text("Back to Dashboard")').first();
-      await expect(backButton).toBeVisible({ timeout: 5000 });
-      await backButton.click();
-
-      // Wait for navigation with timeout
-      await page.waitForURL(/\/admin\/tenant/, { timeout: 15000 });
       await expect(page).toHaveURL(/\/admin\/tenant/);
     });
   });
@@ -325,61 +282,6 @@ test.describe('Invitations Management', () => {
     });
   });
 
-  test.describe('Multiple Invitations', () => {
-    test.beforeEach(async ({ page }) => {
-      await createTenantOwnerSession(page.context());
-    });
-
-    test('should display multiple invitations with different roles', async ({ page }) => {
-      const invitations = [
-        createMockInvitation({ id: 'inv-1', email: 'owner1@example.com', role: 'owner' }),
-        createMockInvitation({ id: 'inv-2', email: 'admin1@example.com', role: 'admin' }),
-        createMockInvitation({ id: 'inv-3', email: 'member1@example.com', role: 'member' }),
-      ];
-
-      await mockInvitationApi(page, { initialInvitations: invitations });
-      await mockTenantApi(page);
-
-      await page.goto('/admin/invitations');
-
-      // All invitations should be visible
-      await expect(page.getByText('owner1@example.com')).toBeVisible();
-      await expect(page.getByText('admin1@example.com')).toBeVisible();
-      await expect(page.getByText('member1@example.com')).toBeVisible();
-    });
-
-    test('should handle revoking specific invitation from list', async ({ page }) => {
-      const invitations = [
-        createMockInvitation({ id: 'inv-keep-1', email: 'keep1@example.com' }),
-        createMockInvitation({ id: 'inv-remove', email: 'remove@example.com' }),
-        createMockInvitation({ id: 'inv-keep-2', email: 'keep2@example.com' }),
-      ];
-
-      await mockInvitationApi(page, { initialInvitations: invitations });
-      await mockTenantApi(page);
-
-      await page.goto('/admin/invitations');
-
-      page.on('dialog', (dialog) => dialog.accept());
-
-      // Wait for invitations to load
-      await expect(page.getByText('remove@example.com')).toBeVisible();
-
-      // Find the invitation item that contains remove@example.com and click its revoke button
-      // Use a more specific selector targeting the invitation item structure
-      const invitationItems = page.locator('[class*="invitationItem"]');
-      const removeItem = invitationItems.filter({ hasText: 'remove@example.com' });
-      await removeItem.locator('button:has-text("Revoke")').click();
-
-      // The removed invitation should be gone
-      await expect(page.getByText('remove@example.com')).not.toBeVisible();
-
-      // Other invitations should still be there
-      await expect(page.getByText('keep1@example.com')).toBeVisible();
-      await expect(page.getByText('keep2@example.com')).toBeVisible();
-    });
-  });
-
   test.describe('Form Validation', () => {
     test.beforeEach(async ({ page }) => {
       await createTenantOwnerSession(page.context());
@@ -388,15 +290,17 @@ test.describe('Invitations Management', () => {
     });
 
     test('should validate email format', async ({ page }) => {
+      const creates = recordCreates(page);
       await page.goto('/admin/invitations');
 
-      // Enter invalid email
-      await page.fill('#email', 'invalid-email');
-
-      // The HTML5 email validation should prevent submission
       const emailInput = page.locator('#email');
-      const isValid = await emailInput.evaluate((el: HTMLInputElement) => el.validity.valid);
-      expect(isValid).toBe(false);
+      await emailInput.fill('invalid-email');
+      await page.getByRole('button', { name: /create invitation/i }).click();
+      await settle(page);
+
+      // The browser refuses the malformed address and the page sends nothing
+      expect(await emailInput.evaluate((el: HTMLInputElement) => el.validity.typeMismatch)).toBe(true);
+      expect(creates).toHaveLength(0);
     });
 
     test('should clear form after successful submission', async ({ page }) => {
@@ -416,63 +320,55 @@ test.describe('Invitations Management', () => {
     });
 
     test('should disable button during submission', async ({ page }) => {
-      // Set up API mock with delay before other mocks
-      await page.route('**/api/v1/invitations', async (route, request) => {
-        if (request.method() === 'POST') {
-          // Add significant delay to observe loading state
-          await new Promise((resolve) => setTimeout(resolve, 3000));
-          await route.fulfill({
-            status: 201,
-            contentType: 'application/json',
-            body: JSON.stringify({
-              invitation: createMockInvitation({ email: 'test@example.com' }),
-            }),
-          });
-        } else {
-          await route.fulfill({
-            status: 200,
-            contentType: 'application/json',
-            body: JSON.stringify({ invitations: [], total: 0 }),
-          });
-        }
+      // Hold the create call open until the test releases it
+      let release!: () => void;
+      const released = new Promise<void>((resolve) => {
+        release = resolve;
       });
-      await mockTenantApi(page);
-
-      await page.goto('/admin/invitations');
-
-      // Wait for form to be ready
-      await expect(page.locator('#email')).toBeVisible({ timeout: 10000 });
-
-      await page.fill('#email', 'test@example.com');
-
-      const button = page.getByRole('button', { name: /create invitation/i });
-
-      // Click the button
-      await button.click();
-
-      // The form should respond to submission in some way - check for any of:
-      // 1. Button text changes to "Creating..."
-      // 2. Button is disabled
-      // 3. Success message appears (fast submission)
-      // Any of these indicates proper form handling
-      try {
-        // First check for loading state
-        await expect(button).toContainText(/creating/i, { timeout: 1000 });
-      } catch {
-        // Alternative: check for disabled state
-        const isDisabled = await button.isDisabled();
-        if (isDisabled) {
-          expect(isDisabled).toBe(true);
+      await page.route(isInvitationsUrl, async (route, request) => {
+        if (request.method() !== 'POST') {
+          await route.fallback();
           return;
         }
-        // If neither loading nor disabled, form might have submitted quickly
-        // Wait for success message or form reset
-        const formSubmitted = await Promise.race([
-          page.getByText(/invitation created successfully/i).waitFor({ timeout: 5000 }).then(() => true),
-          page.locator('#email').inputValue().then(v => v === '').catch(() => false),
-        ]).catch(() => false);
-        expect(formSubmitted).toBe(true);
-      }
+        await released;
+        const now = Date.now();
+        await route.fulfill({
+          status: 201,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            code: 201,
+            success: true,
+            payload: {
+              invitation: {
+                id: 'inv-held',
+                email: 'test@example.com',
+                role: 'member',
+                token: 'token-held',
+                expiresAt: new Date(now + 7 * 24 * 60 * 60 * 1000).toISOString(),
+                createdAt: new Date(now).toISOString(),
+              },
+            },
+          }),
+        });
+      });
+
+      await page.goto('/admin/invitations');
+      await page.fill('#email', 'test@example.com');
+
+      const button = page.locator('form button[type="submit"]');
+      const created = page.waitForRequest(isCreate);
+      await button.click();
+      await created;
+
+      // While the call is open the button is locked
+      await expect(button).toBeDisabled();
+      await expect(button).toHaveText('Creating...');
+
+      release();
+
+      await expect(page.getByText('Invitation created successfully!')).toBeVisible();
+      await expect(button).toBeEnabled();
+      await expect(button).toHaveText('Create Invitation');
     });
   });
 });

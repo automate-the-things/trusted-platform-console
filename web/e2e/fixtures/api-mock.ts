@@ -228,14 +228,16 @@ export async function mockInvitationApi(
     }
 
     if (method === 'POST') {
-      // Create invitation
+      // Create invitation: the platform's error envelope carries the reason
+      // in `error` (the SDK reads it there, as does the invitations page).
       if (state.config.createError) {
         await route.fulfill({
           status: state.config.createError.status,
           contentType: 'application/json',
           body: JSON.stringify({
-            message: state.config.createError.error,
-            code: state.config.createError.errorCode || `HTTP_${state.config.createError.status}`,
+            code: state.config.createError.status,
+            success: false,
+            error: state.config.createError.error,
           }),
         });
         return;
