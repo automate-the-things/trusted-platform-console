@@ -725,7 +725,9 @@ export function AddFactorWizard({
           <DialogTitle>{title}</DialogTitle>
           <DialogDescription>
             {state.step < 4
-              ? "Follow the steps below to add a new way to sign in."
+              ? "Follow the steps below to add an authentication factor."
+              : state.type === "mtls"
+              ? "The certificate is stored with your account. This server does not accept certificate sign-in yet: sign in with a passkey."
               : "Your new factor is ready to use."}
           </DialogDescription>
         </DialogHeader>

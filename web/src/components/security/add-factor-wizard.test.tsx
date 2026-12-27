@@ -3,6 +3,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AddFactorWizard } from './add-factor-wizard';
+import { authFactorsApi } from '@/utils/auth-factors-api';
 
 const CERT_PEM = '-----BEGIN CERTIFICATE-----\nAA==\n-----END CERTIFICATE-----\n';
 
@@ -151,5 +152,38 @@ describe('AddFactorWizard mTLS generate', () => {
 
     expect(screen.queryByRole('button', { name: 'Download private key' })).toBeNull();
     expect(screen.getByRole('button', { name: /Generate certificate/ })).toBeTruthy();
+  });
+
+  // The server stores a certificate factor but declines certificate sign-in,
+  // so the wizard does not call the certificate a way to sign in.
+  it('does not promise certificate sign-in after a certificate is added', async () => {
+    stubIssue(issued);
+    const add = vi.spyOn(authFactorsApi, 'add').mockResolvedValue({
+      ok: true,
+      data: {
+        factor: {
+          id: 'f9',
+          user_id: 'u1',
+          type: 'mtls',
+          label: 'Laptop',
+          metadata: {},
+          registered_at: '2026-12-27T00:00:00Z',
+          last_used_at: null,
+          revoked_at: null,
+          created_by: 'self',
+        },
+      },
+    } as Awaited<ReturnType<typeof authFactorsApi.add>>);
+    openGenerate();
+    expect(screen.queryByText(/new way to sign in/)).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: /Generate certificate/ }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Download private key' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }));
+    fireEvent.change(screen.getByLabelText('Label'), { target: { value: 'Laptop' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Add factor' }));
+
+    expect(await screen.findByText(/does not accept certificate sign-in/)).toBeTruthy();
+    expect(add).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText('Your new factor is ready to use.')).toBeNull();
   });
 });
