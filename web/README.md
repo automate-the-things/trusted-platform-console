@@ -1,13 +1,13 @@
 # Web console
 
-> **Status: NORMATIVE** · Scope: the web console unit in `web/`: how it is built, and what all its pages have in common · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: the web console unit in `web/`: how it is built, and what all its pages have in common · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
 The web console is a Next.js 16 and React 19 application. It is exported as static files and served next to the platform's API.
 
 ## Build
 
-The console imports `trusted-platform-sdk`, which [go-trusted-platform](https://github.com/automate-the-things/go-trusted-platform/releases) publishes as a release asset. `web/` does not pin that release yet ([#1](https://github.com/automate-the-things/trusted-platform-console/issues/1)). Until it does, a clean checkout cannot install or build `web/`, and every root `make` target skips this unit.
+The console imports `trusted-platform-sdk`, which [go-trusted-platform](https://github.com/automate-the-things/go-trusted-platform/releases) publishes as a release asset. `web/package.json` pins one release by its URL, so a clean checkout installs, tests and builds `web/`. [The SDK pin](../docs/standalone-build/engineering.md#the-sdk-pin) says how to take a new release. `make lint` does not pass yet ([open failures](../docs/standalone-build/engineering.md#open-failures-in-the-web-unit)).
 
 The versions are pinned in the repository: Node 26.15.0 and npm 11.21.3. Run the root targets with these versions installed or in the toolchain image:
 
