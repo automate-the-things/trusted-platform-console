@@ -1,6 +1,7 @@
 import type { Page, Response } from '@playwright/test';
 import type { PlatformClient } from 'trusted-platform-sdk';
 import { test, expect } from './fixtures';
+import { missingSwtpm, skipWithout } from './fixtures/host-programs';
 
 /**
  * The Device vTPM cases of the mocked web/e2e/devices.spec.ts, against the
@@ -9,8 +10,10 @@ import { test, expect } from './fixtures';
  * Bundles are seeded through sdk.vtpm.createBundle with a unique hostname
  * (the page shows a bundle by its manifest hostname, its id as the VM ID) and
  * deleted after each case. The page lists with GET /api/v1/vtpm/bundles.
- * platformd.test.yaml configures the vtpm service and CI installs swtpm, so
- * a refused seed or a refused list fails the case (Codex round 3 on #2509).
+ * platformd.test.yaml configures the vtpm service, so a refused seed or a
+ * refused list fails the case (Codex round 3 on #2509). Creating a bundle
+ * needs swtpm and swtpm_setup on PATH: a case that creates one skips with
+ * missingSwtpm's reason only when they are not there.
  *
  * The page maps every bundle to state `active` and an empty PCR profile
  * (devices/vtpm/page.tsx :63-78), so the Sealed, Migrating and Suspended
@@ -82,6 +85,7 @@ async function cleanup(): Promise<void> {
 
 /** Seeds count bundles; refusal is the server's message when it refused one. */
 async function seedBundles(sdk: PlatformClient, count: number): Promise<{ seeds: Seed[]; refusal: string | null }> {
+  skipWithout(missingSwtpm());
   const stamp = Date.now();
   const seeds: Seed[] = [];
   for (let n = 1; n <= count; n++) {
@@ -246,6 +250,7 @@ test.describe('Device vTPM, real server', () => {
     });
 
     test('should create a new vTPM instance', async ({ adminPage, sdk }) => {
+      skipWithout(missingSwtpm());
       const name = `e2e-vtpm-${Date.now()}-1`;
       await openList(adminPage);
       await openCreate(adminPage);

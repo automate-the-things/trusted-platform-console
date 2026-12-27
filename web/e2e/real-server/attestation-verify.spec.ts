@@ -1,7 +1,7 @@
 import type { Request } from '@playwright/test';
 import type { HostManifest, PlatformClient } from 'trusted-platform-sdk';
 import { expect, test } from './fixtures';
-import { SEEDED_MANIFESTS } from './fixtures/seed-manifests';
+import { SEED_SKIP_REASON, SEEDED_MANIFESTS, serverReadsSeed } from './fixtures/seed-manifests';
 
 /*
  * Verify manifest on the manifest detail page against the real server
@@ -14,7 +14,10 @@ import { SEEDED_MANIFESTS } from './fixtures/seed-manifests';
  * dialog shows the verifier's status. When the server does not offer
  * POST /api/v1/attestation/manifests/verify, the control is disabled with the
  * server's reason as its title and nothing is sent. No page.route mocks.
- * A missing seeded manifest fails the test; it never skips.
+ * The test that needs the seeded manifest skips with SEED_SKIP_REASON
+ * unless the caller states that the server reads the seed
+ * (fixtures/seed-manifests.ts serverReadsSeed); then a missing manifest fails
+ * it. The sign-in redirect needs no manifest and always runs.
  */
 
 const OP = 'POST /api/v1/attestation/manifests/verify';
@@ -63,6 +66,7 @@ test.describe('Manifest verify (real server)', () => {
   });
 
   test('verifies a seeded manifest through the dialog, or withholds the control', async ({ adminPage, sdk }) => {
+    test.skip(!serverReadsSeed(), SEED_SKIP_REASON);
     const cap = await verifyCapability(sdk);
     const seeded = await seededManifest(sdk, SEEDED_MANIFESTS.verify.id);
     expect(seeded.id).toBe(SEEDED_MANIFESTS.verify.id);

@@ -1,5 +1,6 @@
 import type { Page } from '@playwright/test';
 import { expect, test } from './fixtures';
+import { missingSwtpm, skipWithout } from './fixtures/host-programs';
 import { enabledOpsFrom } from './fixtures/vtpm-wire';
 
 /**
@@ -46,6 +47,7 @@ async function importThroughPage(page: Page, archive: Buffer, bundleId: string):
 
 test.describe('vTPM bundle import (real server)', () => {
   test('imports an exported bundle through the bundles page', async ({ adminPage, sdk }) => {
+    skipWithout(missingSwtpm());
     const enabled = await enabledOps(adminPage);
     expect(enabled.has(IMPORT_OP), `${IMPORT_OP} is enabled`).toBe(true);
 
@@ -77,6 +79,7 @@ test.describe('vTPM bundle import (real server)', () => {
   });
 
   test("shows the server's refusal for an archive whose bundle already exists", async ({ adminPage, sdk }) => {
+    skipWithout(missingSwtpm());
     const created = await sdk.vtpm.createBundle({ options: { hostname: `e2e-vtpm-import-dup-${Date.now()}` } });
     if (!created.success || !created.data) throw new Error(`createBundle refused: ${created.error?.message}`);
     const bundleId = created.data.id;

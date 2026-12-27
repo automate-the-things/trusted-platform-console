@@ -1,13 +1,14 @@
 import type { ReactNode } from 'react';
 import { act, cleanup, renderHook } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { PlatformService } from 'trusted-platform-sdk';
+import { ApiClient, PlatformService } from 'trusted-platform-sdk';
 
 import { ok, refused, stubControlPlane, withControlPlane, type Answer } from '@/test/control-plane-fetch';
 import { usePlatformServices } from './use-platform-services';
 
-// #2047: the daemon services hook lists, reads, starts, stops and restarts
-// the services through the SDK PlatformService, not hand-built API paths.
+// #2047: the daemon services hook lists and reads the services through the SDK
+// PlatformService, and starts, stops and restarts them through the SDK's
+// ApiClient: the SDK has no method for those three.
 
 const LIST = 'GET /api/v1/platform/services';
 const ONE = 'GET /api/v1/platform/services/dns';
@@ -73,11 +74,9 @@ describe('usePlatformServices', () => {
     expect(answer?.data?.status).toBe('running');
   });
 
-  it('sends start, stop and restart through their SDK methods, once each', async () => {
+  it('sends start, stop and restart through the SDK client, once each', async () => {
     const sent = stubControlPlane(routes());
-    const start = vi.spyOn(PlatformService.prototype, 'startService');
-    const stop = vi.spyOn(PlatformService.prototype, 'stopService');
-    const restart = vi.spyOn(PlatformService.prototype, 'restartService');
+    const post = vi.spyOn(ApiClient.prototype, 'post');
     const { result } = renderHook(() => usePlatformServices(), { wrapper });
 
     await act(async () => {
@@ -86,10 +85,11 @@ describe('usePlatformServices', () => {
       await result.current.act('dns', 'restart');
     });
 
-    for (const spy of [start, stop, restart]) {
-      expect(spy).toHaveBeenCalledTimes(1);
-      expect(spy).toHaveBeenCalledWith('dns');
-    }
+    expect(post.mock.calls.map(([p]) => p)).toEqual([
+      '/v1/platform/services/dns/start',
+      '/v1/platform/services/dns/stop',
+      '/v1/platform/services/dns/restart',
+    ]);
     expect(sent.map((r) => `${r.method} ${r.path}`).filter((p) => p.startsWith('POST '))).toEqual([
       START,
       STOP,

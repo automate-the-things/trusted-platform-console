@@ -2,7 +2,7 @@
 
 import { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
-import { getUserFromToken } from "@/utils/jwt";
+import { getUserFromToken, type User } from "@/utils/jwt";
 import { getBaseUrl } from "@/utils/getBaseUrl";
 import { getCookie } from "@/utils/cookie";
 import styles from "./InvitationsPage.module.css";
@@ -40,6 +40,32 @@ interface Notification {
   type: NotificationType;
 }
 
+// The token lives in a cookie only the browser holds, so the page reads the
+// user once it is mounted and acts on the answer.
+async function readUser(): Promise<User | null> {
+  return getUserFromToken();
+}
+
+async function loadInvitations(): Promise<Invitation[]> {
+  const baseUrl = getBaseUrl();
+  const jwt = getCookie("jwt");
+
+  const response = await fetch(`${baseUrl}/api/v1/invitations`, {
+    headers: {
+      Authorization: `Bearer ${jwt}`,
+    },
+  });
+
+  if (!response.ok) {
+    throw new Error("Failed to fetch invitations");
+  }
+
+  const data = await response.json();
+  const listed: Record<string, unknown>[] =
+    data?.payload?.invitations ?? data?.invitations ?? [];
+  return listed.map(toInvitation);
+}
+
 export default function InvitationsPage() {
   const router = useRouter();
   const [invitations, setInvitations] = useState<Invitation[]>([]);
@@ -50,60 +76,40 @@ export default function InvitationsPage() {
   const [notification, setNotification] = useState<Notification | null>(null);
   const [isTenantOwner, setIsTenantOwner] = useState(false);
 
-  useEffect(() => {
-    const user = getUserFromToken();
-    if (!user) {
-      router.push("/auth/webauthn");
-      return;
-    }
-
-    if (!user.isTenantOwner) {
-      setIsTenantOwner(false);
-      setNotification({
-        message: "Only tenant owners can manage invitations.",
-        type: "error",
-      });
-      setFetchingInvitations(false);
-      return;
-    }
-
-    setIsTenantOwner(true);
-    fetchInvitations();
-  }, [router]);
-
   const showNotification = (message: string, type: NotificationType) => {
     setNotification({ message, type });
     setTimeout(() => setNotification(null), 5000);
   };
 
-  const fetchInvitations = async () => {
-    try {
-      const baseUrl = getBaseUrl();
-      const jwt = getCookie("jwt");
-
-      const response = await fetch(`${baseUrl}/api/v1/invitations`, {
-        headers: {
-          Authorization: `Bearer ${jwt}`,
-        },
-      });
-
-      if (!response.ok) {
-        throw new Error("Failed to fetch invitations");
+  useEffect(() => {
+    void readUser().then((user) => {
+      if (!user) {
+        router.push("/auth/webauthn");
+        return;
       }
 
-      const data = await response.json();
-      const listed: Record<string, unknown>[] =
-        data?.payload?.invitations ?? data?.invitations ?? [];
-      setInvitations(listed.map(toInvitation));
-    } catch (error) {
-      showNotification(
-        error instanceof Error ? error.message : "Failed to fetch invitations",
-        "error"
-      );
-    } finally {
-      setFetchingInvitations(false);
-    }
-  };
+      if (!user.isTenantOwner) {
+        setIsTenantOwner(false);
+        setNotification({
+          message: "Only tenant owners can manage invitations.",
+          type: "error",
+        });
+        setFetchingInvitations(false);
+        return;
+      }
+
+      setIsTenantOwner(true);
+      return loadInvitations()
+        .then(setInvitations)
+        .catch((error: unknown) => {
+          showNotification(
+            error instanceof Error ? error.message : "Failed to fetch invitations",
+            "error"
+          );
+        })
+        .finally(() => setFetchingInvitations(false));
+    });
+  }, [router]);
 
   const handleCreateInvitation = async (e: React.FormEvent) => {
     e.preventDefault();

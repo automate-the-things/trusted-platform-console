@@ -48,48 +48,60 @@ export function BMCSystemCard({ profileID, refreshKey }: BMCSystemCardProps) {
   const [info, setInfo] = useState<BMCSystemInfo | null>(null);
   const [powerError, setPowerError] = useState<string | null>(null);
   const [infoError, setInfoError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(false);
+  // Loading from the render that starts a read (a new profile or refreshKey).
+  const [loading, setLoading] = useState(true);
+  const [loadingFor, setLoadingFor] = useState({ ops, refreshKey });
+  if (loadingFor.ops !== ops || loadingFor.refreshKey !== refreshKey) {
+    setLoadingFor({ ops, refreshKey });
+    setLoading(true);
+  }
   // The refreshKey the shown reading answers; a newer refreshKey marks it stale.
   const [readKey, setReadKey] = useState(refreshKey);
   const stale = readKey !== refreshKey;
 
-  // reload depends on refreshKey, so the read effect below re-runs on a change.
+  // read depends on refreshKey, so the read effect below re-runs on a change.
   // Each read takes a generation; only the latest read commits its results, so
   // an older read that resolves late cannot overwrite a newer reading.
   const generation = useRef(0);
-  const reload = useCallback(async () => {
+  // One read; the state is set only in the promise callbacks.
+  const read = useCallback(() => {
     const gen = ++generation.current;
-    setLoading(true);
-    try {
-      const [powerRes, infoRes] = await Promise.all([ops.getPower(), ops.getSystemInfo()]);
-      if (gen !== generation.current) {
-        return;
-      }
-      if (powerRes.success && powerRes.data) {
-        setPower(powerRes.data.state);
-        setPowerError(null);
-      } else {
-        setPower(null);
-        setPowerError(powerRes.error?.message ?? 'request failed');
-      }
-      if (infoRes.success && infoRes.data) {
-        setInfo(infoRes.data);
-        setInfoError(null);
-      } else {
-        setInfo(null);
-        setInfoError(infoRes.error?.message ?? 'request failed');
-      }
-    } finally {
-      if (gen === generation.current) {
-        setReadKey(refreshKey);
-        setLoading(false);
-      }
-    }
+    return Promise.all([ops.getPower(), ops.getSystemInfo()])
+      .then(([powerRes, infoRes]) => {
+        if (gen !== generation.current) {
+          return;
+        }
+        if (powerRes.success && powerRes.data) {
+          setPower(powerRes.data.state);
+          setPowerError(null);
+        } else {
+          setPower(null);
+          setPowerError(powerRes.error?.message ?? 'request failed');
+        }
+        if (infoRes.success && infoRes.data) {
+          setInfo(infoRes.data);
+          setInfoError(null);
+        } else {
+          setInfo(null);
+          setInfoError(infoRes.error?.message ?? 'request failed');
+        }
+      })
+      .finally(() => {
+        if (gen === generation.current) {
+          setReadKey(refreshKey);
+          setLoading(false);
+        }
+      });
   }, [ops, refreshKey]);
 
+  const reload = useCallback(async () => {
+    setLoading(true);
+    await read();
+  }, [read]);
+
   useEffect(() => {
-    void reload();
-  }, [reload]);
+    void read();
+  }, [read]);
 
   const fields: [string, string | undefined][] = info
     ? [

@@ -17,7 +17,9 @@
     "typecheck": "tsc --noEmit",
     "test:unit": "vitest run",
     "test": "vitest run",
-    "e2e": "playwright test",
+    "e2e": "npm run e2e:mocked; m=$?; npm run build && npm run e2e:real-server; r=$?; [ $m = 0 ] && [ $r = 0 ]",
+    "e2e:mocked": "rm -f test-results/e2e-mocked.json; playwright test; s=$?; node ../scripts/check-e2e-ran.mjs mocked test-results/e2e-mocked.json || exit 1; exit $s",
+    "e2e:real-server": "rm -f test-results/e2e-real-server.json; playwright test --config playwright.real-server.config.ts; s=$?; node ../scripts/check-e2e-ran.mjs real-server test-results/e2e-real-server.json || exit 1; exit $s",
     "test:e2e": "playwright test",
     "test:e2e:ui": "playwright test --ui",
     "test:e2e:headed": "playwright test --headed",
@@ -59,6 +61,7 @@
     "tailwind-merge": "^3.4.0",
     "tailwindcss": "^3.4.19",
     "tailwindcss-animate": "^1.0.7",
+    "trusted-platform-sdk": "https://github.com/automate-the-things/go-trusted-platform/releases/download/v0.2.99-alpha/go-trusted-platform-sdk-0.2.99-alpha.tgz",
     "zod": "^4.6.6"
   },
   "devDependencies": {
@@ -81,6 +84,7 @@
     "picomatch@^4": "^4.0.4",
     "sharp": "^0.35.5",
     "tinypool": "^2.1.2",
+    "trusted-platform-sdk": "$trusted-platform-sdk",
     "ws@^7": "^7.5.14",
     "ws@^8": "^8.23.0"
   }

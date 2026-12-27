@@ -1,5 +1,6 @@
 import type { Page } from '@playwright/test';
 import { expect, test } from './fixtures';
+import { missingSwtpm, skipWithout } from './fixtures/host-programs';
 import { enabledOpsFrom } from './fixtures/vtpm-wire';
 
 /**
@@ -12,7 +13,9 @@ import { enabledOpsFrom } from './fixtures/vtpm-wire';
  *    dialog shows as its row; the row's Details (GetTemplate) shows its detail,
  *    the row's Clone (CloneTemplate) clones a bundle on the real swtpm whose
  *    id the toast names and whose hostname the server keeps, and the row's Delete (after the
- *    confirm) removes it from the list.
+ *    confirm) removes it from the list. That test needs swtpm and
+ *    swtpm_setup on PATH and skips with missingSwtpm's reason only when they
+ *    are not there.
  *
  * No template gaps are left; ImportBundle is covered by
  * vtpm-bundle-import.spec.ts.
@@ -40,6 +43,8 @@ test.describe('vTPM templates (real server)', () => {
   });
 
   test('a template created through the dialog is listed, its Details reads it and its Delete removes it', async ({ adminPage, sdk }) => {
+    // The server provisions a template's TPM state and clones it with swtpm.
+    skipWithout(missingSwtpm());
     const templateId = `e2e-tpl-${Date.now()}`;
     const cloneHostname = `e2e-clone-${Date.now()}.example.test`;
     let clonedBundleId = '';
@@ -75,8 +80,8 @@ test.describe('vTPM templates (real server)', () => {
       await expect(detail).toContainText(templateId);
       await expect(detail).toContainText('e2e template');
 
-      // Clone runs the real manufacture-and-certify path on the runner's swtpm
-      // (CI installs swtpm and swtpm_setup): the toast names the new bundle,
+      // Clone runs the real manufacture-and-certify path on the host's swtpm:
+      // the toast names the new bundle,
       // and the server keeps it under the hostname the prompt answered.
       const clone = row.getByRole('button', { name: 'Clone' });
       await expect(clone).toHaveAttribute('data-capability-op', CLONE_OP);

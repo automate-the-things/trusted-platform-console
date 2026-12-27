@@ -1,5 +1,6 @@
 import type { Page } from '@playwright/test';
 import { expect, test } from './fixtures';
+import { missingSwtpm, skipWithout } from './fixtures/host-programs';
 import { enabledOpsFrom, runStateFrom } from './fixtures/vtpm-wire';
 
 /**
@@ -22,10 +23,10 @@ import { enabledOpsFrom, runStateFrom } from './fixtures/vtpm-wire';
  *    its run directory, so the vTPM routes are served.
  *
  * Not covered, and why (gaps):
- *  - bundle creation and Start need the swtpm binary on PATH. The Web
- *    Console E2E runner installs none, so there the flow test records
- *    createBundle's missing-swtpm refusal (a `gap` annotation) instead of
- *    driving the controls; any other refusal fails the test.
+ *  - bundle creation and Start need swtpm and swtpm_setup on PATH. When
+ *    they are not there (fixtures/host-programs.ts missingSwtpm), the flow
+ *    test skips with that reason and Check state reads a bundle id the
+ *    server does not hold; otherwise any createBundle refusal fails.
  */
 
 const STATE_OP = 'GET /api/v1/vtpm/bundles/{id}/state';
@@ -67,18 +68,6 @@ function gap(description: string): void {
   test.info().annotations.push({ type: 'gap', description });
 }
 
-/**
- * The one createBundle refusal that is a harness gap: the runner has no swtpm
- * binary (pkg/swtpm "swtpm not installed", wrapped by pkg/vtpm as "vtpm: swtpm
- * create failed: ..."; the REST handler's error body keeps the cause text).
- */
-const MISSING_SWTPM = /swtpm not installed/;
-
-/** Records a createBundle refusal as a gap, and fails on any other refusal. */
-function createRefusedGap(message: string | undefined): void {
-  expect(message ?? '', 'createBundle refused for a reason other than a missing swtpm binary').toMatch(MISSING_SWTPM);
-  gap(`createBundle refused: ${message}`);
-}
 
 test.describe('vTPM runtime page against the real server', () => {
   test('each runtime control follows the server capabilities', async ({ adminPage }) => {
@@ -111,11 +100,16 @@ test.describe('vTPM runtime page against the real server', () => {
       return;
     }
 
-    const created = await sdk.vtpm.createBundle({ options: { hostname: `e2e-vtpm-${Date.now()}` } });
-    const bundleId = created.success && created.data ? created.data.id : 'e2e-missing-bundle';
-    if (!created.success) {
-      createRefusedGap(created.error?.message);
+    // Without swtpm the server cannot create a bundle: the page then reads an
+    // id the server does not hold and must show its refusal.
+    const created = missingSwtpm()
+      ? undefined
+      : await sdk.vtpm.createBundle({ options: { hostname: `e2e-vtpm-${Date.now()}` } });
+    if (created && !created.success) {
+      throw new Error(`createBundle refused: ${created.error?.message}`);
     }
+    const bundleId = created?.data ? created.data.id : 'e2e-missing-bundle';
+    if (!created) gap(`${missingSwtpm()}: Check state reads ${bundleId}`);
 
     try {
       await adminPage.goto(`/tpm/vtpm/${encodeURIComponent(bundleId)}`);
@@ -143,7 +137,7 @@ test.describe('vTPM runtime page against the real server', () => {
         gap(`GET /bundles/{id}/state refused (${reply.status()}): ${message ?? 'no message'}`);
       }
     } finally {
-      if (created.success && created.data) {
+      if (created?.success && created.data) {
         await sdk.vtpm.deleteBundle(created.data.id);
       }
     }
@@ -160,12 +154,10 @@ test.describe('vTPM runtime page against the real server', () => {
       return;
     }
 
+    skipWithout(missingSwtpm());
     const created = await sdk.vtpm.createBundle({ options: { hostname: `e2e-vtpm-${Date.now()}` } });
     if (!created.success || !created.data) {
-      // A runner without the swtpm binary lands here: the server refuses, and
-      // only that refusal is a gap; any other refusal fails the test.
-      createRefusedGap(created.error?.message);
-      return;
+      throw new Error(`createBundle refused: ${created.error?.message}`);
     }
 
     const bundleId = created.data.id;

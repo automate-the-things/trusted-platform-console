@@ -1,17 +1,19 @@
 import { execFileSync, spawn } from 'child_process';
 import fs from 'fs';
-import https from 'https';
 import os from 'os';
 import path from 'path';
 import { generateAttestationCA, loadAttestation, type AttestationMaterial } from './fixtures/soft-authenticator';
 import { manifestSeedDir, SEED_DIR_ENV, seedManifests } from './fixtures/seed-manifests';
 import { pickPorts, renderConfig } from './ports';
+import { notReady, probeWithCAFile, SERVER_CA_FILE, type Probe } from './fixtures/ready-probe';
 
 /**
  * Real-server Playwright global setup (#2034, epic #1665).
  *
- * Starts the platform daemon `make build WITH_WEB=1` produced (bin/platformd,
- * the console embedded) in a fresh temporary directory, on the in-process TPM
+ * Starts the pinned platform server (findPlatformd: the release
+ * scripts/core-pins.sh names, unpacked into CORE_SERVER_DIR) in a fresh
+ * temporary directory, serving this repository's built console (web/dist,
+ * copied into the run directory's trusted-data/www), on the in-process TPM
  * simulator and the embedded in-memory quicbaas that platformd.test.yaml
  * configures, and waits until /health/ready answers 200. global-teardown.ts
  * stops it and removes the directory.
@@ -68,7 +70,7 @@ export function e2eInitErrorPath(runDir: string): string {
  * path, and the live container tests skip with it.
  */
 function buildInitHelper(runDir: string): void {
-  const src = path.join(__dirname, 'fixtures', 'e2e-init', 'main.go');
+  const src = path.join(import.meta.dirname, 'fixtures', 'e2e-init', 'main.go');
   try {
     execFileSync('go', ['build', '-trimpath', '-o', e2eInitPath(runDir), src], {
       cwd: REPO_ROOT,
@@ -95,22 +97,70 @@ export function runAttestation(port: number = e2ePort()): AttestationMaterial {
   return loadAttestation(attestationDir(state.dir));
 }
 
-const REPO_ROOT = path.resolve(__dirname, '..', '..', '..');
-const READY_TIMEOUT_MS = Number(process.env.E2E_READY_TIMEOUT_MS || 240_000);
+const REPO_ROOT = path.resolve(import.meta.dirname, '..', '..', '..');
 
-function probe(url: string): Promise<number> {
-  return new Promise((resolve) => {
-    const req = https.get(url, { rejectUnauthorized: false }, (res) => {
-      res.resume();
-      resolve(res.statusCode ?? 0);
-    });
-    req.on('error', () => resolve(0));
-    req.setTimeout(5_000, () => {
-      req.destroy();
-      resolve(0);
-    });
-  });
+/** The console build the server serves: `npm run build` in web/ writes it. */
+export const CONSOLE_DIST = path.join(REPO_ROOT, 'web', 'dist');
+
+/**
+ * The platformd binary to start. PLATFORMD_BIN wins when set. Otherwise the
+ * release `make e2e` unpacks into CORE_SERVER_DIR: the .tar.gz holds one top
+ * directory with bin/platformd, a bare-binary asset is CORE_SERVER_DIR/platformd.
+ * None or more than one is an error that names CORE_SERVER_DIR.
+ */
+export function findPlatformd(env: NodeJS.ProcessEnv = process.env): string {
+  if (env.PLATFORMD_BIN) {
+    if (!fs.existsSync(env.PLATFORMD_BIN)) {
+      throw new Error(`[real-server] PLATFORMD_BIN=${env.PLATFORMD_BIN} does not exist`);
+    }
+    return env.PLATFORMD_BIN;
+  }
+  const dir = env.CORE_SERVER_DIR;
+  if (!dir) {
+    throw new Error(
+      '[real-server] CORE_SERVER_DIR is not set: `make e2e` sets it to .core/server, where CI unpacks the server release scripts/core-pins.sh pins (or set PLATFORMD_BIN)',
+    );
+  }
+  const found: string[] = [];
+  const bare = path.join(dir, 'platformd');
+  if (fs.existsSync(bare) && fs.statSync(bare).isFile()) found.push(bare);
+  let entries: fs.Dirent[] = [];
+  try {
+    entries = fs.readdirSync(dir, { withFileTypes: true });
+  } catch {
+    throw new Error(`[real-server] CORE_SERVER_DIR=${dir} is not a readable directory`);
+  }
+  for (const e of entries) {
+    const bin = path.join(dir, e.name, 'bin', 'platformd');
+    if (e.isDirectory() && fs.existsSync(bin)) found.push(bin);
+  }
+  if (found.length !== 1) {
+    throw new Error(
+      `[real-server] CORE_SERVER_DIR=${dir} holds ${found.length === 0 ? 'no' : found.length} platformd (want exactly one */bin/platformd or platformd)${found.length ? ': ' + found.join(', ') : ''}`,
+    );
+  }
+  return found[0];
 }
+
+/**
+ * Copies the console build into the server's `home` (platformd.test.yaml:
+ * trusted-data/www). The released server has no console of its own and
+ * writes a default index page into an empty home, which would hide a
+ * missing build: so a missing web/dist/index.html is an error.
+ */
+export function installConsole(runDir: string, dist: string = CONSOLE_DIST): void {
+  requireConsole(dist);
+  fs.cpSync(dist, path.join(runDir, 'trusted-data', 'www'), { recursive: true });
+}
+
+/** Throws when dist holds no console build (index.html). */
+export function requireConsole(dist: string = CONSOLE_DIST): void {
+  if (!fs.existsSync(path.join(dist, 'index.html'))) {
+    throw new Error(`[real-server] ${dist}/index.html is missing: run \`npm run build\` in web/ first (\`npm run e2e\` does)`);
+  }
+}
+
+const READY_TIMEOUT_MS = Number(process.env.E2E_READY_TIMEOUT_MS || 240_000);
 
 function tail(file: string, lines = 40): string {
   try {
@@ -122,10 +172,8 @@ function tail(file: string, lines = 40): string {
 
 async function globalSetup(): Promise<void> {
   const port = e2ePort();
-  const binary = process.env.PLATFORMD_BIN || path.join(REPO_ROOT, 'bin', 'platformd');
-  if (!fs.existsSync(binary)) {
-    throw new Error(`[real-server] ${binary} is missing: run \`make web-e2e\` (it builds with WITH_WEB=1)`);
-  }
+  const binary = findPlatformd();
+  requireConsole();
 
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'platformd-e2e-'));
   for (const sub of ['trusted-data/etc', 'trusted-data/log', 'trusted-data/quicbaas/wal', 'trusted-data/www', 'trusted-data/ovmf']) {
@@ -137,6 +185,7 @@ async function globalSetup(): Promise<void> {
   for (const name of ['OVMF_CODE.fd', 'OVMF_VARS.fd']) {
     fs.writeFileSync(path.join(dir, 'trusted-data', 'ovmf', name), Buffer.alloc(4096));
   }
+  installConsole(dir);
   // The WebAuthn attestation CA platformd.test.yaml names as
   // quicbaas.webauthn-attestation-roots-file (relative to dir).
   generateAttestationCA(attestationDir(dir));
@@ -144,12 +193,14 @@ async function globalSetup(): Promise<void> {
   // (pkg/attestation/service/service.go:73-74), so the harness stores the
   // manifests the verify and delete specs act on as JSON files the daemon
   // seeds from SEED_DIR_ENV. Only a platformd built with the e2e_seed tag
-  // (make web-e2e-platformd) reads that variable; the production binary
-  // does not.
+  // reads that variable; the released binary (0.2.99-alpha) is not. The tests
+  // that need a seeded manifest skip with SEED_SKIP_REASON unless the caller
+  // sets SEED_READ_ENV=1 to state that this platformd reads the seed
+  // (fixtures/seed-manifests.ts).
   seedManifests(dir);
   // The static binary the compute specs' container image runs (#2045).
   buildInitHelper(dir);
-  const template = fs.readFileSync(path.join(__dirname, 'platformd.test.yaml'), 'utf8');
+  const template = fs.readFileSync(path.join(import.meta.dirname, 'platformd.test.yaml'), 'utf8');
   // The public port from E2E_PORT and an internal port of its own, so the
   // two TLS listeners never bind one address.
   fs.writeFileSync(path.join(dir, 'config.yaml'), renderConfig(template, pickPorts(port)));
@@ -171,6 +222,9 @@ async function globalSetup(): Promise<void> {
   });
   fs.closeSync(out);
   child.unref();
+  child.on('error', (err) => {
+    fs.appendFileSync(log, `[real-server] spawn ${binary}: ${err.message}\n`);
+  });
   if (!child.pid) {
     throw new Error(`[real-server] could not spawn ${binary}`);
   }
@@ -184,20 +238,27 @@ async function globalSetup(): Promise<void> {
   fs.writeFileSync(stateFile(port), JSON.stringify(state));
   console.log(`[real-server] platformd pid ${child.pid} in ${dir}, waiting for /health/ready on ${port}`);
 
+  // The probe trusts only the CAs platformd writes into its run directory;
+  // until that file exists the server is not ready.
   const ready = `https://localhost:${port}/health/ready`;
+  const caFile = path.join(dir, SERVER_CA_FILE);
+  let last: Probe | undefined;
   const deadline = Date.now() + READY_TIMEOUT_MS;
   let failure: string;
   for (;;) {
     if (status.exited !== null) {
-      failure = `platformd exited with ${status.exited} before ready`;
+      // 127: the loader could not start it; the log names the library
+      // (the release needs libcrypto.so.3 and glibc 2.34 or newer).
+      failure = `platformd exited with ${status.exited} before ready${status.exited === 127 ? ' (a missing shared library? see the log)' : ''}`;
       break;
     }
-    if ((await probe(ready)) === 200) {
+    last = await probeWithCAFile(ready, caFile);
+    if (last.status === 200) {
       console.log('[real-server] platformd ready');
       return;
     }
     if (Date.now() >= deadline) {
-      failure = `${ready} not 200 after ${READY_TIMEOUT_MS} ms`;
+      failure = `${ready} not 200 after ${READY_TIMEOUT_MS} ms (${notReady(last, caFile)})`;
       break;
     }
     await new Promise((r) => setTimeout(r, 1_000));

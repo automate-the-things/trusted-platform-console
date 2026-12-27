@@ -1,7 +1,7 @@
 import type { Page, Request } from '@playwright/test';
 import type { PlatformClient } from 'trusted-platform-sdk';
 import { expect, test } from './fixtures';
-import { SEEDED_MANIFESTS } from './fixtures/seed-manifests';
+import { SEED_SKIP_REASON, SEEDED_MANIFESTS, serverReadsSeed } from './fixtures/seed-manifests';
 
 /*
  * Manifest reads and the build row action against the real server (#2038,
@@ -15,7 +15,11 @@ import { SEEDED_MANIFESTS } from './fixtures/seed-manifests';
  * build POST (the request only is asserted: the real-server daemon has no
  * TPM session, so the build answer may be an error). The manifest read is
  * the one global-setup seeded; nothing is seeded, deleted or verified here.
- * No page.route mocks. It never skips.
+ * No page.route mocks. A test that needs the seeded manifest on screen skips
+ * with SEED_SKIP_REASON unless the caller states that the server reads the
+ * seed (fixtures/seed-manifests.ts serverReadsSeed); then a missing manifest
+ * fails it. The detail read, the event log page and the not-enabled paths
+ * need no manifest and always run.
  */
 
 const LIST_OP = 'GET /api/v1/attestation/manifests';
@@ -60,11 +64,11 @@ function isBuild(r: Request): boolean {
 }
 
 const LIST_PAGES = [
-  { path: '/attestation', card: 'attestation-manifests-not-enabled', text: SEEDED.hostId },
-  { path: '/attestation/manifests', card: 'attestation-manifests-not-enabled', text: `Manifest ${SEEDED.hostId}` },
-  { path: '/attestation/verify', card: 'attestation-verify-not-enabled', text: `Manifest ${SEEDED.hostId}` },
+  { path: '/attestation', card: 'attestation-manifests-not-enabled', text: SEEDED.hostId, seeded: true },
+  { path: '/attestation/manifests', card: 'attestation-manifests-not-enabled', text: `Manifest ${SEEDED.hostId}`, seeded: true },
+  { path: '/attestation/verify', card: 'attestation-verify-not-enabled', text: `Manifest ${SEEDED.hostId}`, seeded: true },
   // The seeded manifest may carry no PCRs, so the event log page asserts its heading, not a row.
-  { path: '/attestation/eventlogs', card: 'attestation-eventlogs-not-enabled', text: 'TPM Event Logs' },
+  { path: '/attestation/eventlogs', card: 'attestation-eventlogs-not-enabled', text: 'TPM Event Logs', seeded: false },
 ] as const;
 
 test.describe('Manifest reads and build gates (real server)', () => {
@@ -83,6 +87,7 @@ test.describe('Manifest reads and build gates (real server)', () => {
         return;
       }
 
+      test.skip(p.seeded && !serverReadsSeed(), SEED_SKIP_REASON);
       await expect(adminPage.getByText(p.text, { exact: true }).first()).toBeVisible();
       expect(sent.length).toBeGreaterThanOrEqual(1);
       await expect(adminPage.getByTestId(p.card)).toHaveCount(0);
@@ -124,6 +129,7 @@ test.describe('Manifest reads and build gates (real server)', () => {
       expect(builds).toEqual([]);
       return;
     }
+    test.skip(!serverReadsSeed(), SEED_SKIP_REASON);
     const row = adminPage.getByRole('row').filter({ hasText: SEEDED.hostId }).first();
     await expect(row).toBeVisible();
 

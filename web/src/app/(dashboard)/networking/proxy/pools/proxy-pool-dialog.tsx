@@ -70,9 +70,12 @@ export function ProxyPoolDialog(props: {
   const { open, mode, initial, saving, onCancel, onSave } = props;
   const [values, setValues] = React.useState<ProxyPoolFormValues>(initial);
 
-  React.useEffect(() => {
+  // Opening, or new initial values while open, refill the form during render.
+  const [filledFrom, setFilledFrom] = React.useState({ open, initial });
+  if (filledFrom.open !== open || filledFrom.initial !== initial) {
+    setFilledFrom({ open, initial });
     if (open) setValues(initial);
-  }, [open, initial]);
+  }
 
   const canSave = !saving && values.id.trim() !== "" && parseProxyBackends(values.backends).length > 0;
 
