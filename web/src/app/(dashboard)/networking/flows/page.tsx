@@ -592,6 +592,7 @@ export default function OpenFlowsPage() {
           <DataTable
             columns={columns}
             data={flows}
+            getRowId={(flow) => `${flow.switch}/${flow.id}`}
             loading={isLoading}
             searchKey="name"
             searchPlaceholder="Search flow rules..."

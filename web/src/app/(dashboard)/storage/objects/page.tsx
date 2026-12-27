@@ -1038,6 +1038,7 @@ export default function ObjectStoragePage() {
           <DataTable
             columns={columns}
             data={objects}
+            getRowId={(object) => object.id}
             searchKey="key"
             searchPlaceholder="Filter objects..."
             loading={loading}
