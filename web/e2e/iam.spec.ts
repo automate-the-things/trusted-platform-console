@@ -2288,9 +2288,11 @@ test.describe('IAM Management', () => {
       await createTenantOwnerSession(page.context());
     });
 
+    // The list errors answer 400: the SDK retries a 5xx for about 7 s
+    // before the page sees it, and the page shows either the same way.
     test('should handle fetch users error', async ({ page }) => {
       await mockExtendedIAMApi(page, {
-        userListError: { error: 'Failed to fetch users', status: 500 },
+        userListError: { error: 'Failed to fetch users', status: 400 },
       });
       await mockTenantApi(page);
 
@@ -2303,7 +2305,7 @@ test.describe('IAM Management', () => {
 
     test('should handle fetch roles error', async ({ page }) => {
       await mockExtendedIAMApi(page, {
-        roleListError: { error: 'Failed to fetch roles', status: 500 },
+        roleListError: { error: 'Failed to fetch roles', status: 400 },
       });
       await mockTenantApi(page);
 
@@ -2316,7 +2318,7 @@ test.describe('IAM Management', () => {
 
     test('should handle fetch groups error', async ({ page }) => {
       await mockExtendedIAMApi(page, {
-        groupListError: { error: 'Failed to fetch groups', status: 500 },
+        groupListError: { error: 'Failed to fetch groups', status: 400 },
       });
       await mockTenantApi(page);
 
@@ -2838,12 +2840,12 @@ test.describe('IAM Management', () => {
       // Wait for apps to load
       await expect(page.getByText('Bulk App 1')).toBeVisible();
 
-      // Select two apps; the first checkbox is the header's "select all".
+      // Select two apps: the bulk action counts them.
       const row = (name: string) => page.getByRole('row', { name: new RegExp(name) });
       await row('Bulk App 1').getByRole('checkbox').click();
       await row('Bulk App 2').getByRole('checkbox').click();
 
-      await page.getByRole('button', { name: 'Delete selected', exact: true }).click();
+      await page.getByRole('button', { name: 'Delete selected (2)', exact: true }).click();
 
       await expect(page.getByText('Applications deleted', { exact: true })).toBeVisible();
       await expect(row('Bulk App 1')).toHaveCount(0);
@@ -2974,14 +2976,16 @@ test.describe('IAM Management', () => {
       await expect(table.getByText('Development API')).toBeVisible();
       await expect(table.getByText('Test Environment')).toBeVisible();
 
-      // Search for 'Production': only that app is left.
-      await page.fill('input[placeholder*="Search"]', 'Production');
+      // Search for 'Production': only that app is left. (A bare
+      // input[placeholder*="Search"] selector finds another search field first.)
+      const search = page.getByPlaceholder('Search applications...');
+      await search.fill('Production');
       await expect(table.getByText('Development API')).toHaveCount(0);
       await expect(table.getByText('Test Environment')).toHaveCount(0);
       await expect(table.getByText('Production API')).toBeVisible();
 
       // Clear search
-      await page.fill('input[placeholder*="Search"]', '');
+      await search.fill('');
 
       // All apps should be visible again
       await expect(table.getByText('Production API')).toBeVisible();
@@ -3676,7 +3680,7 @@ test.describe('IAM Management', () => {
       await row('Bulk Delete App 1').getByRole('checkbox').click();
       await row('Bulk Delete App 2').getByRole('checkbox').click();
       await expect(page).toHaveURL(/\/iam\/apps\/?$/);
-      await page.getByRole('button', { name: 'Delete selected', exact: true }).click();
+      await page.getByRole('button', { name: 'Delete selected (2)', exact: true }).click();
 
       await expect(page.getByText('Applications deleted', { exact: true })).toBeVisible();
       await expect(row('Bulk Delete App 1')).toHaveCount(0);
@@ -3687,7 +3691,7 @@ test.describe('IAM Management', () => {
 
     test('should handle API errors gracefully', async ({ page }) => {
       await mockOAuthAppsApi(page, {
-        listError: { error: 'Failed to fetch applications', status: 500 },
+        listError: { error: 'Failed to fetch applications', status: 400 },
       });
       await mockTenantApi(page);
 
