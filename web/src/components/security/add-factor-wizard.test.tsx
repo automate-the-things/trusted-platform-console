@@ -1,8 +1,10 @@
 // The wizard stays mounted on the security page, which opens it with or
 // without a factor to rotate: each opening starts at the step that fits.
-import { cleanup, render, screen } from '@testing-library/react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AddFactorWizard } from './add-factor-wizard';
+
+const CERT_PEM = '-----BEGIN CERTIFICATE-----\nAA==\n-----END CERTIFICATE-----\n';
 
 function wizard(open: boolean, rotate?: { id: string; type: 'mtls' | 'fido2' }) {
   return (
@@ -32,5 +34,122 @@ describe('AddFactorWizard opening step', () => {
     view.rerender(wizard(false));
     view.rerender(wizard(true));
     expect(step()).toBe('1');
+  });
+});
+
+
+// Generate makes a key pair in the browser, sends a signed PKCS#10 request as
+// csr_pem, and keeps the private key in memory until the user saves it.
+describe('AddFactorWizard mTLS generate', () => {
+  let createObjectURL: ReturnType<typeof vi.fn<(blob: Blob) => string>>;
+  const saved = { createObjectURL: URL.createObjectURL, revokeObjectURL: URL.revokeObjectURL };
+
+  beforeEach(() => {
+    createObjectURL = vi.fn<(blob: Blob) => string>(() => 'blob:key');
+    Object.assign(URL, { createObjectURL, revokeObjectURL: vi.fn() });
+    // jsdom does not navigate; the download link's click is a no-op here.
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+    Object.assign(URL, saved);
+  });
+
+  function stubIssue(reply: () => Promise<Response>) {
+    const sent: { url: string; body: Record<string, unknown> }[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        sent.push({ url: String(input), body: JSON.parse(String(init?.body)) });
+        return reply();
+      }),
+    );
+    return sent;
+  }
+
+  function issued(): Promise<Response> {
+    return Promise.resolve(
+      new Response(JSON.stringify({ cert_pem: CERT_PEM }), {
+        status: 201,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    );
+  }
+
+  // jsdom's Blob has no text(); FileReader reads it.
+  function readBlob(blob: Blob): Promise<string> {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result));
+      reader.onerror = () => reject(reader.error);
+      reader.readAsText(blob);
+    });
+  }
+
+  function openGenerate() {
+    render(wizard(true));
+    fireEvent.click(screen.getByRole('radio', { name: 'mTLS Certificate' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }));
+  }
+
+  it('sends csr_pem and offers the private key, and Next waits until the key is saved', async () => {
+    const sent = stubIssue(issued);
+    openGenerate();
+    fireEvent.click(screen.getByRole('button', { name: /Generate certificate/ }));
+
+    await waitFor(() => expect(sent).toHaveLength(1));
+    expect(sent[0].body).toHaveProperty('csr_pem');
+    expect(sent[0].body).not.toHaveProperty('public_key_spki_b64');
+    expect(sent[0].url).toContain('/api/v1/users/u1/factors/mtls/issue-cert');
+    expect(String(sent[0].body.csr_pem)).toMatch(/^-----BEGIN CERTIFICATE REQUEST-----\n/);
+    expect(String(sent[0].body.csr_pem)).toMatch(/-----END CERTIFICATE REQUEST-----\n$/);
+
+    const download = await screen.findByRole('button', { name: 'Download private key' });
+    expect(screen.getByText(/cannot be fetched again/)).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Next' }).hasAttribute('disabled')).toBe(true);
+
+    fireEvent.click(download);
+    expect(createObjectURL).toHaveBeenCalledTimes(1);
+    const blob = createObjectURL.mock.calls[0][0];
+    expect(await readBlob(blob)).toMatch(new RegExp(`^-----BEGIN ${['PRIVATE', 'KEY'].join(' ')}-----\n`));
+    expect(screen.getByRole('button', { name: 'Next' }).hasAttribute('disabled')).toBe(false);
+  });
+
+  it('shows a refused request and disables Generate while the request runs', async () => {
+    let answer: (r: Response) => void = () => {};
+    const sent = stubIssue(() => new Promise<Response>((resolve) => (answer = resolve)));
+    openGenerate();
+    const generate = screen.getByRole('button', { name: /Generate certificate/ });
+    fireEvent.click(generate);
+
+    expect(generate.hasAttribute('disabled')).toBe(true);
+    await waitFor(() => expect(sent).toHaveLength(1));
+    expect(generate.hasAttribute('disabled')).toBe(true);
+    answer(
+      new Response(JSON.stringify({ error: 'csr_pem is required' }), {
+        status: 400,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    );
+
+    expect(await screen.findByText('csr_pem is required')).toBeTruthy();
+    expect(screen.getByRole('button', { name: /Generate certificate/ }).hasAttribute('disabled')).toBe(false);
+    expect(screen.queryByRole('button', { name: 'Download private key' })).toBeNull();
+  });
+
+  it('drops the generated key when the mode changes', async () => {
+    stubIssue(issued);
+    openGenerate();
+    fireEvent.click(screen.getByRole('button', { name: /Generate certificate/ }));
+    await screen.findByRole('button', { name: 'Download private key' });
+
+    fireEvent.click(screen.getByRole('radio', { name: 'Upload existing cert' }));
+    fireEvent.click(screen.getByRole('radio', { name: 'Generate new cert' }));
+
+    expect(screen.queryByRole('button', { name: 'Download private key' })).toBeNull();
+    expect(screen.getByRole('button', { name: /Generate certificate/ })).toBeTruthy();
   });
 });

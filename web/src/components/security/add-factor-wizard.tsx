@@ -11,7 +11,7 @@
  * Matches the identical UX spec in §5e of the bootstrap-auth-architecture doc.
  */
 
-import React, { useState, useRef } from "react";
+import React, { useEffect, useState, useRef } from "react";
 import {
   startRegistration,
 } from "@simplewebauthn/browser";
@@ -22,6 +22,7 @@ import {
   CreditCard,
   CheckCircle2,
   Loader2,
+  Download,
   Upload,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -40,6 +41,7 @@ import { authFactorsApi, isFIDO2Available } from "@/utils/auth-factors-api";
 import type { AuthFactor, AuthFactorType } from "@/types/auth-factors";
 import { getBaseUrl } from "@/utils/getBaseUrl";
 import { getCookie } from "@/utils/cookie";
+import { buildCsrPem, privateKeyPem } from "@/utils/pkcs10";
 
 interface AddFactorWizardProps {
   open: boolean;
@@ -62,6 +64,10 @@ interface WizardState {
   // mTLS
   mtlsMode: MTLSMode;
   mtlsCertPEM: string;
+  // Generate mode: the PKCS#8 PEM of the generated key, held in memory only
+  // (never stored), and whether the user has saved it.
+  mtlsKeyPEM: string;
+  mtlsKeySaved: boolean;
   // FIDO2 — the raw response from navigator.credentials.create
   fido2Response: unknown;
   fido2VendorName: string;
@@ -80,6 +86,8 @@ const INITIAL: WizardState = {
   label: "",
   mtlsMode: "generate",
   mtlsCertPEM: "",
+  mtlsKeyPEM: "",
+  mtlsKeySaved: false,
   fido2Response: null,
   fido2VendorName: "",
   pivCertPEM: "",
@@ -223,34 +231,54 @@ function StepPickType({
 function StepMTLS({
   mode,
   certPEM,
+  keyPEM,
+  keySaved,
   onModeChange,
   onCertPEM,
   onGenerated,
+  onGenerateError,
+  onKeySaved,
   userId,
   error,
   busy,
 }: {
   mode: MTLSMode;
   certPEM: string;
+  keyPEM: string;
+  keySaved: boolean;
   onModeChange: (m: MTLSMode) => void;
   onCertPEM: (pem: string) => void;
-  onGenerated: (pem: string) => void;
+  onGenerated: (certPem: string, keyPem: string) => void;
+  onGenerateError: (message: string) => void;
+  onKeySaved: () => void;
   userId: string;
   error: string;
   busy: boolean;
 }) {
   const fileRef = useRef<HTMLInputElement>(null);
+  const [generating, setGenerating] = useState(false);
+  // A reply that lands after the step unmounts (dialog closed) is dropped, so
+  // a key made for a closed dialog never reaches the wizard state.
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
 
   async function handleGenerate() {
+    setGenerating(true);
     try {
-      // Generate ECDSA P-256 keypair via WebCrypto and send CSR to platform CA.
+      // Generate an ECDSA P-256 key pair via WebCrypto and send a signed
+      // PKCS#10 request to the platform CA. The private key stays in memory.
       const kp = await crypto.subtle.generateKey(
         { name: "ECDSA", namedCurve: "P-256" },
         true,
         ["sign", "verify"]
       );
-      const pubExported = await crypto.subtle.exportKey("spki", kp.publicKey);
-      const pubB64 = btoa(String.fromCharCode(...new Uint8Array(pubExported)));
+      const csrPEM = await buildCsrPem(kp, userId);
+      const keyPEM = await privateKeyPem(kp.privateKey);
 
       const jwt = getCookie("jwt");
       const resp = await fetch(`${getBaseUrl()}/api/v1/users/${encodeURIComponent(userId)}/factors/mtls/issue-cert`, {
@@ -260,19 +288,40 @@ function StepMTLS({
           "Content-Type": "application/json",
           ...(jwt ? { Authorization: `Bearer ${jwt}` } : {}),
         },
-        body: JSON.stringify({ public_key_spki_b64: pubB64 }),
+        body: JSON.stringify({ csr_pem: csrPEM }),
       });
 
       if (!resp.ok) {
-        const body = (await resp.json()) as { error?: string };
-        throw new Error(body.error ?? `HTTP ${resp.status}`);
+        const body = (await resp.json().catch(() => ({}))) as { error?: string };
+        throw new Error(body.error || `Certificate request failed: HTTP ${resp.status}`);
       }
 
-      const { cert_pem } = (await resp.json()) as { cert_pem: string };
-      onGenerated(cert_pem);
+      const { cert_pem } = (await resp.json()) as { cert_pem?: string };
+      if (!cert_pem) throw new Error("The platform CA returned no certificate.");
+      if (mounted.current) onGenerated(cert_pem, keyPEM);
     } catch (err) {
-      onGenerated("");
+      if (mounted.current) {
+        onGenerateError(err instanceof Error && err.message ? err.message : "Certificate request failed.");
+      }
+    } finally {
+      if (mounted.current) setGenerating(false);
     }
+  }
+
+  // handleDownloadKey saves the generated private key as mtls-client-key.pem.
+  function handleDownloadKey() {
+    const url = URL.createObjectURL(new Blob([keyPEM], { type: "application/x-pem-file" }));
+    try {
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = "mtls-client-key.pem";
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+    } finally {
+      URL.revokeObjectURL(url);
+    }
+    onKeySaved();
   }
 
   function handleFileChange(e: React.ChangeEvent<HTMLInputElement>) {
@@ -295,6 +344,7 @@ function StepMTLS({
             value="generate"
             checked={mode === "generate"}
             onChange={() => onModeChange("generate")}
+            disabled={generating}
             className="accent-primary"
             aria-label="Generate new cert"
           />
@@ -307,6 +357,7 @@ function StepMTLS({
             value="upload"
             checked={mode === "upload"}
             onChange={() => onModeChange("upload")}
+            disabled={generating}
             className="accent-primary"
             aria-label="Upload existing cert"
           />
@@ -320,18 +371,31 @@ function StepMTLS({
             A new ECDSA P-256 keypair will be generated in the browser. The
             platform CA will sign the CSR and return the certificate.
           </p>
-          {certPEM ? (
-            <div className="rounded-md bg-muted p-3 font-mono text-xs break-all">
-              {certPEM.slice(0, 120)}…
-            </div>
+          {certPEM && keyPEM ? (
+            <>
+              <div className="rounded-md bg-muted p-3 font-mono text-xs break-all">
+                {certPEM.slice(0, 120)}…
+              </div>
+              <p className="text-xs text-amber-600" role="note">
+                Save the private key now. It exists only in this window and
+                cannot be fetched again; Next stays off until you save it.
+              </p>
+              <Button variant="outline" onClick={handleDownloadKey} type="button">
+                <Download className="h-4 w-4 mr-2" />
+                Download private key
+              </Button>
+              {keySaved && (
+                <p className="text-xs text-muted-foreground">Private key saved as mtls-client-key.pem.</p>
+              )}
+            </>
           ) : (
             <Button
               variant="outline"
               onClick={handleGenerate}
-              disabled={busy}
+              disabled={busy || generating}
               type="button"
             >
-              {busy ? (
+              {busy || generating ? (
                 <Loader2 className="h-4 w-4 mr-2 animate-spin" />
               ) : (
                 <Key className="h-4 w-4 mr-2" />
@@ -585,7 +649,11 @@ export function AddFactorWizard({
       case 1:
         return state.type !== null && state.type !== "piv";
       case 2:
-        if (state.type === "mtls") return !!state.mtlsCertPEM;
+        if (state.type === "mtls") {
+          // A generated certificate is no use without its key: the key
+          // cannot be fetched again, so it must be saved before going on.
+          return !!state.mtlsCertPEM && (state.mtlsMode !== "generate" || state.mtlsKeySaved);
+        }
         if (state.type === "fido2") return !!state.fido2Response;
         return false;
       case 3:
@@ -638,7 +706,8 @@ export function AddFactorWizard({
 
     const factor = result.data.factor;
     setAddedFactor(factor);
-    setState((s) => ({ ...s, step: 4 }));
+    // The key has been saved (step 2 required it); drop it from memory.
+    setState((s) => ({ ...s, step: 4, mtlsKeyPEM: "" }));
     onAdded(factor);
   }
 
@@ -668,7 +737,11 @@ export function AddFactorWizard({
             <StepPickType
               value={state.type}
               onChange={(t) =>
-                setState((s) => ({ ...s, type: t, error: "" }))
+                setState((s) =>
+                  s.type === t
+                    ? { ...s, error: "" }
+                    : { ...s, type: t, error: "", mtlsCertPEM: "", mtlsKeyPEM: "", mtlsKeySaved: false }
+                )
               }
               fido2Available={fido2Available}
             />
@@ -678,9 +751,19 @@ export function AddFactorWizard({
             <StepMTLS
               mode={state.mtlsMode}
               certPEM={state.mtlsCertPEM}
-              onModeChange={(m) => setState((s) => ({ ...s, mtlsMode: m, mtlsCertPEM: "" }))}
+              keyPEM={state.mtlsKeyPEM}
+              keySaved={state.mtlsKeySaved}
+              onModeChange={(m) =>
+                setState((s) => ({ ...s, mtlsMode: m, mtlsCertPEM: "", mtlsKeyPEM: "", mtlsKeySaved: false, error: "" }))
+              }
               onCertPEM={(pem) => setState((s) => ({ ...s, mtlsCertPEM: pem }))}
-              onGenerated={(pem) => setState((s) => ({ ...s, mtlsCertPEM: pem }))}
+              onGenerated={(certPem, keyPem) =>
+                setState((s) => ({ ...s, mtlsCertPEM: certPem, mtlsKeyPEM: keyPem, mtlsKeySaved: false, error: "" }))
+              }
+              onGenerateError={(message) =>
+                setState((s) => ({ ...s, mtlsCertPEM: "", mtlsKeyPEM: "", mtlsKeySaved: false, error: message }))
+              }
+              onKeySaved={() => setState((s) => ({ ...s, mtlsKeySaved: true }))}
               userId={userId}
               error={state.error}
               busy={state.busy}
