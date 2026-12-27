@@ -23,24 +23,21 @@ import {
 } from '@/components/ui/form';
 import { Input } from '@/components/ui/input';
 import { numberFieldProps } from '@/lib/number-field';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select';
 import { Textarea } from '@/components/ui/textarea';
 import { useCompute, useMutation, useToast, MutationError } from '@/hooks';
 
 const formSchema = z.object({
   name: z.string().min(1, 'Name is required').max(64, 'Name too long'),
   description: z.string().optional(),
-  osType: z.string().min(1, 'OS type is required'),
   vcpus: z.number().min(1).max(64),
   memoryMB: z.number().min(512).max(524288),
-  storageMB: z.number().min(1024).max(10485760),
-  networkId: z.string().optional(),
+  // CreateVM takes a disk size in whole gigabytes (DiskConfig.sizeGb): the
+  // form asks in that unit, so the size sent is the size shown.
+  storageGB: z
+    .number()
+    .int('Storage must be a whole number of gigabytes')
+    .min(1, 'Storage must be at least 1 GB')
+    .max(10240, 'Storage must be at most 10240 GB'),
 });
 
 type FormValues = z.infer<typeof formSchema>;
@@ -60,27 +57,28 @@ export function VMForm({ open, onOpenChange, onSuccess }: VMFormProps) {
     defaultValues: {
       name: '',
       description: '',
-      osType: 'linux',
       vcpus: 2,
       memoryMB: 2048,
-      storageMB: 20480,
-      networkId: '',
+      storageGB: 20,
     },
   });
 
   const createVMMutation = useMutation(
     (values: FormValues) => {
-      // Transform form values to SDK request format
+      // Every value the form shows, and nothing it does not: the form has no
+      // network control, so the VM is created without a network interface.
+      const description = values.description?.trim();
       const config = {
         name: values.name,
+        ...(description ? { description } : {}),
         cpu: { cores: values.vcpus },
         memory: { sizeMb: values.memoryMB },
         disks: [{
           path: `/data/${values.name}.qcow2`,
           type: 'DISK_TYPE_QCOW2' as const,
-          sizeGb: Math.ceil(values.storageMB / 1024),
+          sizeGb: values.storageGB,
         }],
-        networks: values.networkId ? [{ bridge: values.networkId }] : [],
+        networks: [],
       };
       return compute.createVM({ config });
     },
@@ -152,29 +150,6 @@ export function VMForm({ open, onOpenChange, onSuccess }: VMFormProps) {
               )}
             />
 
-            <FormField
-              control={form.control}
-              name="osType"
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel>Operating System</FormLabel>
-                  <Select onValueChange={field.onChange} defaultValue={field.value}>
-                    <FormControl>
-                      <SelectTrigger>
-                        <SelectValue placeholder="Select OS type" />
-                      </SelectTrigger>
-                    </FormControl>
-                    <SelectContent>
-                      <SelectItem value="linux">Linux</SelectItem>
-                      <SelectItem value="windows">Windows</SelectItem>
-                      <SelectItem value="bsd">BSD</SelectItem>
-                      <SelectItem value="other">Other</SelectItem>
-                    </SelectContent>
-                  </Select>
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
 
             <div className="grid grid-cols-3 gap-4">
               <FormField
@@ -207,12 +182,19 @@ export function VMForm({ open, onOpenChange, onSuccess }: VMFormProps) {
 
               <FormField
                 control={form.control}
-                name="storageMB"
+                name="storageGB"
                 render={({ field }) => (
                   <FormItem>
-                    <FormLabel>Storage (MB)</FormLabel>
+                    <FormLabel>Storage (GB)</FormLabel>
                     <FormControl>
-                      <Input type="number" min={1024} {...numberFieldProps(field)} />
+                      <Input
+                        type="number"
+                        min={1}
+                        // The schema says why a fraction is refused; the
+                        // browser's step check would block it without a word.
+                        step="any"
+                        {...numberFieldProps(field)}
+                      />
                     </FormControl>
                     <FormMessage />
                   </FormItem>
