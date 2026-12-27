@@ -51,4 +51,74 @@ describe('DataTable select column', () => {
     expect(survivor.getAttribute('data-state')).toBe('unchecked');
     expect(screen.queryByRole('button', { name: /Delete selected/ })).toBeNull();
   });
+
+  it('with getRowId: a row that returns with the ID of a dropped selected row is not selected', () => {
+    const props = {
+      columns,
+      getRowId: (row: Item) => row.name,
+      bulkActions: [{ label: 'Delete selected', onClick: vi.fn() }],
+    };
+    const { rerender } = render(<DataTable {...props} data={[{ name: 'one' }, { name: 'two' }]} />);
+
+    fireEvent.click(screen.getAllByRole('checkbox', { name: 'Select row' })[0]);
+    rerender(<DataTable {...props} data={[{ name: 'two' }]} />);
+    // A new 'one' is created under the same name.
+    rerender(<DataTable {...props} data={[{ name: 'one' }, { name: 'two' }]} />);
+
+    for (const box of screen.getAllByRole('checkbox', { name: 'Select row' })) {
+      expect(box.getAttribute('data-state')).toBe('unchecked');
+    }
+    expect(screen.queryByRole('button', { name: /Delete selected/ })).toBeNull();
+  });
+
+  it('with getRowId: a refetch with new row objects keeps the selection on the same ID', () => {
+    const props = {
+      columns,
+      getRowId: (row: Item) => row.name,
+      bulkActions: [{ label: 'Delete selected', onClick: vi.fn() }],
+    };
+    const { rerender } = render(<DataTable {...props} data={[{ name: 'one' }, { name: 'two' }]} />);
+
+    fireEvent.click(screen.getAllByRole('checkbox', { name: 'Select row' })[1]);
+    rerender(<DataTable {...props} data={[{ name: 'zero' }, { name: 'one' }, { name: 'two' }]} />);
+
+    const boxes = screen.getAllByRole('checkbox', { name: 'Select row' });
+    expect(boxes[2].getAttribute('data-state')).toBe('checked');
+    expect(screen.getByRole('button', { name: 'Delete selected (1)' })).toBeTruthy();
+  });
+
+  it('without getRowId: a refetch that drops the selected row clears the selection', () => {
+    const props = {
+      columns,
+      bulkActions: [{ label: 'Delete selected', onClick: vi.fn() }],
+    };
+    const a = { name: 'a' };
+    const b = { name: 'b' };
+    const { rerender } = render(<DataTable {...props} data={[a, b]} />);
+
+    fireEvent.click(screen.getAllByRole('checkbox', { name: 'Select row' })[0]);
+    expect(screen.getByRole('button', { name: 'Delete selected (1)' })).toBeTruthy();
+
+    // 'a' was deleted: 'b' now sits at index 0, where the selection was.
+    rerender(<DataTable {...props} data={[b]} />);
+
+    const [survivor] = screen.getAllByRole('checkbox', { name: 'Select row' });
+    expect(survivor.getAttribute('data-state')).toBe('unchecked');
+    expect(screen.queryByRole('button', { name: /Delete selected/ })).toBeNull();
+  });
+
+  it('without getRowId: a new array holding the same rows keeps the selection', () => {
+    const props = {
+      columns,
+      bulkActions: [{ label: 'Delete selected', onClick: vi.fn() }],
+    };
+    const a = { name: 'a' };
+    const b = { name: 'b' };
+    const { rerender } = render(<DataTable {...props} data={[a, b]} />);
+
+    fireEvent.click(screen.getAllByRole('checkbox', { name: 'Select row' })[0]);
+    rerender(<DataTable {...props} data={[a, b]} />);
+
+    expect(screen.getByRole('button', { name: 'Delete selected (1)' })).toBeTruthy();
+  });
 });
