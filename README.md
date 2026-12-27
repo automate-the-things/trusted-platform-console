@@ -14,7 +14,7 @@ The three source directories have the same paths in go-trusted-platform, so a ch
 
 ## Status
 
-Alpha, with no release yet. The desktop front end and the web console build here on their own, the web console against the released JavaScript SDK of go-trusted-platform. The web console does not pass `make lint` and `make test` yet ([open failures](docs/standalone-build/engineering.md#open-failures-in-the-web-unit)), and no end-to-end suite runs, because this repository does not pin the published platform server yet ([pending upstream releases](docs/standalone-build/engineering.md#pending-upstream-releases)).
+Alpha, with no release yet. The desktop front end and the web console build here on their own, the web console against the released JavaScript SDK of go-trusted-platform. The web console does not pass `make lint` yet ([open failures](docs/standalone-build/engineering.md#open-failures-in-the-web-unit)), and no end-to-end suite runs, because this repository does not pin the published platform server yet ([pending upstream releases](docs/standalone-build/engineering.md#pending-upstream-releases)).
 
 ## Features
 
