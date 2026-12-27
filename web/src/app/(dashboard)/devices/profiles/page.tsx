@@ -689,7 +689,7 @@ export default function DeviceProfilesPage() {
                             disabled={deleteProfileMutation.isLoading}
                           >
                             <MoreHorizontal className="h-4 w-4" />
-                            <span className="sr-only">Open menu</span>
+                            <span className="sr-only">Actions for {profile.name}</span>
                           </Button>
                         </DropdownMenuTrigger>
                         <DropdownMenuContent align="end">

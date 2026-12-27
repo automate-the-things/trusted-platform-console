@@ -382,7 +382,7 @@ test.describe('Fleet table attestation column (#428)', () => {
 
     const row = page.getByRole('row').filter({ hasText: 'Refresh-Me' });
     await expect(row.getByTestId('fleet-report')).toContainText('stale');
-    await row.getByRole('button', { name: 'Open menu' }).click();
+    await row.getByRole('button', { name: 'Actions for Refresh-Me' }).click();
     await page.getByRole('menuitem', { name: /refresh attestation/i }).click();
 
     await expect(page.getByText('Collection enqueued')).toBeVisible();

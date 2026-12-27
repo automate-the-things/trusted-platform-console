@@ -277,7 +277,7 @@ export function DeviceTable({ devices, onDeviceChange, reports, reportsState = '
                         onClick={(e) => e.stopPropagation()}
                       >
                         <MoreHorizontal className="h-4 w-4" />
-                        <span className="sr-only">Open menu</span>
+                        <span className="sr-only">Actions for {device.name || device.serial || device.id}</span>
                       </Button>
                     </DropdownMenuTrigger>
                     <DropdownMenuContent align="end">

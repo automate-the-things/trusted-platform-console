@@ -213,6 +213,12 @@ describe('DeviceProfilesPage: table and stats', () => {
     expect(stat('IoT Devices')).toBe('1');
   });
 
+  it('names the menu button of each row for its profile', async () => {
+    await renderLoaded();
+    expect(within(row('Edge Box')).getByRole('button', { name: 'Actions for Edge Box' })).toBeTruthy();
+    expect(within(row('Rack Server')).getByRole('button', { name: 'Actions for Rack Server' })).toBeTruthy();
+  });
+
   it('counts a profile without a role as unknown, not as any card', async () => {
     service.listProfiles.mockImplementation(() =>
       Promise.resolve({ data: { profiles: [{ id: 'p-x', name: 'No Role', role: '' }] } }),

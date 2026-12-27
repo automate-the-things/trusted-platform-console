@@ -164,7 +164,7 @@ test.describe('Device profiles against the real server', () => {
       await expect(adminPage.getByText('No device profiles found')).toBeVisible();
       return;
     }
-    await adminPage.getByRole('button', { name: 'Open menu' }).first().click();
+    await adminPage.getByRole('button', { name: /^Actions for / }).first().click();
     await adminPage.getByRole('menuitem', { name: 'Edit Profile' }).click();
     const dialog = adminPage.getByRole('dialog');
     await expect(dialog.getByRole('heading', { name: 'Edit Profile' })).toBeVisible();
@@ -187,7 +187,7 @@ test.describe('Device profiles against the real server', () => {
 
       const row = adminPage.getByRole('row').filter({ hasText: seeded.name });
       await expect(row).toHaveCount(1);
-      await row.getByRole('button', { name: 'Open menu' }).click();
+      await row.getByRole('button', { name: `Actions for ${seeded.name}` }).click();
       await adminPage.getByRole('menuitem', { name: 'Edit Profile' }).click();
       const dialog = adminPage.getByRole('dialog');
       await expect(dialog.getByLabel('Profile name')).toHaveValue(seeded.name);

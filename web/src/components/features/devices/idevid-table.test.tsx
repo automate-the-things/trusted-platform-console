@@ -104,6 +104,16 @@ describe('IDevIDTable', () => {
     expect(screen.getByText('No IDevID certificates found')).toBeTruthy();
   });
 
+  it('names the menu button of each row for the device it shows, or its serial without one', () => {
+    render(
+      <IDevIDTable
+        idevids={[row({ id: 'a', deviceName: 'node-a' }), row({ id: 'b', deviceName: '', serialNumber: '02cd' })]}
+      />,
+    );
+    expect(screen.getByRole('button', { name: 'Actions for node-a' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Actions for 02cd' })).toBeTruthy();
+  });
+
   it('does not mark a row far from expiry', () => {
     render(<IDevIDTable idevids={[row()]} />);
     expect(screen.queryByLabelText('Expiring soon')).toBeNull();
@@ -126,8 +136,9 @@ describe('IDevIDTable refused actions', () => {
     process.off('unhandledRejection', onRejection);
   });
 
-  // Lets a rejection nobody handled reach the process listener.
-  const settle = () => new Promise((r) => setTimeout(r, 20));
+  // Lets a rejection nobody handled reach the process listener: Node reports
+  // it once the microtask queue drains, before the next check phase.
+  const settle = () => new Promise((r) => setImmediate(r));
 
   it('shows one message and leaves no unhandled rejection when renew is refused', async () => {
     const onChange = vi.fn();
@@ -143,7 +154,7 @@ describe('IDevIDTable refused actions', () => {
     expect(service.generateIDevID).not.toHaveBeenCalled();
     expect(onChange).not.toHaveBeenCalled();
     expect(rejections).toEqual([]);
-    await waitFor(() => expect((screen.getByText('Open menu').closest('button') as HTMLButtonElement).disabled).toBe(false));
+    await waitFor(() => expect((screen.getByRole('button', { name: 'Actions for This node' }) as HTMLButtonElement).disabled).toBe(false));
   });
 
   it('shows one message and leaves no unhandled rejection when revoke is refused', async () => {
@@ -159,7 +170,7 @@ describe('IDevIDTable refused actions', () => {
     );
     expect(onChange).not.toHaveBeenCalled();
     expect(rejections).toEqual([]);
-    await waitFor(() => expect((screen.getByText('Open menu').closest('button') as HTMLButtonElement).disabled).toBe(false));
+    await waitFor(() => expect((screen.getByRole('button', { name: 'Actions for This node' }) as HTMLButtonElement).disabled).toBe(false));
   });
 
   const refused = (message: string) => ({ success: true, data: { status: { success: false, message } } });
@@ -169,7 +180,7 @@ describe('IDevIDTable refused actions', () => {
   const toastsAfter = async () => {
     await waitFor(() => expect(toast).toHaveBeenCalled());
     await settle();
-    await waitFor(() => expect((screen.getByText('Open menu').closest('button') as HTMLButtonElement).disabled).toBe(false));
+    await waitFor(() => expect((screen.getByRole('button', { name: 'Actions for This node' }) as HTMLButtonElement).disabled).toBe(false));
     return toast.mock.calls.map(([t]) => t as { title: string; description: string });
   };
 

@@ -53,7 +53,7 @@ async function openRowMenu(page: Page, profileName: string): Promise<Locator> {
   await page.getByPlaceholder('Search profiles...').fill(profileName);
   const row = page.getByRole('row').filter({ hasText: profileName });
   await expect(row).toHaveCount(1);
-  await row.getByRole('button', { name: 'Open menu' }).click();
+  await row.getByRole('button', { name: `Actions for ${profileName}` }).click();
   return page.getByRole('menu');
 }
 

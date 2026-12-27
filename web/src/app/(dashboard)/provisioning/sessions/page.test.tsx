@@ -175,6 +175,16 @@ describe('ProvisioningSessionsPage rows', () => {
     expect(row.textContent).not.toContain('Invalid Date');
   });
 
+  it('names the menu button of each row for the session ID it shows', () => {
+    setSessions({ sessions: [pending, { ...pending, id: '0123456789abcdef-2222' }] });
+    render(<ProvisioningSessionsPage />);
+
+    const first = screen.getByTestId('provisioning-session-sess-1');
+    const second = screen.getByTestId('provisioning-session-0123456789abcdef-2222');
+    expect(within(first).getByRole('button', { name: 'Actions for sess-1' })).toBeTruthy();
+    expect(within(second).getByRole('button', { name: 'Actions for 01234567...2222' })).toBeTruthy();
+  });
+
   it('shows a session past its expires_at as Expired', () => {
     setSessions({ sessions: [{ ...pending, expires_at: '2020-01-01T00:00:00Z' }] });
     render(<ProvisioningSessionsPage />);
