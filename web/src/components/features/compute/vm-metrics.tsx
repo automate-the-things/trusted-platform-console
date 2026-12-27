@@ -70,27 +70,41 @@ export function VMMetricsCard({ vmId }: VMMetricsCardProps) {
   const compute = useCompute();
   const [metrics, setMetrics] = useState<VMMetrics | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(false);
+  // Loading from the render that starts the read for a VM.
+  const [loading, setLoading] = useState(true);
+  const [loadingVm, setLoadingVm] = useState(vmId);
+  if (loadingVm !== vmId) {
+    setLoadingVm(vmId);
+    setLoading(true);
+  }
+
+  // One read; the state is set only once it answers.
+  const read = useCallback(() => {
+    const ask = async () => compute.getVMMetrics(vmId);
+    return ask()
+      .then((res) => {
+        if (res.success === false || !res.data?.metrics) {
+          setError(errorText(res.error ?? 'the control plane returned no metrics'));
+          return;
+        }
+        setMetrics(res.data.metrics);
+        setError(null);
+      })
+      .catch((err: unknown) => {
+        setError(errorText(err));
+      })
+      .finally(() => {
+        setLoading(false);
+      });
+  }, [compute, vmId]);
 
   const load = useCallback(async () => {
     setLoading(true);
-    try {
-      const res = await compute.getVMMetrics(vmId);
-      if (res.success === false || !res.data?.metrics) {
-        setError(errorText(res.error ?? 'the control plane returned no metrics'));
-        return;
-      }
-      setMetrics(res.data.metrics);
-      setError(null);
-    } catch (err) {
-      setError(errorText(err));
-    } finally {
-      setLoading(false);
-    }
-  }, [compute, vmId]);
+    await read();
+  }, [read]);
 
   useEffect(() => {
-    void load();
+    void read();
     // Load once per VM; Refresh reloads on demand.
   }, [vmId]);
 
