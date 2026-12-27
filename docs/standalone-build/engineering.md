@@ -54,9 +54,9 @@ These run for every unit that is not skipped.
 
 `VERSION` is the release tag without its `v`.
 
-`make e2e` runs `npm run e2e` in `web/`: the mocked suite, then `npm run build` and the real-server suite against the pinned server. After each suite, `scripts/check-e2e-ran.mjs` reads that suite's Playwright JSON report under `test-results/`, prints the numbers of run and skipped tests, each skip reason and each `gap` annotation, and fails when no test ran. The script fails when either suite fails. The desktop unit has no `e2e` script.
+`make e2e` runs `npm run e2e` in `web/`: the mocked suite, then `npm run build` and the real-server suite against the pinned server. After each suite, `scripts/check-e2e-ran.mjs` reads that suite's Playwright JSON report under `test-results/`, prints the numbers of run and skipped tests, each skip reason and each `gap` annotation, and fails when the report is missing or unreadable or no test ran. A failed test counts as run. The script fails when either suite fails. The desktop unit has no `e2e` script.
 
-`make check-standalone` runs `scripts/check-standalone.test.mjs`, which requires that:
+`make check-standalone` runs `scripts/check-standalone.test.mjs`, `scripts/check-e2e-ran.test.mjs` (the tests of that script) and `scripts/ready-probe.test.mjs` (the tests of the suites' readiness probes, which check the server's certificate). `scripts/check-standalone.test.mjs` requires that:
 
 - at least one unit runs;
 - no running unit takes a dependency from a local path (`file:`, `link:` or a bare path), in `package.json` or in `package-lock.json`;
@@ -64,8 +64,10 @@ These run for every unit that is not skipped.
 - no source file imports from outside its unit;
 - no unit test reads a path that the repository does not hold;
 - the server routes fixture is unchanged and comes from the SDK release that `web/package.json` names;
+- the SDK and the server in `scripts/core-pins.sh` are one release;
+- each `e2e` suite calls `scripts/check-e2e-ran.mjs`;
 - `.gitignore` covers the build output;
-- no tracked file is ignored.
+- no tracked file is ignored, so no build output is committed.
 
 ## Toolchain image
 
@@ -141,7 +143,7 @@ go-trusted-platform publishes the `platformd` server for linux-amd64 on its [Git
 - The server needs `libcrypto.so.3` and glibc 2.34 or newer. When it cannot start, global setup fails with the end of its log.
 - The released server is not built with the `e2e_seed` tag, so the specs `attestation-manifests`, `attestation-manifest-reads` and `attestation-verify` do not find their seeded manifests and fail.
 - The toolchain image has neither Go, `swtpm` nor a container engine: the live container specs skip, and the vTPM specs that need `swtpm` skip or record a `gap`.
-- `test/integration/web/` is given its server in `BACKEND_URL` (the console URL `FRONTEND_URL` defaults to it), and its global setup fails when either cannot be reached. It does not start the pinned release itself yet, and no target runs it: it waits for its first lock file ([issue #1](https://github.com/automate-the-things/trusted-platform-console/issues/1)).
+- `test/integration/web/` is given its server in `BACKEND_URL` (the console URL `FRONTEND_URL` defaults to it), and its global setup fails when either cannot be reached. It checks both over TLS against the authority in `BACKEND_CA_FILE`, or the system's trust store when that is not set. It does not start the pinned release itself yet, and no target runs it: it waits for its first lock file ([issue #1](https://github.com/automate-the-things/trusted-platform-console/issues/1)).
 
 ## Pending upstream releases
 
@@ -160,6 +162,12 @@ What the suites need from go-trusted-platform that its 0.2.99-alpha release does
 | `VERSION` | `dist`, `dist-tar`, `web-assets` | Release version | none; required |
 | `DIST_DIR` | `dist` | Build output directory inside each unit | `dist` |
 | `IN_IMAGE_NETWORK` | `scripts/in-toolchain-image.sh` | Container network | `none` |
+| `IN_IMAGE_CPUS` | `scripts/in-toolchain-image.sh` | CPUs of the container | the CPU quota of the calling cgroup, rounded up, else the number of CPUs |
+| `IN_IMAGE_MEMORY` | `scripts/in-toolchain-image.sh` | Memory of the container, with no swap | the memory limit of the calling cgroup, else `8g` |
+| `PLATFORMD_BIN` | `web/e2e/real-server/global-setup.ts` | The `platformd` binary to start | the one in `CORE_SERVER_DIR`, which `make e2e` sets to `.core/server` |
+| `BACKEND_URL` | `test/integration/web/` | The server's base URL | none; required |
+| `FRONTEND_URL` | `test/integration/web/` | The console's URL | `BACKEND_URL` |
+| `BACKEND_CA_FILE` | `test/integration/web/` | PEM file of the authority that issued the server's certificate | the system's trust store |
 
 `APT_PROXY` and `NPM_REGISTRY` reach the image build as BuildKit secrets. They do not appear on a command line or in the image.
 
@@ -222,7 +230,10 @@ The checksum does not prove who made the file: releases are not signed.
 | Message | Cause | Fix |
 |---|---|---|
 | `node <version> is not the pin <version>: run in the toolchain image` | Another Node is installed | Use the toolchain image or install the pinned version |
+| `npm <version> is not the pin <version>` | Another npm is installed | Use the npm that comes with the pinned Node |
 | `engines.node is not <version>` | `package.json` and `scripts/tool-pins.sh` differ | Change them together |
+| `packageManager is not npm@<version>` | `package.json` and `scripts/tool-pins.sh` differ | Change them together |
+| `@playwright/test is not <version>` | `package.json` and `scripts/tool-pins.sh` differ | Pin `@playwright/test` to exactly the Playwright version |
 | `<directory>/package-lock.json is missing` | A running unit has no lock file | Commit one; `make lock` updates a lock file but cannot create the first |
 | `VERSION is not set (the release tag without its v)` | `dist`, `dist-tar` or `web-assets` ran without a version | Pass `VERSION=<v>` |
 | `no unit defines an e2e script` | No running unit has end-to-end tests | Define an `e2e` script in a unit that runs |
