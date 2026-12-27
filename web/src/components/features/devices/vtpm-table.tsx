@@ -194,7 +194,7 @@ export function VTPMTable({ vtpms, onVTPMChange }: VTPMTableProps) {
                       <DropdownMenuLabel>Actions</DropdownMenuLabel>
                       <DropdownMenuSeparator />
                       <DropdownMenuItem
-                        onClick={() => router.push(`/devices/vtpm/${vtpm.id}`)}
+                        onClick={() => router.push(`/devices/vtpm/${encodeURIComponent(vtpm.id)}`)}
                       >
                         <Eye className="mr-2 h-4 w-4" />
                         View Details
@@ -208,7 +208,7 @@ export function VTPMTable({ vtpms, onVTPMChange }: VTPMTableProps) {
                       {vtpm.state === 'active' && (
                         <>
                           <DropdownMenuItem
-                            onClick={() => router.push(`/devices/vtpm/${vtpm.id}?action=seal`)}
+                            onClick={() => router.push(`/devices/vtpm/${encodeURIComponent(vtpm.id)}?action=seal`)}
                             disabled={!sealCap.enabled}
                             title={sealCap.enabled ? undefined : sealCap.reason}
                           >
@@ -229,7 +229,7 @@ export function VTPMTable({ vtpms, onVTPMChange }: VTPMTableProps) {
                       )}
                       {vtpm.state !== 'migrating' && (
                         <DropdownMenuItem
-                          onClick={() => router.push(`/devices/vtpm/${vtpm.id}?action=migrate`)}
+                          onClick={() => router.push(`/devices/vtpm/${encodeURIComponent(vtpm.id)}?action=migrate`)}
                         >
                           <ArrowRightLeft className="mr-2 h-4 w-4" />
                           Migrate

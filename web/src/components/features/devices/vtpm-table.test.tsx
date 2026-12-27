@@ -94,3 +94,15 @@ describe('VTPMTable row menu', () => {
     expect(push).toHaveBeenCalledWith('/tpm/vtpm/a%2Fb%20c%3Fd%23e');
   });
 });
+
+describe('VTPMTable detail links', () => {
+  it.each([
+    ['View Details', '/devices/vtpm/a%2Fb%20c%3Fd%23e'],
+    ['Seal Data', '/devices/vtpm/a%2Fb%20c%3Fd%23e?action=seal'],
+    ['Migrate', '/devices/vtpm/a%2Fb%20c%3Fd%23e?action=migrate'],
+  ])('%s encodes the bundle id in the address', (item, address) => {
+    render(<VTPMTable vtpms={[bundle('a/b c?d#e')]} />);
+    fireEvent.click(screen.getByRole('menuitem', { name: item }));
+    expect(push).toHaveBeenCalledWith(address);
+  });
+});
