@@ -238,23 +238,29 @@ export default function TokensPage() {
         `Are you sure you want to delete ${appsToDelete.length} application(s)?`
       )
     ) {
-      try {
-        await Promise.all(
-          appsToDelete.map((app) => iam.deleteApp(tenantId, app.clientId))
-        );
+      // The SDK answers an HTTP refusal with success=false (it does not
+      // throw), so every result is inspected, not just rejections.
+      const results = await Promise.allSettled(
+        appsToDelete.map((app) => iam.deleteApp(tenantId, app.clientId))
+      );
+      const failed = results.filter(
+        (r) => r.status === 'rejected' || !r.value?.success
+      ).length;
+      if (failed === 0) {
         toast({
           title: 'Applications deleted',
           description: `${appsToDelete.length} application(s) have been deleted successfully`,
           variant: 'success',
         });
-        refetchApps();
-      } catch {
+      } else {
         toast({
           title: 'Error deleting applications',
-          description: 'Some applications could not be deleted',
+          description: `${failed} of ${appsToDelete.length} application(s) could not be deleted`,
           variant: 'destructive',
         });
       }
+      // Some deletes may have gone through: show the server's list.
+      refetchApps();
     }
   }, [tenantId, iam, toast, refetchApps]);
 

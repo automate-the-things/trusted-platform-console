@@ -137,23 +137,29 @@ export default function GroupsPage() {
         `Are you sure you want to delete ${groupsToDelete.length} group(s)?`
       )
     ) {
-      try {
-        await Promise.all(
-          groupsToDelete.map((group) => iam.deleteGroup(tenantId, group.id))
-        );
+      // The SDK answers an HTTP refusal with success=false (it does not
+      // throw), so every result is inspected, not just rejections.
+      const results = await Promise.allSettled(
+        groupsToDelete.map((group) => iam.deleteGroup(tenantId, group.id))
+      );
+      const failed = results.filter(
+        (r) => r.status === 'rejected' || !r.value?.success
+      ).length;
+      if (failed === 0) {
         toast({
           title: 'Groups deleted',
           description: `${groupsToDelete.length} group(s) have been deleted successfully`,
           variant: 'success',
         });
-        refetchGroups();
-      } catch {
+      } else {
         toast({
           title: 'Error deleting groups',
-          description: 'Some groups could not be deleted',
+          description: `${failed} of ${groupsToDelete.length} group(s) could not be deleted`,
           variant: 'destructive',
         });
       }
+      // Some deletes may have gone through: show the server's list.
+      refetchGroups();
     }
   }, [tenantId, iam, toast, refetchGroups]);
 

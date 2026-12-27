@@ -217,23 +217,29 @@ export default function UsersPage() {
         `Are you sure you want to delete ${usersToDelete.length} user(s)?`
       )
     ) {
-      try {
-        await Promise.all(
-          usersToDelete.map((user) => iam.deleteUser(tenantId, user.id))
-        );
+      // The SDK answers an HTTP refusal with success=false (it does not
+      // throw), so every result is inspected, not just rejections.
+      const results = await Promise.allSettled(
+        usersToDelete.map((user) => iam.deleteUser(tenantId, user.id))
+      );
+      const failed = results.filter(
+        (r) => r.status === 'rejected' || !r.value?.success
+      ).length;
+      if (failed === 0) {
         toast({
           title: 'Users deleted',
           description: `${usersToDelete.length} user(s) have been deleted successfully`,
           variant: 'success',
         });
-        refetchUsers();
-      } catch {
+      } else {
         toast({
           title: 'Error deleting users',
-          description: 'Some users could not be deleted',
+          description: `${failed} of ${usersToDelete.length} user(s) could not be deleted`,
           variant: 'destructive',
         });
       }
+      // Some deletes may have gone through: show the server's list.
+      refetchUsers();
     }
   }, [tenantId, iam, toast, refetchUsers]);
 

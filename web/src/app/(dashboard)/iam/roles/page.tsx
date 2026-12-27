@@ -133,23 +133,29 @@ export default function RolesPage() {
         `Are you sure you want to delete ${rolesToDelete.length} role(s)?`
       )
     ) {
-      try {
-        await Promise.all(
-          rolesToDelete.map((role) => iam.deleteRole(tenantId, role.id))
-        );
+      // The SDK answers an HTTP refusal with success=false (it does not
+      // throw), so every result is inspected, not just rejections.
+      const results = await Promise.allSettled(
+        rolesToDelete.map((role) => iam.deleteRole(tenantId, role.id))
+      );
+      const failed = results.filter(
+        (r) => r.status === 'rejected' || !r.value?.success
+      ).length;
+      if (failed === 0) {
         toast({
           title: 'Roles deleted',
           description: `${rolesToDelete.length} role(s) have been deleted successfully`,
           variant: 'success',
         });
-        refetchRoles();
-      } catch {
+      } else {
         toast({
           title: 'Error deleting roles',
-          description: 'Some roles could not be deleted',
+          description: `${failed} of ${rolesToDelete.length} role(s) could not be deleted`,
           variant: 'destructive',
         });
       }
+      // Some deletes may have gone through: show the server's list.
+      refetchRoles();
     }
   }, [tenantId, iam, toast, refetchRoles]);
 

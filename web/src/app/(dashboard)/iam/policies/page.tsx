@@ -157,23 +157,29 @@ export default function PoliciesPage() {
         `Are you sure you want to delete ${policiesToDelete.length} policy(ies)?`
       )
     ) {
-      try {
-        await Promise.all(
-          policiesToDelete.map((policy) => iam.deletePolicy(tenantId, policy.name))
-        );
+      // The SDK answers an HTTP refusal with success=false (it does not
+      // throw), so every result is inspected, not just rejections.
+      const results = await Promise.allSettled(
+        policiesToDelete.map((policy) => iam.deletePolicy(tenantId, policy.name))
+      );
+      const failed = results.filter(
+        (r) => r.status === 'rejected' || !r.value?.success
+      ).length;
+      if (failed === 0) {
         toast({
           title: 'Policies deleted',
           description: `${policiesToDelete.length} policy(ies) have been deleted successfully`,
           variant: 'success',
         });
-        refetchPolicies();
-      } catch {
+      } else {
         toast({
           title: 'Error deleting policies',
-          description: 'Some policies could not be deleted',
+          description: `${failed} of ${policiesToDelete.length} policy(ies) could not be deleted`,
           variant: 'destructive',
         });
       }
+      // Some deletes may have gone through: show the server's list.
+      refetchPolicies();
     }
   }, [tenantId, iam, toast, refetchPolicies]);
 
