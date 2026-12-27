@@ -6,7 +6,6 @@ import { PageHeader } from "@/components/layout/page-header";
 import {
   Card,
   CardContent,
-  CardDescription,
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
@@ -18,8 +17,17 @@ import { useAuth } from "@/contexts/AuthContext";
 import { useIAM, useApi, useMutation, useToast, useInvitation } from "@/hooks";
 import { useCapabilities } from "@/hooks/use-capabilities";
 import { NotEnabled } from "@/components/features/capabilities/not-enabled";
-import type { IAMUser } from "trusted-platform-sdk";
+import type { ApiResponse, IAMUser } from "trusted-platform-sdk";
 import type { Member, TenantRole, SendInvitationInput } from "@/types/tenant";
+
+// #27: an answer tagged with the tenant it was read for.
+function forTenant<T>(tenantId: string, res: ApiResponse<T>): ApiResponse<{ tenantId: string; data: T }> {
+  return {
+    success: res.success,
+    error: res.error,
+    data: res.data === undefined ? undefined : { tenantId, data: res.data },
+  };
+}
 
 export default function MembersPage() {
   const { tenantId, isLoading: authLoading } = useAuth();
@@ -34,11 +42,17 @@ export default function MembersPage() {
   const canListRoles = canList && capability("GET /api/v1/iam/tenants/{tenant}/roles").enabled;
 
   // #1992: invitations take one of the tenant's IAM roles.
-  const { data: rolesData } = useApi(
-    () => (tenantId ? iam.listRoles({ tenantId }) : Promise.resolve({ success: true, data: null })),
+  // #27: useApi keeps its last answer when tenantId changes, so each answer
+  // carries the tenant it was read for and one for another tenant is unused.
+  const { data: rolesAnswer } = useApi(
+    () => {
+      const forId = tenantId || "";
+      return iam.listRoles({ tenantId: forId }).then((res) => forTenant(forId, res));
+    },
     [tenantId, canListRoles],
-    { enabled: canListRoles },
+    { enabled: canListRoles && !!tenantId },
   );
+  const rolesData = rolesAnswer?.tenantId === tenantId ? rolesAnswer.data : undefined;
   // #27: a member's role may arrive as a role ID; show the role's name.
   const roleNameById = React.useMemo(
     () => new Map((rolesData?.roles ?? []).filter((r) => r.id && r.name).map((r) => [r.id, r.name])),
@@ -51,15 +65,22 @@ export default function MembersPage() {
 
   // Fetch members (users) for the current tenant
   const {
-    data: usersResponse,
+    data: usersAnswer,
     isLoading,
     error: apiError,
     refetch,
   } = useApi(
-    () => iam.listUsers({ tenantId: tenantId || "", page: 1, pageSize: 100 }),
+    () => {
+      const forId = tenantId || "";
+      return iam.listUsers({ tenantId: forId, page: 1, pageSize: 100 }).then((res) => forTenant(forId, res));
+    },
     [tenantId, canList],
     { enabled: !!tenantId && !authLoading && canList }
   );
+  // #27: the list read for this tenant, kept on screen while it is read again.
+  const usersResponse = usersAnswer?.tenantId === tenantId ? usersAnswer.data : undefined;
+  // Placeholders only while this tenant has no list yet, not during a reload.
+  const listPending = authLoading || capsLoading || (!!tenantId && !usersResponse);
 
   // Transform IAM users to Member format for UI compatibility
   const members: Member[] = React.useMemo(() => {
@@ -223,16 +244,17 @@ export default function MembersPage() {
             <Users className="h-5 w-5" />
             Team Members
           </CardTitle>
-          <CardDescription>
-            {isLoading || authLoading || capsLoading ? (
+          {/* A div, not CardDescription's paragraph: it may hold a Skeleton. */}
+          <div className="text-sm text-muted-foreground">
+            {listPending ? (
               <Skeleton className="h-4 w-48" />
             ) : (
               `${members.length} member${members.length !== 1 ? "s" : ""} in your tenant`
             )}
-          </CardDescription>
+          </div>
         </CardHeader>
         <CardContent>
-          {isLoading || authLoading ? (
+          {listPending ? (
             <div className="space-y-4">
               <Skeleton className="h-10 w-full" />
               <Skeleton className="h-12 w-full" />

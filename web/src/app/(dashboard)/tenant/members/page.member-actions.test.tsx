@@ -37,7 +37,8 @@ vi.mock("@/contexts/AuthContext", async (importOriginal) => ({
 vi.mock("@/hooks", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/hooks")>()),
   useIAM: () => iamResult,
-  useApi: () => apiResult,
+  // The page reads answers tagged with the tenant they were read for (#27).
+  useApi: () => ({ ...apiResult, data: { tenantId: authResult.tenantId, data: apiResult.data } }),
   useToast: () => toastResult,
   useInvitation: () => invitationHooks,
 }));
