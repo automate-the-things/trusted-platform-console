@@ -120,6 +120,14 @@ describe("KVStorePage", () => {
     expect(within(rowFor("config/app")).getByText("v3")).toBeTruthy();
   });
 
+  it("names each row menu after the entry key it belongs to", async () => {
+    await renderPage();
+    for (const { key } of kvs) {
+      const trigger = screen.getByRole("button", { name: `Actions for ${key}` });
+      expect(rowFor(key).contains(trigger)).toBe(true);
+    }
+  });
+
   it("decodes JSON, text and binary values, and shows a value that is not base64 as it is", async () => {
     await renderPage();
     const json = within(rowFor("config/app"));
