@@ -1,4 +1,4 @@
-import { test, expect, Page, Route, Request } from '@playwright/test';
+import { test, expect, Locator, Page, Route, Request } from '@playwright/test';
 import {
   createTenantOwnerSession,
   createTenantMemberSession,
@@ -33,9 +33,16 @@ import { mockTenantApi, errorEnvelope, ApiError } from './fixtures/api-mock';
 
 // SDN Types (from sdn.d.ts)
 export type BridgeType = 'UNSPECIFIED' | 'OVS' | 'LINUX' | 'VXLAN';
-export type BridgeStatus = 'UNSPECIFIED' | 'UP' | 'DOWN' | 'ERROR';
+// The SDK's wire values (trusted-platform-sdk types/sdn.d.ts).
+export type BridgeStatus = 'BRIDGE_STATUS_UNSPECIFIED' | 'BRIDGE_STATUS_UP' | 'BRIDGE_STATUS_DOWN' | 'BRIDGE_STATUS_ERROR';
 export type PortType = 'UNSPECIFIED' | 'INTERNAL' | 'PHYSICAL' | 'TAP' | 'VETH' | 'VXLAN' | 'GRE';
-export type PortStatus = 'UNSPECIFIED' | 'UP' | 'DOWN' | 'BLOCKED' | 'LEARNING' | 'FORWARDING';
+export type PortStatus =
+  | 'PORT_STATUS_UNSPECIFIED'
+  | 'PORT_STATUS_UP'
+  | 'PORT_STATUS_DOWN'
+  | 'PORT_STATUS_BLOCKED'
+  | 'PORT_STATUS_LEARNING'
+  | 'PORT_STATUS_FORWARDING';
 export type FlowActionType = 'UNSPECIFIED' | 'OUTPUT' | 'DROP' | 'SET_VLAN' | 'STRIP_VLAN' | 'SET_FIELD' | 'GOTO_TABLE' | 'CONTROLLER';
 export type FlowTable = 'UNSPECIFIED' | 'TABLE_0' | 'TABLE_1' | 'TABLE_2' | 'TABLE_3' | 'TABLE_DROP';
 
@@ -71,14 +78,15 @@ export interface BridgeConfig {
   labels?: Record<string, string>;
 }
 
+// uint64 counters travel as decimal strings.
 export interface BridgeStats {
   totalPorts: number;
   totalFlows: number;
-  packetsReceived: number;
-  packetsSent: number;
-  bytesReceived: number;
-  bytesSent: number;
-  errors: number;
+  packetsReceived: string;
+  packetsSent: string;
+  bytesReceived: string;
+  bytesSent: string;
+  errors: string;
 }
 
 export interface Bridge {
@@ -104,12 +112,12 @@ export interface PortConfig {
 }
 
 export interface PortStats {
-  packetsReceived: number;
-  packetsSent: number;
-  bytesReceived: number;
-  bytesSent: number;
-  errors: number;
-  dropped: number;
+  packetsReceived: string;
+  packetsSent: string;
+  bytesReceived: string;
+  bytesSent: string;
+  errors: string;
+  dropped: string;
 }
 
 export interface PortAuth {
@@ -169,8 +177,8 @@ export interface FlowConfig {
 }
 
 export interface FlowStats {
-  packetCount: number;
-  byteCount: number;
+  packetCount: string;
+  byteCount: string;
   durationSeconds: number;
 }
 
@@ -409,18 +417,18 @@ export function createMockBridge(overrides: Partial<Bridge> & { name?: string; t
       options: {},
       labels: {},
     },
-    status: 'UP',
+    status: 'BRIDGE_STATUS_UP',
     createdAt: now.toISOString(),
     updatedAt: now.toISOString(),
     ports: [],
     stats: {
       totalPorts: 0,
       totalFlows: 0,
-      packetsReceived: 0,
-      packetsSent: 0,
-      bytesReceived: 0,
-      bytesSent: 0,
-      errors: 0,
+      packetsReceived: '0',
+      packetsSent: '0',
+      bytesReceived: '0',
+      bytesSent: '0',
+      errors: '0',
     },
     ...overrides,
   };
@@ -443,16 +451,16 @@ export function createMockPort(overrides: Partial<Port> & { name?: string; bridg
       options: {},
       labels: {},
     },
-    status: 'UP',
+    status: 'PORT_STATUS_UP',
     createdAt: now.toISOString(),
     updatedAt: now.toISOString(),
     stats: {
-      packetsReceived: 1000000,
-      packetsSent: 500000,
-      bytesReceived: 1073741824,
-      bytesSent: 536870912,
-      errors: 0,
-      dropped: 0,
+      packetsReceived: '1000000',
+      packetsSent: '500000',
+      bytesReceived: '1073741824',
+      bytesSent: '536870912',
+      errors: '0',
+      dropped: '0',
     },
     ...overrides,
   };
@@ -480,8 +488,8 @@ export function createMockFlow(overrides: Partial<Flow> & { bridgeId?: string; p
     },
     createdAt: now.toISOString(),
     stats: {
-      packetCount: 1000000,
-      byteCount: 500000000,
+      packetCount: '1000000',
+      byteCount: '500000000',
       durationSeconds: 3600,
     },
     ...overrides,
@@ -1484,6 +1492,25 @@ export async function mockNetworkingApi(
 // Test Suites
 // ============================================================================
 
+/** The value a stat tile shows under its label. */
+function statTile(page: Page, label: string): Locator {
+  return page.getByText(label, { exact: true }).locator('xpath=following-sibling::div[1]');
+}
+
+/**
+ * The SDK retries a read refused with 408, 429 or a 5xx three times and
+ * waits about 1 s, 2 s and 4 s (plus up to 30 % jitter) before each try.
+ * A test about such a status installs the page clock before page.goto and
+ * runs it forward here until the page shows the outcome, instead of
+ * waiting out the backoff in real time.
+ */
+async function runPastReadRetries(page: Page, outcome: Locator): Promise<void> {
+  await expect(async () => {
+    await page.clock.runFor(2_000);
+    await expect(outcome).toBeVisible({ timeout: 250 });
+  }).toPass({ timeout: 10_000 });
+}
+
 test.describe('Networking Management', () => {
   // ============================================================================
   // SDN VLANs Tests
@@ -1505,15 +1532,13 @@ test.describe('Networking Management', () => {
 
       await page.goto('/networking/vlans');
 
-      // Verify page header (actual page has "VLAN Management" as title)
-      await expect(page.getByRole('heading', { name: /vlan/i })).toBeVisible();
-
-      // Verify table headers - use more flexible matching
-      await expect(page.getByText(/vlan id/i).first()).toBeVisible();
-
-      // Verify VLANs are displayed (use unique names to avoid conflicts)
-      await expect(page.getByText('TestVLAN-100')).toBeVisible();
-      await expect(page.getByText('TestVLAN-200')).toBeVisible();
+      await expect(page.getByRole('heading', { level: 1, name: 'VLAN Management' })).toBeVisible();
+      await expect(page.getByRole('columnheader', { name: 'VLAN ID' })).toBeVisible();
+      const row100 = page.getByRole('row').filter({ hasText: 'TestVLAN-100' });
+      await expect(row100.getByRole('cell', { name: '100', exact: true })).toBeVisible();
+      const row200 = page.getByRole('row').filter({ hasText: 'TestVLAN-200' });
+      await expect(row200.getByRole('cell', { name: '200', exact: true })).toBeVisible();
+      await expect(statTile(page, 'Total VLANs')).toHaveText('2');
     });
 
     test('should show empty state when no VLANs', async ({ page }) => {
@@ -1522,47 +1547,18 @@ test.describe('Networking Management', () => {
 
       await page.goto('/networking/vlans');
 
-      // Page should load and show empty data table
-      // Check for page title first to ensure page loaded
-      await expect(page.getByRole('heading', { name: /vlan/i })).toBeVisible();
-
-      // DataTable shows "No results" when empty, or the table is empty
-      // Check that Total VLANs shows 0
-      await expect(page.getByText('0').first()).toBeVisible();
+      await expect(page.getByRole('heading', { level: 1, name: 'VLAN Management' })).toBeVisible();
+      await expect(statTile(page, 'Total VLANs')).toHaveText('0');
     });
 
-    test('should open create VLAN dialog', async ({ page }) => {
+    test('should open the create VLAN dialog', async ({ page }) => {
       await mockNetworkingApi(page, { vlans: [] });
       await mockTenantApi(page);
 
       await page.goto('/networking/vlans');
 
-      // Verify page loaded
-      await expect(page.getByRole('heading', { name: /vlan/i })).toBeVisible();
-
-      // Click create VLAN button - the actual button says "Create VLAN"
-      const createButton = page.getByRole('button', { name: /create vlan/i });
-      await expect(createButton).toBeVisible();
-
-      // Note: The current implementation doesn't have a dialog - the button exists but dialog is not yet implemented
-      // This test verifies the button is present on the page
-    });
-
-    test('should display create VLAN button', async ({ page }) => {
-      await mockNetworkingApi(page, { vlans: [] });
-      await mockTenantApi(page);
-
-      await page.goto('/networking/vlans');
-
-      // Verify page loaded
-      await expect(page.getByRole('heading', { name: /vlan/i })).toBeVisible();
-
-      // Verify create button exists
-      const createButton = page.getByRole('button', { name: /create vlan/i });
-      await expect(createButton).toBeVisible();
-
-      // Note: Create VLAN dialog functionality is not yet fully implemented
-      // This test verifies the UI elements are present
+      await page.getByRole('button', { name: 'Create VLAN' }).click();
+      await expect(page.getByRole('dialog', { name: 'Create VLAN' })).toBeVisible();
     });
   });
 
@@ -1586,30 +1582,28 @@ test.describe('Networking Management', () => {
 
       await page.goto('/networking/sdn');
 
-      // Verify page header (actual page has "Software-Defined Networking")
-      await expect(page.getByRole('heading', { name: /software.defined|networking/i })).toBeVisible();
-
-      // Verify bridges are displayed
-      await expect(page.getByText('br-int').first()).toBeVisible();
-      await expect(page.getByText('br-ext').first()).toBeVisible();
+      await expect(
+        page.getByRole('heading', { level: 1, name: 'Software-Defined Networking' }),
+      ).toBeVisible();
+      await expect(page.getByRole('cell', { name: 'br-int', exact: true })).toBeVisible();
+      await expect(page.getByRole('cell', { name: 'br-ext', exact: true })).toBeVisible();
     });
 
     test('should display bridge status', async ({ page }) => {
       const bridges = [
         createMockBridge({ name: 'br-int' }),
       ];
-      bridges[0].status = 'UP';
+      bridges[0].status = 'BRIDGE_STATUS_UP';
 
       await mockNetworkingApi(page, { bridges });
       await mockTenantApi(page);
 
       await page.goto('/networking/sdn');
 
-      // Verify page loads and shows bridge name
-      await expect(page.getByText('br-int').first()).toBeVisible();
-
-      // Verify status is displayed (page shows "active" status badge)
-      await expect(page.getByText(/active/i).first()).toBeVisible();
+      // An UP bridge reads active in its row and counts in the Active tile.
+      const row = page.getByRole('row').filter({ has: page.getByRole('cell', { name: 'br-int', exact: true }) });
+      await expect(row.getByRole('cell', { name: 'active', exact: true })).toBeVisible();
+      await expect(statTile(page, 'Active')).toHaveText('1');
     });
   });
 
@@ -1622,46 +1616,24 @@ test.describe('Networking Management', () => {
       await createTenantOwnerSession(page.context());
     });
 
-    test('should display port list', async ({ page }) => {
+    test('should display port list with each port status', async ({ page }) => {
       const ports = [
         createMockPort({ name: 'eth0', bridgeId: 'bridge-1' }),
         createMockPort({ name: 'eth1', bridgeId: 'bridge-1' }),
       ];
-      ports[0].status = 'UP';
-      ports[1].status = 'DOWN';
+      ports[0].status = 'PORT_STATUS_UP';
+      ports[1].status = 'PORT_STATUS_DOWN';
 
       await mockNetworkingApi(page, { ports });
       await mockTenantApi(page);
 
       await page.goto('/networking/ports');
 
-      // Verify page header (actual page has "SDN Ports")
-      await expect(page.locator('h1').filter({ hasText: /sdn ports|ports/i })).toBeVisible();
-
-      // Verify ports are displayed
-      await expect(page.getByText('eth0')).toBeVisible();
-      await expect(page.getByText('eth1')).toBeVisible();
-    });
-
-    test('should display port status indicators', async ({ page }) => {
-      const ports = [
-        createMockPort({ name: 'eth0' }),
-        createMockPort({ name: 'eth1' }),
-      ];
-      ports[0].status = 'UP';
-      ports[1].status = 'DOWN';
-
-      await mockNetworkingApi(page, { ports });
-      await mockTenantApi(page);
-
-      await page.goto('/networking/ports');
-
-      // Verify page loads
-      await expect(page.locator('h1').filter({ hasText: /sdn ports|ports/i })).toBeVisible();
-
-      // Verify status indicators (page transforms UP->up, DOWN->down)
-      await expect(page.getByText(/up/i).first()).toBeVisible();
-      await expect(page.getByText(/down/i).first()).toBeVisible();
+      await expect(page.getByRole('heading', { level: 1, name: 'SDN Ports' })).toBeVisible();
+      const portRow = (name: string) =>
+        page.getByRole('row').filter({ has: page.getByRole('cell', { name, exact: true }) });
+      await expect(portRow('eth0').getByRole('cell', { name: 'up', exact: true })).toBeVisible();
+      await expect(portRow('eth1').getByRole('cell', { name: 'down', exact: true })).toBeVisible();
     });
 
     test('should display port statistics', async ({ page }) => {
@@ -1669,12 +1641,12 @@ test.describe('Networking Management', () => {
         createMockPort({ name: 'eth0' }),
       ];
       ports[0].stats = {
-        packetsReceived: 1000000,
-        packetsSent: 500000,
-        bytesReceived: 1073741824,
-        bytesSent: 536870912,
-        errors: 5,
-        dropped: 0,
+        packetsReceived: '1000000',
+        packetsSent: '500000',
+        bytesReceived: '1073741824',
+        bytesSent: '536870912',
+        errors: '5',
+        dropped: '0',
       };
 
       await mockNetworkingApi(page, { ports });
@@ -1682,11 +1654,12 @@ test.describe('Networking Management', () => {
 
       await page.goto('/networking/ports');
 
-      // Verify page loads
-      await expect(page.locator('h1').filter({ hasText: /sdn ports|ports/i })).toBeVisible();
-
-      // Statistics are shown in table columns (RX Traffic, TX Traffic)
-      await expect(page.getByText(/rx traffic|tx traffic/i).first()).toBeVisible();
+      // RX Traffic and TX Traffic show the received and sent bytes.
+      await expect(page.getByRole('columnheader', { name: 'RX Traffic' })).toBeVisible();
+      await expect(page.getByRole('columnheader', { name: 'TX Traffic' })).toBeVisible();
+      const row = page.getByRole('row').filter({ has: page.getByRole('cell', { name: 'eth0', exact: true }) });
+      await expect(row.getByRole('cell', { name: '1 GB', exact: true })).toBeVisible();
+      await expect(row.getByRole('cell', { name: '512 MB', exact: true })).toBeVisible();
     });
   });
 
@@ -1710,12 +1683,10 @@ test.describe('Networking Management', () => {
 
       await page.goto('/networking/flows');
 
-      // Verify page header (actual page has "OpenFlow Rules")
-      await expect(page.locator('h1').filter({ hasText: /openflow|flow/i })).toBeVisible();
-
-      // Verify flows are displayed - verify flow IDs in the table
+      await expect(page.getByRole('heading', { level: 1, name: 'OpenFlow Rules' })).toBeVisible();
       await expect(page.getByText('flow-rule-1')).toBeVisible();
       await expect(page.getByText('flow-rule-2')).toBeVisible();
+      await expect(statTile(page, 'Total Rules')).toHaveText('2');
     });
 
     test('should display flow statistics', async ({ page }) => {
@@ -1723,8 +1694,8 @@ test.describe('Networking Management', () => {
         createMockFlow({ bridgeId: 'bridge-1' }),
       ];
       flows[0].stats = {
-        packetCount: 1000000,
-        byteCount: 500000000,
+        packetCount: '1000000',
+        byteCount: '500000000',
         durationSeconds: 3600,
       };
 
@@ -1733,11 +1704,11 @@ test.describe('Networking Management', () => {
 
       await page.goto('/networking/flows');
 
-      // Verify page loads
-      await expect(page.locator('h1').filter({ hasText: /openflow|flow/i })).toBeVisible();
-
-      // Verify statistics columns are present
-      await expect(page.getByText(/packets|bytes/i).first()).toBeVisible();
+      // The rule's row and the totals show its packet and byte counts.
+      await expect(page.getByRole('cell', { name: '1,000,000', exact: true })).toBeVisible();
+      await expect(page.getByRole('cell', { name: '476.84 MB', exact: true })).toBeVisible();
+      await expect(statTile(page, 'Total Packets')).toHaveText('1.0M');
+      await expect(statTile(page, 'Total Traffic')).toHaveText('476.84 MB');
     });
 
     test('should show empty state when no flows', async ({ page }) => {
@@ -1746,11 +1717,8 @@ test.describe('Networking Management', () => {
 
       await page.goto('/networking/flows');
 
-      // Verify page loads
-      await expect(page.locator('h1').filter({ hasText: /openflow|flow/i })).toBeVisible();
-
-      // Check for total rules showing 0
-      await expect(page.getByText('0').first()).toBeVisible();
+      await expect(page.getByRole('heading', { level: 1, name: 'OpenFlow Rules' })).toBeVisible();
+      await expect(statTile(page, 'Total Rules')).toHaveText('0');
     });
 
     // The bulk Delete asks first. The DELETEs the page sends are recorded
@@ -1844,8 +1812,7 @@ test.describe('Networking Management', () => {
 
       await page.goto('/networking/gateway');
 
-      // Verify page header (level 1: the Reported Gateways card title is a heading too)
-      await expect(page.getByRole('heading', { level: 1, name: /gateway/i })).toBeVisible();
+      await expect(page.getByRole('heading', { level: 1, name: 'Gateway' })).toBeVisible();
 
       // The Status tile reads Healthy and the Uptime tile shows whole hours.
       await expect(page.getByText('Healthy', { exact: true })).toBeVisible();
@@ -1916,11 +1883,12 @@ test.describe('Networking Management', () => {
         },
       ]);
       await mockTenantApi(page);
+      await page.clock.install();
 
       await page.goto('/networking/gateway');
 
       await expect(page.getByText('node-01-gateway')).toBeVisible();
-      await expect(page.getByText(/this node does not run gatewayd/i)).toBeVisible();
+      await runPastReadRetries(page, page.getByText(/this node does not run gatewayd/i));
       // The local-service cards (and their Unhealthy badge) must be gone.
       await expect(page.getByText('Unhealthy')).not.toBeVisible();
       await expect(page.getByText(/error loading gateway status/i)).not.toBeVisible();
@@ -1939,12 +1907,15 @@ test.describe('Networking Management', () => {
       });
       await mockReportedGateways(page, []);
       await mockTenantApi(page);
+      await page.clock.install();
 
       await page.goto('/networking/gateway');
 
-      await expect(
-        page.getByText(/error loading local gateway service/i)
-      ).toBeVisible();
+      const alert = page.getByRole('alert').filter({
+        has: page.getByRole('heading', { name: 'Error loading local gateway service' }),
+      });
+      await runPastReadRetries(page, alert);
+      await expect(alert).toContainText('gateway is not running');
       await expect(page.getByText(/this node does not run gatewayd/i)).not.toBeVisible();
     });
   });
@@ -1970,7 +1941,7 @@ test.describe('Networking Management', () => {
       await page.goto('/networking/dns');
 
       // Verify page header (actual page has "DNS Zones")
-      await expect(page.getByRole('heading', { name: /dns zones/i })).toBeVisible();
+      await expect(page.getByRole('heading', { level: 1, name: 'DNS Zones' })).toBeVisible();
 
       // Verify zones are displayed
       await expect(page.getByText('test-example.local')).toBeVisible();
@@ -1984,7 +1955,7 @@ test.describe('Networking Management', () => {
       await page.goto('/networking/dns');
 
       // Verify page loads
-      await expect(page.getByRole('heading', { name: /dns zones/i })).toBeVisible();
+      await expect(page.getByRole('heading', { level: 1, name: 'DNS Zones' })).toBeVisible();
 
       // Verify add zone button exists
       const addButton = page.getByRole('button', { name: /add zone/i });
@@ -2000,10 +1971,9 @@ test.describe('Networking Management', () => {
       await page.goto('/networking/dns');
 
       // Verify page loads
-      await expect(page.getByRole('heading', { name: /dns zones/i })).toBeVisible();
+      await expect(page.getByRole('heading', { level: 1, name: 'DNS Zones' })).toBeVisible();
 
-      // When empty, Total Zones shows 0
-      await expect(page.getByText('0').first()).toBeVisible();
+      await expect(statTile(page, 'Total Zones')).toHaveText('0');
     });
   });
 
@@ -2016,27 +1986,7 @@ test.describe('Networking Management', () => {
       await createTenantOwnerSession(page.context());
     });
 
-    test('should display overlay status', async ({ page }) => {
-      const overlayStatus = createMockOverlayStatus({
-        healthy: true,
-        vtepCount: 3,
-        vniCount: 5,
-        tunnelCount: 10,
-      });
-
-      await mockNetworkingApi(page, { overlayStatus });
-      await mockTenantApi(page);
-
-      await page.goto('/networking/overlays');
-
-      // Verify page header (actual page has "Network Overlays")
-      await expect(page.getByRole('heading', { name: /network overlays|overlay/i })).toBeVisible();
-
-      // Verify overlay stats are displayed
-      await expect(page.getByText(/total overlays|active/i).first()).toBeVisible();
-    });
-
-    test('should display VNIs', async ({ page }) => {
+    test('should display overlay statistics', async ({ page }) => {
       const vnis = [
         createMockVNI({ vni: 10001, name: 'vni-prod' }),
         createMockVNI({ vni: 10002, name: 'vni-dev' }),
@@ -2047,33 +1997,17 @@ test.describe('Networking Management', () => {
 
       await page.goto('/networking/overlays');
 
-      // Verify page loads
-      await expect(page.getByRole('heading', { name: /network overlays|overlay/i })).toBeVisible();
-
-      // Verify VNIs are displayed in table
-      await expect(page.getByText('vni-prod')).toBeVisible();
-      await expect(page.getByText('vni-dev')).toBeVisible();
-    });
-
-    test('should display create overlay button', async ({ page }) => {
-      await mockNetworkingApi(page, { vnis: [] });
-      await mockTenantApi(page);
-
-      await page.goto('/networking/overlays');
-
-      // Verify page loads
-      await expect(page.getByRole('heading', { name: /network overlays|overlay/i })).toBeVisible();
-
-      // Verify create button exists (actual button says "Create Overlay")
-      const createButton = page.getByRole('button', { name: /create overlay/i });
-      await expect(createButton).toBeVisible();
-
-      // Note: Create overlay dialog functionality is not yet fully implemented
+      // The page counts the VNIs it lists; each listed VNI is active.
+      await expect(page.getByRole('heading', { level: 1, name: 'Network Overlays' })).toBeVisible();
+      await expect(statTile(page, 'Total Overlays')).toHaveText('2');
+      await expect(statTile(page, 'Active')).toHaveText('2');
+      await expect(statTile(page, 'Pending')).toHaveText('0');
     });
 
     test('should display overlay network table', async ({ page }) => {
       const vnis = [
-        createMockVNI({ vni: 10001, name: 'vni-test' }),
+        createMockVNI({ vni: 10001, name: 'vni-prod' }),
+        createMockVNI({ vni: 10002, name: 'vni-dev' }),
       ];
 
       await mockNetworkingApi(page, { vnis });
@@ -2081,27 +2015,21 @@ test.describe('Networking Management', () => {
 
       await page.goto('/networking/overlays');
 
-      // Verify page loads
-      await expect(page.getByRole('heading', { name: /network overlays|overlay/i })).toBeVisible();
-
-      // The overlay is listed as a row carrying its name and VNI.
-      const overlayRow = page.getByRole('row').filter({ hasText: 'vni-test' });
-      await expect(overlayRow).toBeVisible();
-      await expect(overlayRow).toContainText('10001');
+      // Each overlay is listed as a row carrying its name and VNI.
+      const overlayRow = (name: string) =>
+        page.getByRole('row').filter({ has: page.getByRole('cell', { name, exact: true }) });
+      await expect(overlayRow('vni-prod').getByRole('cell', { name: '10001', exact: true })).toBeVisible();
+      await expect(overlayRow('vni-dev').getByRole('cell', { name: '10002', exact: true })).toBeVisible();
     });
 
-    test('should display overlay statistics', async ({ page }) => {
+    test('should open the create overlay dialog', async ({ page }) => {
       await mockNetworkingApi(page, { vnis: [] });
       await mockTenantApi(page);
 
       await page.goto('/networking/overlays');
 
-      // Verify page loads
-      await expect(page.getByRole('heading', { name: /network overlays|overlay/i })).toBeVisible();
-
-      // Verify statistics cards are displayed
-      await expect(page.getByText(/total overlays/i)).toBeVisible();
-      await expect(page.getByText(/active/i).first()).toBeVisible();
+      await page.getByRole('button', { name: 'Create Overlay' }).click();
+      await expect(page.getByRole('dialog', { name: 'Create Overlay (VXLAN VNI)' })).toBeVisible();
     });
   });
 
@@ -2125,11 +2053,13 @@ test.describe('Networking Management', () => {
 
       await page.goto('/networking/pxe');
 
-      // Verify page header (actual page has "PXE Boot")
-      await expect(page.locator('h1').filter({ hasText: /pxe/i })).toBeVisible();
+      await expect(page.getByRole('heading', { level: 1, name: 'PXE Boot' })).toBeVisible();
 
-      // Verify PXE service status is displayed
-      await expect(page.getByText(/running/i).first()).toBeVisible();
+      // The PXE Service Status card reads Running with the device count.
+      await expect(page.getByText('Running', { exact: true })).toBeVisible();
+      await expect(
+        page.getByText('Device Count', { exact: true }).locator('xpath=following-sibling::*[1]'),
+      ).toHaveText('5');
     });
 
     test('should display PXE devices', async ({ page }) => {
@@ -2144,7 +2074,7 @@ test.describe('Networking Management', () => {
       await page.goto('/networking/pxe');
 
       // Verify page loads
-      await expect(page.locator('h1').filter({ hasText: /pxe/i })).toBeVisible();
+      await expect(page.getByRole('heading', { level: 1, name: 'PXE Boot' })).toBeVisible();
 
       // Verify devices are displayed (MAC addresses shown in tables)
       await expect(page.getByText('00:11:22:33:44:01').first()).toBeVisible();
@@ -2164,7 +2094,7 @@ test.describe('Networking Management', () => {
       await page.goto('/networking/pxe');
 
       // Verify page loads
-      await expect(page.locator('h1').filter({ hasText: /pxe/i })).toBeVisible();
+      await expect(page.getByRole('heading', { level: 1, name: 'PXE Boot' })).toBeVisible();
 
       // Verify states are displayed in badges (uppercase in the actual UI)
       await expect(page.getByText('DISCOVERED').first()).toBeVisible();
@@ -2179,7 +2109,7 @@ test.describe('Networking Management', () => {
       await page.goto('/networking/pxe');
 
       // Verify page loads
-      await expect(page.locator('h1').filter({ hasText: /pxe/i })).toBeVisible();
+      await expect(page.getByRole('heading', { level: 1, name: 'PXE Boot' })).toBeVisible();
 
       // Page shows "No devices found" when empty
       await expect(page.getByText(/no devices found/i).first()).toBeVisible();
@@ -2197,7 +2127,7 @@ test.describe('Networking Management', () => {
 
     test('should handle VLANs fetch error', async ({ page }) => {
       await mockNetworkingApi(page, {
-        fetchError: { error: 'Failed to fetch VLANs', status: 500 },
+        fetchError: { error: 'Failed to fetch VLANs', status: 403 },
       });
       await mockTenantApi(page);
 
@@ -2215,7 +2145,7 @@ test.describe('Networking Management', () => {
     test('should handle gateway fetch error', async ({ page }) => {
       await mockNetworkingApi(page, {
         gatewayStatus: null,
-        fetchError: { error: 'Failed to fetch gateway configuration', status: 500 },
+        fetchError: { error: 'Failed to fetch gateway configuration', status: 403 },
       });
       await mockTenantApi(page);
 
@@ -2231,7 +2161,7 @@ test.describe('Networking Management', () => {
 
     test('should handle DNS zones fetch error', async ({ page }) => {
       await mockNetworkingApi(page, {
-        fetchError: { error: 'zone store unavailable', status: 500 },
+        fetchError: { error: 'zone store unavailable', status: 403 },
       });
       await mockTenantApi(page);
 
@@ -2241,29 +2171,9 @@ test.describe('Networking Management', () => {
       await expect(page.getByText('Failed to fetch DNS zones: zone store unavailable')).toBeVisible();
     });
 
-    test('should handle create VLAN button visibility', async ({ page }) => {
-      await mockNetworkingApi(page, {
-        vlans: [],
-        createError: { error: 'VLAN ID already exists', status: 409 },
-      });
-      await mockTenantApi(page);
-
-      await page.goto('/networking/vlans');
-
-      // Verify page loads
-      await expect(page.getByRole('heading', { name: /vlan/i })).toBeVisible();
-
-      // Verify create button is present
-      const createButton = page.getByRole('button', { name: /create vlan/i });
-      await expect(createButton).toBeVisible();
-
-      // Note: Create dialog functionality is not yet fully implemented
-    });
-
     test('should handle overlay fetch error gracefully', async ({ page }) => {
       await mockNetworkingApi(page, {
-        overlayStatus: null,
-        fetchError: { error: 'Failed to fetch overlay status', status: 500 },
+        fetchError: { error: 'Failed to list overlays', status: 403 },
       });
       await mockTenantApi(page);
 
@@ -2271,7 +2181,7 @@ test.describe('Networking Management', () => {
 
       // The list area states the refused read and the server's reason.
       await expect(page.getByTestId('overlays-list-error')).toHaveText(
-        'Could not list overlays: Failed to fetch overlay status',
+        'Could not list overlays: Failed to list overlays',
       );
     });
 
@@ -2303,14 +2213,15 @@ test.describe('Networking Management', () => {
         },
       ]);
       await mockTenantApi(page);
+      await page.clock.install();
 
       await page.goto('/networking/pxe');
 
-      await expect(page.getByText(/pxe is not available on this node/i)).toBeVisible();
+      await runPastReadRetries(page, page.getByText(/pxe is not available on this node/i));
       await expect(page.getByText('node-01-gateway')).toBeVisible();
       await expect(page.getByText('203.0.113.1:69')).toBeVisible();
       // No destructive error alert for the informational state.
-      await expect(page.getByRole('heading', { name: /error loading pxe boot/i })).not.toBeVisible();
+      await expect(page.getByRole('heading', { name: 'Error Loading PXE Boot' })).not.toBeVisible();
     });
 
     test('should treat a 503 without the discriminator as a PXE error', async ({ page }) => {
@@ -2326,10 +2237,13 @@ test.describe('Networking Management', () => {
         },
       });
       await mockTenantApi(page);
+      await page.clock.install();
 
       await page.goto('/networking/pxe');
 
-      await expect(page.getByRole('heading', { name: /error loading pxe boot/i })).toBeVisible();
+      const alert = page.getByTestId('pxe-error');
+      await runPastReadRetries(page, alert.getByRole('heading', { name: 'Error Loading PXE Boot' }));
+      await expect(alert).toContainText('PXE service is not running');
       await expect(page.getByText(/pxe is not available on this node/i)).not.toBeVisible();
     });
 
@@ -2347,17 +2261,20 @@ test.describe('Networking Management', () => {
         },
       });
       await mockTenantApi(page);
+      await page.clock.install();
 
       await page.goto('/networking/pxe');
 
-      await expect(page.getByRole('heading', { name: /error loading pxe boot/i })).toBeVisible();
+      const alert = page.getByTestId('pxe-error');
+      await runPastReadRetries(page, alert.getByRole('heading', { name: 'Error Loading PXE Boot' }));
+      await expect(alert).toContainText('pxe surface is dark after backend failure');
       await expect(page.getByText(/pxe is not available on this node/i)).not.toBeVisible();
     });
 
     test('should handle PXE fetch error gracefully', async ({ page }) => {
       await mockNetworkingApi(page, {
         pxeServiceStatus: null,
-        fetchError: { error: 'Failed to fetch PXE status', status: 500 },
+        fetchError: { error: 'Failed to fetch PXE status', status: 403 },
       });
       await mockTenantApi(page);
 
@@ -2389,18 +2306,25 @@ test.describe('Networking Management', () => {
 
       await page.goto('/networking/vlans');
 
-      // Page should load for members
-      await expect(page.getByRole('heading', { name: /vlan/i })).toBeVisible();
-
-      // Members should be able to see VLANs in the table
-      await expect(page.getByText('MemberVisible-VLAN-100')).toBeVisible();
+      // A member sees the page and the VLANs in its table.
+      await expect(page.getByRole('heading', { level: 1, name: 'VLAN Management' })).toBeVisible();
+      await expect(page.getByRole('cell', { name: 'MemberVisible-VLAN-100', exact: true })).toBeVisible();
     });
 
     test('should redirect unauthenticated users to login', async ({ page }) => {
+      // With no session cookie the dashboard guard replaces the route with
+      // the sign-in page. The browser asks for /auth/webauthn as soon as
+      // the guard runs; the address bar changes only once the dev server
+      // has compiled that page, so the check is on the request.
+      const asked: string[] = [];
+      page.on('request', (request) => {
+        // The app serves its routes with a trailing slash.
+        asked.push(new URL(request.url()).pathname.replace(/\/$/, ''));
+      });
+
       await page.goto('/networking/vlans');
 
-      // Should be redirected to login
-      await expect(page).toHaveURL(/\/auth\/webauthn/);
+      await expect.poll(() => asked).toContain('/auth/webauthn');
     });
   });
 
@@ -2414,9 +2338,13 @@ test.describe('Networking Management', () => {
     });
 
     test('should show loading state for VLANs', async ({ page }) => {
-      // Add delay to see loading state
+      // The bridge read is held until the loading line has been seen.
+      let release!: () => void;
+      const held = new Promise<void>((resolve) => {
+        release = resolve;
+      });
       await page.route('**/api/v1/sdn/bridges', async (route) => {
-        await new Promise((resolve) => setTimeout(resolve, 500));
+        await held;
         await route.fulfill({
           status: 200,
           contentType: 'application/json',
@@ -2424,7 +2352,6 @@ test.describe('Networking Management', () => {
         });
       });
       await page.route('**/api/v1/sdn/bridges/*/vlans', async (route) => {
-        await new Promise((resolve) => setTimeout(resolve, 500));
         await route.fulfill({
           status: 200,
           contentType: 'application/json',
@@ -2435,26 +2362,33 @@ test.describe('Networking Management', () => {
 
       await page.goto('/networking/vlans');
 
-      // Loading state should be visible (spinner or loading text)
-      await expect(page.getByText(/loading/i)).toBeVisible();
+      await expect(page.getByText('Loading VLANs...')).toBeVisible();
+      release();
+      await expect(page.getByText('Loading VLANs...')).toBeHidden();
+      await expect(statTile(page, 'Total VLANs')).toHaveText('0');
     });
 
     test('should show loading state for gateway', async ({ page }) => {
-      // Add delay to see loading state
+      // The local status read is held until the Status tile has been seen
+      // loading; then the mocked status answers.
+      let release!: () => void;
+      const held = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      await mockNetworkingApi(page, {});
       await page.route('**/api/v1/gateway/status', async (route) => {
-        await new Promise((resolve) => setTimeout(resolve, 500));
-        await route.fulfill({
-          status: 200,
-          contentType: 'application/json',
-          body: JSON.stringify({ status: createMockGatewayStatus() }),
-        });
+        await held;
+        await route.fallback();
       });
       await mockTenantApi(page);
 
       await page.goto('/networking/gateway');
 
-      // Loading state should be visible
-      await expect(page.getByText(/loading/i)).toBeVisible();
+      await expect(page.getByText('Loading…', { exact: true })).toBeVisible();
+      await expect(page.getByText('Unhealthy', { exact: true })).toBeHidden();
+      release();
+      await expect(page.getByText('Healthy', { exact: true })).toBeVisible();
+      await expect(page.getByText('Loading…', { exact: true })).toBeHidden();
     });
   });
 });
