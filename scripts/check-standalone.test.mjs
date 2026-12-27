@@ -3,6 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -61,18 +62,37 @@ function outside(dir, from, relative) {
   return target === dir || target.startsWith(`${dir}/`) ? [] : [target];
 }
 
+// A comment or a string literal of JavaScript; the second group is the string.
+const literal = /\/\*[\s\S]*?\*\/|\/\/[^\n]*|(['"`])((?:\\.|(?!\1)[^\\])*)\1/g;
+const withoutComments = (text) => text.replace(literal, (m, quote) => (quote ? m : ''));
+const strings = (code) => [...code.matchAll(literal)].map((m) => m[2]);
+
+// Whether the repository holds no file at a path given from its root.
+const missing = (p) => p.startsWith('..') || tracked(p).length === 0;
+
 // The paths outside the unit that a configuration file at the unit's root
 // names, in a string or in the arguments of path.join and path.resolve, and
 // that the repository does not hold. Comments do not count.
 function missingConfigPaths(dir, text) {
-  const literal = /\/\*[\s\S]*?\*\/|\/\/[^\n]*|(['"`])((?:\\.|(?!\1)[^\\])*)\1/g;
-  const code = text.replace(literal, (m, quote) => (quote ? m : ''));
-  const strings = (s) => [...s.matchAll(literal)].map((m) => m[2]);
+  const code = withoutComments(text);
   const joined = [...code.matchAll(/\b(?:join|resolve)\(([^()]*)\)/g)]
     .map((m) => path.posix.join(...strings(m[1])));
   const named = [...strings(code), ...joined].filter((p) => /^\.{1,2}(?:\/|$)/.test(p));
   return [...new Set(named.flatMap((p) => outside(dir, dir, p)))]
-    .filter((p) => p.startsWith('..') || tracked(p).length === 0);
+    .filter(missing);
+}
+
+// The paths outside the unit that a unit test joins to its working directory,
+// the unit's root, and that the repository does not hold.
+function missingTestPaths(dir, text) {
+  const call = /\b(?:join|resolve)\(\s*process\.cwd\(\)((?:(['"`])(?:\\.|(?!\2)[^\\])*\2|[^()'"`])*)\)/g;
+  const joined = [...withoutComments(text).matchAll(call)].map((m) => path.posix.join(...strings(m[1])));
+  return [...new Set(joined.flatMap((p) => outside(dir, dir, p)))].filter(missing);
+}
+
+// The go-trusted-platform release that a package.json takes the SDK from.
+function sdkRelease(pkg) {
+  return /\/releases\/download\/([^/]+)\//.exec(pkg.dependencies?.['trusted-platform-sdk'] ?? '')?.[1];
 }
 
 // The imports of a source file that leave the unit.
@@ -102,6 +122,23 @@ test('no build or test configuration names a path the repository does not hold',
     assert.notDeepEqual(configs, [], dir);
     for (const f of configs) assert.deepEqual(missingConfigPaths(dir, read(f)), [], f);
   }
+});
+
+test('no unit test reads a path the repository does not hold', () => {
+  for (const dir of unitsOn()) {
+    for (const f of tracked(dir).filter((f) => /\.test\.[cm]?[jt]sx?$/.test(f))) {
+      assert.deepEqual(missingTestPaths(dir, read(f)), [], f);
+    }
+  }
+});
+
+test('the server routes fixture is the unchanged copy of the SDK release', () => {
+  const fixture = 'web/src/test/fixtures/server-routes';
+  const { release, sha256 } = JSON.parse(read(`${fixture}/release.json`));
+  assert.equal(release, sdkRelease(JSON.parse(read('web/package.json'))),
+    `${fixture} is not from the SDK release: copy routes.golden of that release and update release.json`);
+  assert.equal(createHash('sha256').update(read(`${fixture}/routes.golden`)).digest('hex'), sha256,
+    `${fixture}/routes.golden is not the file release.json names`);
 });
 
 test('no source file imports from outside its unit', () => {
@@ -144,6 +181,16 @@ test('the checks report each kind of local path', async (t) => {
   await t.test('a configuration path outside the repository', () => {
     assert.deepEqual(missingConfigPaths('web', "testDir: '../../go-trusted-platform/web'"), ['../go-trusted-platform/web']);
   });
+  for (const code of ["path.resolve(process.cwd(), '..', 'docs', 'ui', 'matrix.md')",
+    "path.join(process.cwd(), '../docs/ui/matrix.md')", "path.resolve(process.cwd(), 'src/(a)/../../../docs/ui/matrix.md')"]) {
+    await t.test(`a unit test's read: ${code}`, () => {
+      assert.deepEqual(missingTestPaths('web', code), ['docs/ui/matrix.md']);
+    });
+  }
+  await t.test('the SDK release', () => {
+    assert.equal(sdkRelease({ dependencies: { [sdk]: url } }), 'v1.0.0');
+    assert.equal(sdkRelease({ dependencies: { [sdk]: '^1.0.0' } }), undefined);
+  });
   for (const code of ["import { a } from '../../sdk/javascript/src';", "import '../../sdk/javascript/src';",
     "await import('../../sdk/javascript/src');", "vi.mock('../../sdk/javascript/src');"]) {
     await t.test(`a source import: ${code}`, () => {
@@ -155,6 +202,7 @@ test('the checks report each kind of local path', async (t) => {
     assert.deepEqual(localDeps(pinned), []);
     assert.deepEqual(localLocked({ packages: { '': pinned, [`node_modules/${sdk}`]: { resolved: url } } }), []);
     assert.deepEqual(missingConfigPaths('web', "// '../sdk/javascript'\na: './src', b: '../test/integration/web'"), []);
+    assert.deepEqual(missingTestPaths('web', "// path.resolve(process.cwd(), '../x')\npath.resolve(process.cwd(), 'src/(a)/b.ts'); path.join(process.cwd(), '..', 'cmd/platformctl/frontend/src')"), []);
     assert.deepEqual(importsOutside('web', 'web/src/a/b.ts', "import x from '../c'; import y from '@/d';"), []);
   });
 });
