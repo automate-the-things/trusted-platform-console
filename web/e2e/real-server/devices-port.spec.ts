@@ -95,7 +95,7 @@ async function openDetail(page: Page, id: string): Promise<Response> {
 
 /** Opens the row menu of the device with this serial. */
 async function openRowMenu(page: Page, serial: string): Promise<void> {
-  await rowOf(page, serial).getByRole('button', { name: 'Open menu' }).click();
+  await rowOf(page, serial).getByRole('button', { name: `Actions for ${serial}` }).click();
 }
 
 /**

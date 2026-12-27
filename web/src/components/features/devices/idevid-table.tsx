@@ -295,7 +295,7 @@ export function IDevIDTable({ idevids, onIDevIDChange, emptyMessage }: IDevIDTab
                         disabled={loadingId === idevid.id}
                       >
                         <MoreHorizontal className="h-4 w-4" />
-                        <span className="sr-only">Open menu</span>
+                        <span className="sr-only">Actions for {idevid.deviceName || idevid.serialNumber}</span>
                       </Button>
                     </DropdownMenuTrigger>
                     <DropdownMenuContent align="end">

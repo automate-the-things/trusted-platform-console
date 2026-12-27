@@ -85,7 +85,7 @@ function row(page: Page, name: string) {
 }
 
 async function openRowMenu(page: Page, name: string): Promise<void> {
-  await row(page, name).getByRole('button', { name: 'Open menu' }).click();
+  await row(page, name).getByRole('button', { name: `Actions for ${name}` }).click();
 }
 
 function statValue(page: Page, title: string) {

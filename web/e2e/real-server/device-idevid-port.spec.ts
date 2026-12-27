@@ -127,7 +127,7 @@ function watchListReads(page: Page): string[] {
 /** Opens the menu of the node's row; resolves on the menu. */
 async function openRowMenu(page: Page) {
   const row = page.locator('tbody tr').filter({ has: page.getByRole('cell', { name: ROW_DEVICE }) });
-  await row.getByRole('button', { name: 'Open menu' }).click();
+  await row.getByRole('button', { name: `Actions for ${ROW_DEVICE}` }).click();
   const menu = page.getByRole('menu');
   await expect(menu.getByRole('menuitem', { name: 'View Details' })).toBeVisible();
   return menu;
@@ -434,7 +434,7 @@ test.describe('Device IDevID, real server', () => {
         `confirm: Are you sure you want to revoke the certificate for ${ROW_DEVICE}? This action cannot be undone.`,
       ]);
       await expect(page.getByRole('cell', { name: ROW_DEVICE })).toBeVisible();
-      await expect(page.getByRole('button', { name: 'Open menu' })).toBeEnabled();
+      await expect(page.getByRole('button', { name: `Actions for ${ROW_DEVICE}` })).toBeEnabled();
       // Nothing was sent, and the server still has the same certificate.
       expect(sent).toEqual([]);
       const after = serverCert(await sdk.idevid.getIDevIDInfo());

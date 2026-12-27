@@ -603,7 +603,7 @@ test.describe('Devices Management', () => {
       await page.goto('/devices');
 
       // Click on actions menu using row-based selector
-      await page.getByRole('row').filter({ hasText: 'Attest-Device' }).getByRole('button', { name: 'Open menu' }).click();
+      await page.getByRole('row').filter({ hasText: 'Attest-Device' }).getByRole('button', { name: 'Actions for Attest-Device' }).click();
 
       // The control is named for what it does: it enqueues, it does not attest.
       await page.getByRole('menuitem', { name: /refresh attestation/i }).click();
