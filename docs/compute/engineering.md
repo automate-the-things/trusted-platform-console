@@ -44,12 +44,41 @@ The registry calls are in `web/src/hooks/use-registry.ts`, the migration calls i
 
 A structured 503 means that the service is not configured on this node. The VM, container and snapshot pages show it as a state, not as a failure. The migrations, images and registry pages show it as an error.
 
-The snapshots page reads the snapshots of each VM separately. When the server refuses one of these reads, that VM is shown without snapshots and there is no error.
+The snapshots page reads the snapshots of each VM separately. When one of these reads is refused or throws, an "Error loading snapshots" alert names that VM and the snapshots of the other VMs stay listed.
+
+## Questions, error states and form values
+
+The SDK answers a refusal with `success: false` and `error`; a lost connection throws. Every page below treats both as a failed read or a failed action. A node without compute answers "not configured", which the pages show as information, not as an error.
+
+Questions before an action that interrupts a workload, in the same dialog that Delete uses on that table or page:
+
+- The VM list and the VM page ask before **Stop**, **Reboot** and **Delete** (list) and before **Stop**, **Reboot** and **Suspend** (page).
+- The container list asks before **Stop** and **Delete**.
+- The snapshots page asks before **Restore** and **Delete**. The restore question says what is replaced, from the snapshot's own `memorySnapshot` and `diskSnapshot` flags; a snapshot with neither flag gets a question that makes no claim about it.
+- **Detach** on a VM disk asks with a second click (**Confirm detach**).
+
+Error states:
+
+- The VM and container lists show a refused or thrown read as an error in the list, not as an empty list.
+- The VM page keeps the machine it last read when a later refresh fails, and says above it that the state shown may be old.
+- The container page shows "Compute is not configured on this node" in each card when compute is not set up, so no card stays on "Loading…".
+- The images page shows only the error after a failed first read, without the text that no images were pushed.
+- The snapshots page names a VM whose snapshot read failed and keeps the others. When the VM list becomes empty, no old snapshot rows stay. With no VMs at all it says that there are no virtual machines.
+- The snapshot page shows a failed read other than "not found" or "not configured" in an error card that stays, with **Retry**.
+- A paused VM is shown as suspended. The VM and container tables read the server's creation time correctly and show "not reported" when it is missing, never an invalid date.
+
+Form values:
+
+- **Create VM** sends the description, the vCPUs, the memory in MB and the storage in whole GB as typed. It has no operating system control, because `createVM` has no field for it.
+- **Create container** splits the command as a shell would: quotes and backslashes keep an argument whole, and an open quote is refused with a message. It sends whole CPUs: CPU shares below 1024 leave `maxCpus` out and the form says that no CPU limit is sent; zero shares are refused with a message.
+- Number inputs whose bounds the form checks itself carry `step="any"` and no `min`/`max`, so the browser never blocks a press without a message.
+- **Resize** on a VM disk with a size that is not a whole number of GB above zero, and **Attach** with a blank path or such a size, show a message and make no call.
+- **Start migration** says that the migration to the host started while the call is open, and "Migration finished" after it returns. A refused or thrown call shows only "Migration failed".
 
 ## Known limits
 
-- `VMForm` collects a description and an operating system type that `createVM` is not given. It has no network field, so `networks` is always empty. The disk path is fixed to `/data/<name>.qcow2`, and storage is rounded up to whole GB.
-- `ContainerForm` splits the command at spaces.
+- `VMForm` has no network field, so `networks` is always empty. The disk path is fixed to `/data/<name>.qcow2`.
+- `ContainerForm` cannot send a fraction of a CPU: the server's field is a whole number.
 - Snapshots always include memory and disk.
 - A prepared receiver exists only in the page's state.
 - `/compute/snapshots/[snapshotId]` needs the `vm` query parameter.
