@@ -1,6 +1,6 @@
 # Networking: engineering
 
-> **Status: NORMATIVE** · Scope: the networking routes, their calls and limits in `web/src` · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: the networking routes, their calls and limits in `web/src` · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
 Pages are under `web/src/app/(dashboard)/networking/`. Components are in `web/src/components/features/networking/`, `web/src/components/features/pxe/` and `web/src/components/features/switches/`. Gating, dynamic routes and sign-in are common to all features: see [web/README.md](../../web/README.md).
@@ -17,7 +17,7 @@ Gates are relative to `/api/v1`.
 | | `getBridge`, `deleteBridge` | `GET`, `DELETE /sdn/bridges/{name}` |
 | `/networking/ports` | `listBridges`, `listPorts`, `addPort` | `GET /sdn/bridges`; `GET`, `POST /sdn/bridges/{name}/ports` |
 | | `deletePort`, `getPortStats` | `DELETE /sdn/bridges/{name}/ports/{port}`, `GET` on its `/stats` |
-| | port state | `GET`, `PUT /sdn/bridges/{name}/ports/{port}/state` |
+| | `getPort`, `setPortState` from `use-sdn-port-state.ts`, through the SDK API client | `GET`, `PUT /sdn/bridges/{name}/ports/{port}/state` |
 | | `authenticatePort`, `revokePortAuth` | `POST`, `DELETE /sdn/bridges/{name}/ports/{port}/auth` |
 | `/networking/flows` | `listBridges`, `listFlows`, `addFlow`, `deleteFlow` | `POST /sdn/bridges/{name}/flows` for add; none for the others |
 | `/networking/vlans` | `listBridges`, `listVLANs`, `createVLAN`, `deleteVLAN` | `POST /sdn/bridges/{bridge_id}/vlans` for create; none for the others |
@@ -52,8 +52,10 @@ Gates are relative to `/api/v1`.
 | | `getConfig`, `getZoneMatrix` | `GET /proxy/config`, `GET /proxy/zone-matrix` |
 | `/networking/vpn` | `getStatus`, `listPeers`, `enrolPeer`, `revokePeer` | `POST /vpn/peers`, `DELETE /vpn/peers/{device_id}` |
 | | `listPosturePolicies`, `getPosturePolicy`, `setPosturePolicy`, `deletePosturePolicy` | `GET`, `PUT`, `DELETE /vpn/posture-policies/{name}` |
-| `/networking/pxe` | `listDevices`, `getStatus` and the device writes | `GET /pxe/devices`, `GET /pxe/status`, and `PXE_OPS` |
-| `/networking/pxe/devices/[mac]` | `getDeviceByMAC`, `getEvents` and the device writes | `PXE_OPS` |
+| `/networking/pxe` | `listDevices`, `getStatus` | `GET /pxe/devices`, `GET /pxe/status` |
+| | `startService`, `stopService`, `registerDevice`, `authorizeDevice`, `quarantineDevice`, `retryDevice`, `removeDevice` | `PXE_OPS` |
+| | device dialog: `getDevice`, `getDeviceByMAC`, `getEvents`, `setDeviceEnrolled`, `updateState` | `PXE_OPS` |
+| `/networking/pxe/devices/[mac]` | `getDeviceByMAC`, `getEvents`, `startService`, `stopService`, `setEnrolled`, `updateState` | `PXE_OPS` |
 | `/networking/switches` | `listPorts`, `getPortStatus` | `GET /switches/{switch}/ports/{port}` for one port |
 | | `enablePort`, `disablePort`, `setPortVLAN` | `POST /switches/{switch}/ports/{port}/` followed by `enable`, `disable`, `vlan` |
 
