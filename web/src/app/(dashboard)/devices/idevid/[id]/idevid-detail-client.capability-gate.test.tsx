@@ -107,6 +107,20 @@ describe('IDevIDDetailPage capability gate', () => {
     vi.restoreAllMocks();
   });
 
+  it('warns until the moment of expiry: a certificate that expires in one hour', async () => {
+    const inOneHour = new Date(Date.now() + 60 * 60 * 1000).toISOString();
+    service.getIDevIDInfo.mockResolvedValue({
+      data: { keyInfo: { ...detail.keyInfo, certificateInfo: { ...detail.keyInfo.certificateInfo, expiresAt: inOneHour } } },
+    });
+    await renderLoaded();
+    expect(screen.getByText('Certificate Expiring Soon')).toBeTruthy();
+  });
+
+  it('gives no expiry warning for a certificate far from expiry', async () => {
+    await renderLoaded();
+    expect(screen.queryByText('Certificate Expiring Soon')).toBeNull();
+  });
+
   it('shows the reason in place of the details and reads nothing when the info op is off', async () => {
     offOnly(infoOp);
     render(<IDevIDDetailPage />);
