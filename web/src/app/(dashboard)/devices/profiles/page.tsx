@@ -64,6 +64,7 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
+import { errorMessage } from '@/lib/backend-unavailable';
 import { useToast, useApi, useDevice, useMutation } from '@/hooks';
 import { useCapabilities } from '@/hooks/use-capabilities';
 import { Gated } from '@/components/features/capabilities/gated';
@@ -87,6 +88,12 @@ const PROFILE_UNASSIGN_OP = 'POST /api/v1/device/profiles/{id:[0-9]+}/unassign';
 // ============================================================================
 // Types
 // ============================================================================
+
+/** What Create and Duplicate send: the fields a new profile starts with. */
+type ProfileDraft = Pick<DeviceProfile, 'name' | 'role'> &
+  Partial<
+    Pick<DeviceProfile, 'model' | 'networks' | 'enrollment_network' | 'post_enrollment_network' | 'failure_network'>
+  >;
 
 interface ProfileFilters {
   role?: DeviceRole;
@@ -323,14 +330,8 @@ export default function DeviceProfilesPage() {
 
   // Create profile mutation
   const createProfileMutation = useMutation(
-    async (data: { name: string; model?: string; role: DeviceRole }) => {
-      return deviceService.createProfile({
-        profile: {
-          name: data.name,
-          model: data.model,
-          role: data.role,
-        },
-      });
+    async (data: ProfileDraft) => {
+      return deviceService.createProfile({ profile: data });
     },
     {
       onSuccess: () => {
@@ -369,10 +370,19 @@ export default function DeviceProfilesPage() {
 
   const handleDuplicateProfile = async (profile: DeviceProfile) => {
     try {
+      // The copy carries the network phases and the three selectors that
+      // name which phase applies when; without them the copy would fall back
+      // to the server's defaults.
       await createProfileMutation.mutateAsync({
         name: `${profile.name} (Copy)`,
         model: profile.model,
         role: profile.role,
+        ...(profile.networks !== undefined ? { networks: profile.networks } : {}),
+        ...(profile.enrollment_network !== undefined ? { enrollment_network: profile.enrollment_network } : {}),
+        ...(profile.post_enrollment_network !== undefined
+          ? { post_enrollment_network: profile.post_enrollment_network }
+          : {}),
+        ...(profile.failure_network !== undefined ? { failure_network: profile.failure_network } : {}),
       });
     } catch {
       // Error handling is done in the mutation
@@ -414,27 +424,29 @@ export default function DeviceProfilesPage() {
     }
   };
 
-  // Show error state
-  if (profilesError) {
-    return (
-      <div className="container mx-auto py-6">
-        <Alert variant="destructive">
-          <AlertCircle className="h-4 w-4" />
-          <AlertTitle>Error Loading Profiles</AlertTitle>
-          <AlertDescription>
-            {profilesError.message}
-            <Button
-              variant="outline"
-              size="sm"
-              className="ml-4"
-              onClick={() => refetchProfiles()}
-            >
-              Retry
-            </Button>
-          </AlertDescription>
-        </Alert>
-      </div>
-    );
+  // A failed read with nothing read before stands alone; a failed refresh
+  // shows the same error and Retry above the rows it already has (useApi
+  // keeps the last good answer).
+  const profilesErrorAlert = profilesError ? (
+    <Alert variant="destructive" data-testid="profiles-error">
+      <AlertCircle className="h-4 w-4" />
+      <AlertTitle>Error Loading Profiles</AlertTitle>
+      <AlertDescription>
+        {errorMessage(profilesError, 'Failed to load profiles')}
+        <Button
+          variant="outline"
+          size="sm"
+          className="ml-4"
+          onClick={() => refetchProfiles()}
+        >
+          Retry
+        </Button>
+      </AlertDescription>
+    </Alert>
+  ) : null;
+
+  if (profilesError && !profilesData) {
+    return <div className="container mx-auto py-6">{profilesErrorAlert}</div>;
   }
 
   return (
@@ -526,6 +538,8 @@ export default function DeviceProfilesPage() {
           </Dialog>
         </div>
       </div>
+
+      {profilesErrorAlert}
 
       {/* Statistics Cards */}
       <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">

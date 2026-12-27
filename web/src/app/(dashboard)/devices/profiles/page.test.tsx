@@ -187,6 +187,36 @@ describe('DeviceProfilesPage: loading and errors', () => {
     expect(screen.queryByText('Error Loading Profiles')).toBeNull();
   });
 
+  it('keeps the last good rows after a failed refresh, with the error and Retry above them', async () => {
+    await renderLoaded();
+    expect(screen.getByText('Edge Box')).toBeTruthy();
+    service.listProfiles.mockImplementationOnce(() => Promise.resolve({ success: false, error: { message: 'store down', status: 503 } }));
+    await act(async () => {
+      fireEvent.click(screen.getByText('Refresh'));
+    });
+    await waitFor(() => expect(screen.getByText('Error Loading Profiles')).toBeTruthy());
+    expect(screen.getByText('store down')).toBeTruthy();
+    expect(screen.getByText('Edge Box')).toBeTruthy();
+    expect(names()).toHaveLength(5);
+
+    await act(async () => {
+      fireEvent.click(screen.getByText('Retry'));
+    });
+    await waitFor(() => expect(screen.queryByText('Error Loading Profiles')).toBeNull());
+    expect(names()).toHaveLength(5);
+  });
+
+  it('keeps the last good rows after a thrown refresh (lost connection), with the error and Retry', async () => {
+    await renderLoaded();
+    service.listProfiles.mockImplementationOnce(() => Promise.reject({ message: 'connection lost' }));
+    await act(async () => {
+      fireEvent.click(screen.getByText('Refresh'));
+    });
+    await waitFor(() => expect(screen.getByText('connection lost')).toBeTruthy());
+    expect(screen.getByText('Retry')).toBeTruthy();
+    expect(names()).toHaveLength(5);
+  });
+
   it('shows the empty state and zero stats when there are no profiles', async () => {
     service.listProfiles.mockImplementation(() => Promise.resolve({ data: {} }));
     await renderLoaded();
@@ -324,6 +354,47 @@ describe('DeviceProfilesPage: row actions', () => {
     expect(service.createProfile).toHaveBeenCalledWith({ profile: { name: 'Edge Box (Copy)', model: 'RPi4', role: 'edge' } });
     expect(toast).toHaveBeenCalledWith(expect.objectContaining({ title: 'Profile created', variant: 'success' }));
     await waitFor(() => expect(service.listProfiles).toHaveBeenCalledTimes(2));
+  });
+
+  it('Duplicate carries the network settings over', async () => {
+    const networks = {
+      provisioning: { vlan: 10 },
+      trusted: { vlan: 110, static_ip: '10.0.0.7/24' },
+      quarantine: { vlan: 999 },
+    };
+    service.listProfiles.mockImplementation(() =>
+      Promise.resolve({
+        data: {
+          profiles: [
+            {
+              id: 'p-9',
+              name: 'Netted',
+              model: 'X10',
+              role: 'server',
+              networks,
+              enrollment_network: 'provisioning',
+              post_enrollment_network: 'trusted',
+              failure_network: 'quarantine',
+            },
+          ],
+        },
+      }),
+    );
+    await renderLoaded();
+    await act(async () => {
+      fireEvent.click(within(row('Netted')).getByText('Duplicate'));
+    });
+    expect(service.createProfile).toHaveBeenCalledWith({
+      profile: {
+        name: 'Netted (Copy)',
+        model: 'X10',
+        role: 'server',
+        networks,
+        enrollment_network: 'provisioning',
+        post_enrollment_network: 'trusted',
+        failure_network: 'quarantine',
+      },
+    });
   });
 
   it('toasts a failed duplicate without an unhandled rejection', async () => {
