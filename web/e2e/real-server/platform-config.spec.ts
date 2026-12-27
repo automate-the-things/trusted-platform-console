@@ -4,7 +4,7 @@ import { unwrapPayload } from './fixtures/wire';
 
 /**
  * Platform config against the real platformd (Refs #2047, epic #1665,
- * coverage-matrix slice 10 "UI PlatformDaemon").
+ * "UI PlatformDaemon").
  *
  * Nothing is mocked: each test waits for the page's own answer from the test
  * daemon and compares the page with it, so the assertions hold whatever the
