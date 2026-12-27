@@ -45,7 +45,10 @@ import {
 import { useApi, useTPM, useToast } from "@/hooks";
 import { Gated } from "@/components/features/capabilities/gated";
 import { useCapabilities } from "@/hooks/use-capabilities";
-import type { NVIndex, TPMCapability } from "trusted-platform-sdk";
+import { textToBase64 } from "@/hooks/use-tpm-ops";
+import type { ApiResponse, NVIndex, TPMCapability } from "trusted-platform-sdk";
+import { errorMessage as sdkErrorMessage } from "@/lib/backend-unavailable";
+import { base64ToHexDump, nvBase64ToUtf8 } from "@/lib/base64-text";
 import { errorMessage } from "@/utils/errors";
 
 
@@ -59,42 +62,33 @@ const formatBytes = (bytes: number): string => {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 };
 
+const HANDLE_MIN = 0x01000000;
+const HANDLE_MAX = 0x01ffffff;
+const SIZE_MIN = 1;
+const SIZE_MAX = 2048;
+
+/** The number in raw when all of it is a hex or decimal NV handle, otherwise null. */
 const parseHandle = (raw: string): number | null => {
-  const clean = raw.trim().toLowerCase();
-  if (!clean) return null;
-  const base = clean.startsWith("0x") ? 16 : 10;
-  const n = parseInt(clean.startsWith("0x") ? clean.slice(2) : clean, base);
-  return Number.isNaN(n) ? null : n;
+  const clean = raw.trim();
+  if (!/^(0x[0-9a-f]+|[0-9]+)$/i.test(clean)) return null;
+  const n = Number(clean);
+  return n >= HANDLE_MIN && n <= HANDLE_MAX ? n : null;
 };
 
-const hexBytes = (b64: string): string => {
-  if (!b64) return "";
-  try {
-    const bin = atob(b64);
-    let out = "";
-    for (let i = 0; i < bin.length; i++) {
-      out += bin.charCodeAt(i).toString(16).padStart(2, "0");
-      if ((i + 1) % 16 === 0) out += "\n";
-      else if ((i + 1) % 2 === 0) out += " ";
-    }
-    return out.trim();
-  } catch {
-    return b64;
-  }
+/** The number in raw when all of it is an index size, otherwise null. */
+const parseSize = (raw: string): number | null => {
+  const clean = raw.trim();
+  if (!/^[0-9]+$/.test(clean)) return null;
+  const n = Number(clean);
+  return n >= SIZE_MIN && n <= SIZE_MAX ? n : null;
 };
 
-const asciiOf = (b64: string): string => {
-  if (!b64) return "";
-  try {
-    const bin = atob(b64);
-    let s = "";
-    for (let i = 0; i < bin.length; i++) {
-      const c = bin.charCodeAt(i);
-      s += c >= 32 && c <= 126 ? String.fromCharCode(c) : ".";
-    }
-    return s;
-  } catch {
-    return "";
+const utf8Length = (text: string): number => new TextEncoder().encode(text).length;
+
+/** Throws the server's error for a refusal, which the SDK returns as an answer. */
+const assertAnswered = (resp: ApiResponse<unknown>): void => {
+  if (resp.success === false || resp.error !== undefined) {
+    throw new Error(sdkErrorMessage(resp.error, "The server refused the request"));
   }
 };
 
@@ -193,6 +187,7 @@ export default function TPMNVRAMPage() {
         size: readState.size,
         ...(readState.password ? { password: readState.password } : {}),
       });
+      assertAnswered(resp);
       setReadState((s) => ({ ...s, loading: false, data: resp.data?.data ?? "" }));
     } catch (e) {
       setReadState((s) => ({ ...s, loading: false, err: errorMessage(e, "Read failed") }));
@@ -205,7 +200,7 @@ export default function TPMNVRAMPage() {
   const [defineState, setDefineState] = React.useState({
     open: false,
     handleStr: "0x1500001",
-    size: 32,
+    sizeStr: "32",
     password: "",
     parentPassword: "",
     attrs: ["AUTHREAD", "AUTHWRITE"] as string[],
@@ -216,18 +211,24 @@ export default function TPMNVRAMPage() {
   const doDefine = async () => {
     const handle = parseHandle(defineState.handleStr);
     if (handle === null) {
-      setDefineState((s) => ({ ...s, err: "invalid handle (use 0x… or decimal)" }));
+      setDefineState((s) => ({ ...s, err: "Invalid handle: type 0x… or a decimal number from 0x01000000 to 0x01FFFFFF" }));
+      return;
+    }
+    const size = parseSize(defineState.sizeStr);
+    if (size === null) {
+      setDefineState((s) => ({ ...s, err: `Invalid size: type a whole number from ${SIZE_MIN} to ${SIZE_MAX}` }));
       return;
     }
     setDefineState((s) => ({ ...s, loading: true, err: null }));
     try {
-      await tpm.defineNVRAM({
+      const resp = await tpm.defineNVRAM({
         index: handle,
-        size: defineState.size,
+        size,
         attributes: defineState.attrs,
         ...(defineState.password ? { password: defineState.password } : {}),
         ...(defineState.parentPassword ? { parentPassword: defineState.parentPassword } : {}),
       });
+      assertAnswered(resp);
       toast({ title: "NV index defined", description: formatHandle(handle), variant: "success" });
       setDefineState((s) => ({ ...s, open: false, loading: false }));
       refetch();
@@ -261,22 +262,31 @@ export default function TPMNVRAMPage() {
     });
   };
 
+  const writeBytes = utf8Length(writeState.text);
+
   const doWrite = async () => {
+    // Text that does not fit is refused, never cut: a cut text would not
+    // read back as it was typed.
+    if (writeBytes > writeState.size) {
+      setWriteState((s) => ({
+        ...s,
+        err: `The text is ${writeBytes} bytes in UTF-8, and the index holds ${s.size}. Nothing was written.`,
+      }));
+      return;
+    }
     setWriteState((s) => ({ ...s, loading: true, err: null }));
     try {
       // Encode as base64 — proto bytes field; protojson decodes it
-      // server-side. Truncate to the index size if the operator
-      // pasted more bytes than the index can hold.
-      const bin = writeState.text.slice(0, writeState.size);
-      const b64 = btoa(bin);
-      await tpm.writeNVRAM({
+      // server-side.
+      const resp = await tpm.writeNVRAM({
         index: writeState.handle,
-        data: b64,
+        data: textToBase64(writeState.text),
         ...(writeState.password ? { password: writeState.password } : {}),
       });
+      assertAnswered(resp);
       toast({
         title: "NV index written",
-        description: `${bin.length} bytes → ${formatHandle(writeState.handle)}`,
+        description: `${writeBytes} bytes → ${formatHandle(writeState.handle)}`,
         variant: "success",
       });
       setWriteState((s) => ({ ...s, open: false, loading: false }));
@@ -296,7 +306,7 @@ export default function TPMNVRAMPage() {
     }
     setUndefineBusy(ix.handle);
     try {
-      await tpm.undefineNVRAM({ index: ix.handle });
+      assertAnswered(await tpm.undefineNVRAM({ index: ix.handle }));
       toast({ title: "NV index undefined", description: formatHandle(ix.handle), variant: "success" });
       refetch();
     } catch (e) {
@@ -306,10 +316,16 @@ export default function TPMNVRAMPage() {
     }
   };
 
-  const copyToClipboard = (s: string) => {
-    navigator.clipboard.writeText(s);
-    toast({ title: "Copied", variant: "success" });
+  const copyToClipboard = async (s: string) => {
+    try {
+      await navigator.clipboard.writeText(s);
+      toast({ title: "Copied", variant: "success" });
+    } catch {
+      toast({ title: "Copy failed", description: "The browser refused access to the clipboard", variant: "destructive" });
+    }
   };
+
+  const readText = nvBase64ToUtf8(readState.data ?? "");
 
   return (
     <div className="space-y-6">
@@ -527,19 +543,25 @@ export default function TPMNVRAMPage() {
                 <div>
                   <div className="flex items-center justify-between mb-1">
                     <Label className="text-xs">Hex</Label>
-                    <Button variant="ghost" size="sm" onClick={() => copyToClipboard(hexBytes(readState.data || ""))}>
+                    <Button variant="ghost" size="sm" onClick={() => copyToClipboard(base64ToHexDump(readState.data || ""))}>
                       <Copy className="h-3 w-3 mr-1" /> Copy
                     </Button>
                   </div>
                   <pre className="bg-muted p-2 rounded text-xs font-mono whitespace-pre-wrap break-all max-h-32 overflow-y-auto">
-                    {hexBytes(readState.data || "") || "(empty)"}
+                    {base64ToHexDump(readState.data || "") || "(empty)"}
                   </pre>
                 </div>
                 <div>
-                  <Label className="text-xs">ASCII</Label>
-                  <pre className="bg-muted p-2 rounded text-xs font-mono whitespace-pre-wrap break-all max-h-20 overflow-y-auto">
-                    {asciiOf(readState.data || "") || "(no printable bytes)"}
-                  </pre>
+                  <Label className="text-xs">Text (UTF-8)</Label>
+                  {readText === null ? (
+                    <p className="text-xs text-muted-foreground">
+                      These bytes are not valid UTF-8 text. The hex view shows every byte.
+                    </p>
+                  ) : (
+                    <pre className="bg-muted p-2 rounded text-xs font-mono whitespace-pre-wrap break-all max-h-20 overflow-y-auto">
+                      {readText || "(no text)"}
+                    </pre>
+                  )}
                 </div>
               </div>
             )}
@@ -567,14 +589,15 @@ export default function TPMNVRAMPage() {
             </DialogTitle>
             <DialogDescription>
               Allocates a persistent NV index. Handles must be in the
-              0x01000000–0x01FFFFFF range. Common ranges:{" "}
+              0x01000000–0x01FFFFFF range, and sizes from 1 to 2048 bytes. Common ranges:{" "}
               <code>0x1400000+</code> (TCG-reserved owner) and <code>0x1500000+</code> (vendor/tenant).
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-3">
             <div>
-              <Label>Handle (hex 0x… or decimal)</Label>
+              <Label htmlFor="nv-define-handle">Handle (hex 0x… or decimal)</Label>
               <Input
+                id="nv-define-handle"
                 value={defineState.handleStr}
                 onChange={(e) => setDefineState((s) => ({ ...s, handleStr: e.target.value }))}
                 placeholder="0x1500001"
@@ -582,13 +605,14 @@ export default function TPMNVRAMPage() {
               />
             </div>
             <div>
-              <Label>Size (bytes)</Label>
+              <Label htmlFor="nv-define-size">Size (bytes)</Label>
               <Input
+                id="nv-define-size"
                 type="number"
-                min={1}
-                max={2048}
-                value={defineState.size}
-                onChange={(e) => setDefineState((s) => ({ ...s, size: parseInt(e.target.value, 10) || 0 }))}
+                min={SIZE_MIN}
+                max={SIZE_MAX}
+                value={defineState.sizeStr}
+                onChange={(e) => setDefineState((s) => ({ ...s, sizeStr: e.target.value }))}
               />
             </div>
             <div>
@@ -666,13 +690,14 @@ export default function TPMNVRAMPage() {
               Write NV Index {formatHandle(writeState.handle)}
             </DialogTitle>
             <DialogDescription>
-              Up to {writeState.size} bytes will be written. Excess input is truncated.
+              The index holds {writeState.size} bytes. Larger text is refused, not cut.
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-3">
             <div>
-              <Label>Data (UTF-8 text)</Label>
+              <Label htmlFor="nv-write-text">Data (UTF-8 text)</Label>
               <Textarea
+                id="nv-write-text"
                 rows={5}
                 value={writeState.text}
                 onChange={(e) => setWriteState((s) => ({ ...s, text: e.target.value }))}
@@ -680,7 +705,7 @@ export default function TPMNVRAMPage() {
                 placeholder="payload bytes…"
               />
               <p className="text-xs text-muted-foreground mt-1">
-                {writeState.text.length} / {writeState.size} bytes
+                {writeBytes} / {writeState.size} bytes
               </p>
             </div>
             <div>
