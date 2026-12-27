@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { ok, refused, stubControlPlane, withControlPlane, type Answer } from '@/test/control-plane-fetch';
@@ -23,11 +23,12 @@ const SUBMIT = 'Create Profile and Provision Device';
 const READ_OP = 'GET /api/v1/provisioning/sessions/{sessionID}';
 const FULFIL_OP = 'POST /api/v1/provisioning/sessions/{sessionID}/fulfill';
 const NOT_CONFIGURED = 'not-configured: provisioning';
+const TEMPLATES_OP = 'GET /api/v1/device/templates';
 
 // The capabilities answer over the two ops this page uses; an op in `off` is
 // offered disabled, with the reason a server gives for an unconfigured service.
 function caps(off: string[] = []): Answer {
-  const capabilities = [READ_OP, FULFIL_OP].map((op) =>
+  const capabilities = [READ_OP, FULFIL_OP, TEMPLATES_OP].map((op) =>
     off.includes(op) ? { op, kind: 'route', enabled: false, reason: NOT_CONFIGURED } : { op, kind: 'route', enabled: true }
   );
   return ok({ capabilities, total: capabilities.length, enabled: capabilities.filter((c) => c.enabled).length });
@@ -189,5 +190,163 @@ describe('SessionDetailClient', () => {
     const notice = await screen.findByTestId('session-not-enabled');
     expect(notice.textContent).toContain(NOT_CONFIGURED);
     expect(sent.some((r) => r.path === '/api/v1/provisioning/sessions/sess-1')).toBe(false);
+  });
+});
+
+// #14: the session page tells a failed read from an empty or missing answer,
+// follows a changed session, and never creates a second profile on a retry.
+describe('SessionDetailClient reads and retries', () => {
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  const count = (sent: { method: string; path: string }[], method: string, path: string) =>
+    sent.filter((r) => r.method === method && r.path === path).length;
+
+  it('says "Session Not Found" for a missing session', async () => {
+    stubControlPlane({ ...baseRoutes(), [SESSION_PATH]: refused(404, 'session sess-1 not found') });
+    render(withControlPlane(<SessionDetailClient />));
+
+    expect(await screen.findByText('Session Not Found')).toBeDefined();
+    expect(screen.queryByTestId('session-error')).toBeNull();
+  });
+
+  it('shows a refused read with its message and Retry, not "Session Not Found"', async () => {
+    const sent = stubControlPlane({ ...baseRoutes(), [SESSION_PATH]: refused(403, 'role viewer may not read sessions') });
+    render(withControlPlane(<SessionDetailClient />));
+
+    const failure = await screen.findByTestId('session-error');
+    expect(screen.getByTestId('session-error-message').textContent).toBe('role viewer may not read sessions');
+    expect(screen.queryByText('Session Not Found')).toBeNull();
+
+    const reads = count(sent, 'GET', '/api/v1/provisioning/sessions/sess-1');
+    await act(async () => {
+      fireEvent.click(within(failure).getByRole('button', { name: /Retry/ }));
+    });
+    await waitFor(() => expect(count(sent, 'GET', '/api/v1/provisioning/sessions/sess-1')).toBe(reads + 1));
+  });
+
+  it('shows a lost connection with Retry, not "Session Not Found"', async () => {
+    stubControlPlane(baseRoutes());
+    const answer = globalThis.fetch;
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(input instanceof Request ? input.url : String(input));
+      if (url.pathname === '/api/v1/provisioning/sessions/sess-1') throw new TypeError('connection lost');
+      return answer(input, init);
+    });
+    render(withControlPlane(<SessionDetailClient />));
+
+    const failure = await screen.findByTestId('session-error');
+    expect(within(failure).getByRole('button', { name: /Retry/ })).toBeDefined();
+    expect(screen.queryByText('Session Not Found')).toBeNull();
+  });
+
+  it('shows a failed template read with Retry, never "Create a template first"', async () => {
+    const sent = stubControlPlane({ ...baseRoutes(), [TEMPLATES_OP]: refused(403, 'role viewer may not list templates') });
+    await renderPage();
+
+    const failure = await screen.findByTestId('session-templates-error');
+    expect(failure.textContent).toContain('role viewer may not list templates');
+    expect(screen.queryByText(/Create a template first/)).toBeNull();
+
+    const reads = count(sent, 'GET', '/api/v1/device/templates');
+    await act(async () => {
+      fireEvent.click(within(failure).getByRole('button', { name: /Retry/ }));
+    });
+    await waitFor(() => expect(count(sent, 'GET', '/api/v1/device/templates')).toBe(reads + 1));
+  });
+
+  it('says why templates are not offered and sends no template read', async () => {
+    const sent = stubControlPlane({ ...baseRoutes(), 'GET /api/v1/capabilities': caps([TEMPLATES_OP]) });
+    await renderPage();
+
+    const notice = await screen.findByTestId('session-templates-not-enabled');
+    expect(notice.textContent).toContain(NOT_CONFIGURED);
+    expect(screen.queryByText(/Create a template first/)).toBeNull();
+    expect(count(sent, 'GET', '/api/v1/device/templates')).toBe(0);
+  });
+
+  it('re-reads the session every 10 seconds, keeps typed input, and stops when the page closes', async () => {
+    const setIntervalSpy = vi.spyOn(globalThis, 'setInterval');
+    const clearIntervalSpy = vi.spyOn(globalThis, 'clearInterval');
+    const routes = baseRoutes();
+    stubControlPlane(routes);
+    const { unmount } = render(withControlPlane(<SessionDetailClient />));
+    await screen.findByRole('heading', { level: 1, name: 'Provisioning Session' });
+
+    const ekInput = document.getElementById('t-ekserial') as HTMLInputElement;
+    fireEvent.change(ekInput, { target: { value: 'typed-serial' } });
+
+    const pollIndex = setIntervalSpy.mock.calls.findIndex((call) => call[1] === 10_000);
+    expect(pollIndex).toBeGreaterThanOrEqual(0);
+    routes[SESSION_PATH] = ok({
+      id: 'sess-1',
+      ek_serial: 'EK-0007',
+      mac_address: 'aa:bb:cc:dd:ee:08',
+      fulfilled: false,
+      created_at: '2026-11-20T00:00:00Z',
+      expires_at: '2999-01-01T00:00:00Z',
+    });
+    await act(async () => {
+      (setIntervalSpy.mock.calls[pollIndex][0] as () => void)();
+    });
+
+    expect(await screen.findByText('aa:bb:cc:dd:ee:08')).toBeDefined();
+    expect((document.getElementById('t-ekserial') as HTMLInputElement).value).toBe('typed-serial');
+
+    const pollId = setIntervalSpy.mock.results[pollIndex].value;
+    unmount();
+    expect(clearIntervalSpy).toHaveBeenCalledWith(pollId);
+  });
+
+  it('retries a refused completion with the profile already created, not a second one', async () => {
+    const routes: Record<string, Answer> = {
+      ...baseRoutes(),
+      [PROFILES_PATH]: ok({ status: 'active', profile: { id: '42', name: 'rack-07' } }),
+      [FULFIL_PATH]: refused(409, 'configdelivery: store busy'),
+    };
+    const sent = stubControlPlane(routes);
+    await renderPage();
+
+    await submitCustomProfile();
+    await screen.findByText(
+      'Error creating profile: Profile 42 was created, but the session was not fulfilled: configdelivery: store busy'
+    );
+
+    routes[FULFIL_PATH] = ok({ status: 'fulfilled' });
+    routes[SESSION_PATH] = storedSession(true);
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: SUBMIT }));
+    });
+
+    expect(await screen.findByRole('heading', { name: 'Device Provisioned' })).toBeDefined();
+    expect(count(sent, 'POST', '/api/v1/device/profiles')).toBe(1);
+    expect(count(sent, 'POST', '/api/v1/provisioning/sessions/sess-1/fulfill')).toBe(2);
+    const fulfils = sent.filter((r) => r.path === '/api/v1/provisioning/sessions/sess-1/fulfill');
+    expect(fulfils.every((r) => (r.body as { profile_id?: string }).profile_id === '42')).toBe(true);
+  });
+
+  it('keeps "Device Provisioned" when the read after provisioning fails', async () => {
+    const routes: Record<string, Answer> = {
+      ...baseRoutes(),
+      [PROFILES_PATH]: ok({ status: 'active', profile: { id: '42', name: 'rack-07' } }),
+      [FULFIL_PATH]: ok({ status: 'fulfilled' }),
+    };
+    const sent = stubControlPlane(routes);
+    await renderPage();
+    const reads = count(sent, 'GET', '/api/v1/provisioning/sessions/sess-1');
+
+    routes[SESSION_PATH] = refused(403, 'role viewer may not read sessions');
+    await submitCustomProfile();
+
+    await waitFor(() => expect(count(sent, 'GET', '/api/v1/provisioning/sessions/sess-1')).toBeGreaterThan(reads));
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    });
+    expect(screen.getByRole('heading', { name: 'Device Provisioned' })).toBeDefined();
+    expect(screen.queryByText('Session Not Found')).toBeNull();
+    expect(screen.queryByTestId('session-error')).toBeNull();
   });
 });
