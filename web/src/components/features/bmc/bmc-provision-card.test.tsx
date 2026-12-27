@@ -4,6 +4,39 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ok, refused, stubControlPlane, withControlPlane, type Answer, type SentRequest } from '@/test/control-plane-fetch';
 import { BMCProvisionCard } from './bmc-provision-card';
 
+// thrown.read makes the status read reject and thrown.provision the
+// Provision call, as a call that throws does; the SDK itself answers a
+// dropped connection with success=false. While held.on is set a status read
+// waits until held.release() is called. The ops object stays the same
+// between renders, as the real hook's does.
+const thrown = vi.hoisted(() => ({ read: false, provision: false }));
+const held = vi.hoisted(() => ({ on: false, release: () => {} }));
+vi.mock('@/hooks/use-bmc-status', async (importOriginal) => {
+  const real = await importOriginal<typeof import('@/hooks/use-bmc-status')>();
+  const wrapped = new WeakMap<object, ReturnType<typeof real.useBMCStatus>>();
+  return {
+    ...real,
+    useBMCStatus: (profileID: string) => {
+      const ops = real.useBMCStatus(profileID);
+      if (!wrapped.has(ops)) {
+        wrapped.set(ops, {
+          ...ops,
+          getProvisionStatus: () => {
+            if (thrown.read) return Promise.reject(new TypeError('Failed to fetch'));
+            if (!held.on) return ops.getProvisionStatus();
+            return new Promise<void>((resolve) => {
+              held.release = resolve;
+            }).then(() => ops.getProvisionStatus());
+          },
+          provision: (isoURL) =>
+            thrown.provision ? Promise.reject(new TypeError('Failed to fetch')) : ops.provision(isoURL),
+        });
+      }
+      return wrapped.get(ops)!;
+    },
+  };
+});
+
 // #2039: the BMC provision card reads ProvisionStatus through useBMCStatus on
 // the real SDK client and runs Provision only after a confirm dialog, because
 // Provision reboots the host into the installer; refusals reach the operator
@@ -15,14 +48,20 @@ const PROVISION_PATH = 'POST /api/v1/bmc/42/provision';
 // The server's op for Provision (pkg/webservice/v1/bmc/routes.go).
 const PROVISION_OP = 'POST /api/v1/bmc/{profileID:[0-9]+}/provision';
 
-// The server's capabilities listing: the provision op enabled unless off.
+// The server's op for the status read; the card reads it only when offered
+// (the gate itself is bmc-cards.capability-gate.test.tsx).
+const STATUS_OP = 'GET /api/v1/bmc/{profileID:[0-9]+}/provision';
+
+// The server's capabilities listing: the status read enabled, the provision
+// op enabled unless off.
 function caps(off: boolean): Answer {
   const capabilities = [
+    { op: STATUS_OP, kind: 'route', enabled: true },
     off
       ? { op: PROVISION_OP, kind: 'route', enabled: false, reason: 'scope bmc:admin required' }
       : { op: PROVISION_OP, kind: 'route', enabled: true },
   ];
-  return ok({ capabilities, total: 1, enabled: off ? 0 : 1 });
+  return ok({ capabilities, total: 2, enabled: off ? 1 : 2 });
 }
 
 const fixture = {
@@ -44,7 +83,7 @@ function renderCard(routes: Record<string, Answer>, off = false) {
 }
 
 async function statusText(text: string): Promise<HTMLElement> {
-  const status = screen.getByTestId('bmc-provision-status');
+  const status = await screen.findByTestId('bmc-provision-status');
   await waitFor(() => expect(status.textContent).toContain(text));
   await waitFor(() => expect(provisionButton().getAttribute('data-capability-enabled')).toBe('true'));
   return status;
@@ -76,6 +115,10 @@ describe('BMCProvisionCard', () => {
   afterEach(() => {
     cleanup();
     vi.unstubAllGlobals();
+    thrown.read = false;
+    thrown.provision = false;
+    held.on = false;
+    held.release = () => {};
   });
 
   it('gates Provision on the server provision op', async () => {
@@ -184,5 +227,58 @@ describe('BMCProvisionCard', () => {
 
     const toast = await screen.findByText('Provision refused: baremetal: profile 42 has no BMC configuration');
     expect(toast.getAttribute('data-variant')).toBe('destructive');
+  });
+
+  it('says the status could not be read when the read fails other than not found', async () => {
+    renderCard({ [STATUS_PATH]: refused(403, 'baremetal: scope bmc:read required') });
+
+    const status = await statusText('Provision status could not be read: baremetal: scope bmc:read required');
+    expect(status.textContent).not.toContain('No provision');
+  });
+
+  it('shows a status read that throws and reads again on Refresh', async () => {
+    thrown.read = true;
+    renderCard({ [STATUS_PATH]: ok(fixture) });
+
+    const status = await statusText('Provision status could not be read: Failed to fetch');
+    expect(status.textContent).not.toContain('No provision');
+
+    thrown.read = false;
+    await click('Refresh');
+    await statusText('In progress');
+  });
+
+  it('shows a Provision call that throws and enables Provision again', async () => {
+    renderCard({});
+    await statusText('No provision');
+
+    thrown.provision = true;
+    await confirmProvision();
+
+    const toast = await screen.findByText('Provision failed: Failed to fetch');
+    expect(toast.getAttribute('data-variant')).toBe('destructive');
+    await waitFor(() => expect(provisionButton().disabled).toBe(false));
+  });
+
+  it('keeps the Provision reply when an older status read answers after it', async () => {
+    renderCard({ [PROVISION_PATH]: ok({ ...fixture, status: 'pending' }) });
+    await statusText('No provision');
+
+    // A Refresh read is in flight when Provision answers.
+    held.on = true;
+    await click('Refresh');
+    await confirmProvision();
+    const status = await statusText('In progress');
+
+    // The older read answers "no provision" last and must not replace it.
+    await act(async () => {
+      held.release();
+    });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    expect(status.textContent).toContain('In progress');
+    expect(status.textContent).toContain('pending');
+    expect(provisionButton().disabled).toBe(true);
   });
 });

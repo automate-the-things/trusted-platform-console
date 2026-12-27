@@ -7,10 +7,16 @@
  * through useBMCStatus on mount and on Refresh, and runs Provision
  * (`POST /bmc/{profileID}/provision`, an optional ISO URL). Provision reboots
  * the host into the installer, so the card asks in a dialog first. Refusals
- * from the control plane are shown verbatim.
+ * from the control plane are shown verbatim, and so is a call that throws.
+ *
+ * "No provision" is shown only when the status read answers not found; any
+ * other failed read says the status could not be read, with the reason. When
+ * the server does not offer the status read the card shows its reason and
+ * sends nothing. A status read that answers after a Provision reply does not
+ * replace that reply.
  */
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Gated } from '@/components/features/capabilities/gated';
@@ -27,63 +33,96 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { useToast } from '@/hooks';
 import { isProvisionDone, useBMCStatus, type BMCProvisionResult } from '@/hooks/use-bmc-status';
+import { useCapabilities } from '@/hooks/use-capabilities';
+import { NotEnabled } from '@/components/features/capabilities/not-enabled';
+import { errorMessage } from '@/lib/backend-unavailable';
+import { isNotFound } from '@/lib/not-found';
+import { settled } from '@/lib/settled';
 
 // The server's op for Provision (pkg/webservice/v1/bmc/routes.go).
 const BMC_PROVISION_OP = 'POST /api/v1/bmc/{profileID:[0-9]+}/provision';
+const BMC_PROVISION_STATUS_OP = 'GET /api/v1/bmc/{profileID:[0-9]+}/provision';
 
 export interface BMCProvisionCardProps {
   profileID: string;
 }
 
 export function BMCProvisionCard({ profileID }: BMCProvisionCardProps) {
+  const { loading, capability } = useCapabilities();
+  const cap = capability(BMC_PROVISION_STATUS_OP);
+  if (loading) return null;
+  if (!cap.enabled) {
+    return <NotEnabled testId="bmc-provision-not-enabled" title="BMC provisioning" reason={cap.reason} />;
+  }
+  return <BMCProvisionCardBody profileID={profileID} />;
+}
+
+// What the status line shows when there is no provision to show.
+type StatusNote = { kind: 'none' | 'unreadable'; message: string };
+
+function BMCProvisionCardBody({ profileID }: BMCProvisionCardProps) {
   const { getProvisionStatus, provision } = useBMCStatus(profileID);
   const { toast } = useToast();
   const [result, setResult] = useState<BMCProvisionResult | null>(null);
-  const [statusNote, setStatusNote] = useState<string | null>(null);
+  const [statusNote, setStatusNote] = useState<StatusNote | null>(null);
   const [isoURL, setISOURL] = useState('');
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [busy, setBusy] = useState(false);
+  // Each status read and each Provision reply takes the next generation; an
+  // answer for an older generation is dropped, so a status read sent before
+  // Provision cannot replace its reply.
+  const generation = useRef(0);
 
-  const show = useCallback((res: Awaited<ReturnType<typeof getProvisionStatus>>) => {
-    if (res.success && res.data) {
-      setResult(res.data);
-      setStatusNote(null);
-    } else {
-      setResult(null);
-      setStatusNote(res.error?.message ?? 'request failed');
-    }
-  }, []);
+  // Reads the status; the state is set once the answer is in, and only when
+  // no newer read or Provision reply came first.
+  const reload = useCallback(() => {
+    generation.current += 1;
+    const mine = generation.current;
+    return settled(getProvisionStatus()).then((res) => {
+      if (generation.current !== mine) return;
+      if (res.success && res.data) {
+        setResult(res.data);
+        setStatusNote(null);
+      } else {
+        setResult(null);
+        setStatusNote({
+          kind: isNotFound(res.error) ? 'none' : 'unreadable',
+          message: res.error?.message ?? 'request failed',
+        });
+      }
+    });
+  }, [getProvisionStatus]);
 
-  const reload = useCallback(async () => {
-    show(await getProvisionStatus());
-  }, [getProvisionStatus, show]);
-
-  // The state is set once the status is in, not in the effect body.
   useEffect(() => {
-    void getProvisionStatus().then(show);
-  }, [getProvisionStatus, show]);
-
-  const running = result !== null && !isProvisionDone(result.status);
-  const iso = isoURL.trim();
+    void reload();
+  }, [reload]);
 
   const confirm = async () => {
     setBusy(true);
     setConfirmOpen(false);
-    const res = await provision(isoURL);
-    if (res.success && res.data) {
-      setResult(res.data);
-      setStatusNote(null);
-      toast({ title: 'Provision started', description: res.data.provision_id, variant: 'success' });
-    } else {
-      toast({
-        title: 'Provision refused',
-        description: res.error?.message ?? 'request failed',
-        variant: 'destructive',
-      });
+    try {
+      const res = await provision(isoURL);
+      if (res.success && res.data) {
+        generation.current += 1;
+        setResult(res.data);
+        setStatusNote(null);
+        toast({ title: 'Provision started', description: res.data.provision_id, variant: 'success' });
+      } else {
+        toast({
+          title: 'Provision refused',
+          description: res.error?.message ?? 'request failed',
+          variant: 'destructive',
+        });
+      }
+    } catch (err) {
+      toast({ title: 'Provision failed', description: errorMessage(err, 'request failed'), variant: 'destructive' });
+    } finally {
+      setBusy(false);
     }
-    setBusy(false);
   };
 
+  const running = result !== null && !isProvisionDone(result.status);
+  const iso = isoURL.trim();
   return (
     <Card>
       <CardHeader>
@@ -101,8 +140,12 @@ export function BMCProvisionCard({ profileID }: BMCProvisionCardProps) {
               {result.message && <p>{result.message}</p>}
               <p>Provision {result.provision_id}</p>
             </>
+          ) : statusNote?.kind === 'none' ? (
+            <p>No provision: {statusNote.message}</p>
           ) : statusNote !== null ? (
-            <p>No provision: {statusNote}</p>
+            <p role="alert" className="text-destructive">
+              Provision status could not be read: {statusNote.message}
+            </p>
           ) : null}
         </div>
         <div className="space-y-2">

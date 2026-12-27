@@ -1,4 +1,4 @@
-// #2033 slice 3: the BMC sensors and web-cert cards read their own op before
+// #2033 slice 3: the BMC sensors, web-cert and provision cards read their own op before
 // they request: with it off the card shows the server reason and sends
 // nothing. (The system card renders only while the page's system-info gate
 // is on, page.capability-gate.test.tsx.)
@@ -11,11 +11,13 @@ vi.mock('@/hooks/use-capabilities', () => ({
 }));
 
 import { stubControlPlane, withControlPlane } from '@/test/control-plane-fetch';
+import { BMCProvisionCard } from './bmc-provision-card';
 import { BMCSensorsCard } from './bmc-sensors-card';
 import { BMCWebCertCard } from './bmc-web-cert-card';
 
 const sensorsOp = 'GET /api/v1/bmc/{profileID:[0-9]+}/sensors';
 const certOp = 'GET /api/v1/bmc/{profileID:[0-9]+}/cert';
+const provisionStatusOp = 'GET /api/v1/bmc/{profileID:[0-9]+}/provision';
 const reason = 'not-configured: bmc';
 
 function offOnly(off: string) {
@@ -27,6 +29,12 @@ function offOnly(off: string) {
 const cards = [
   { name: 'sensors', op: sensorsOp, testId: 'bmc-sensors-not-enabled', el: () => <BMCSensorsCard profileID="3" /> },
   { name: 'web cert', op: certOp, testId: 'bmc-web-cert-not-enabled', el: () => <BMCWebCertCard profileID="3" /> },
+  {
+    name: 'provision',
+    op: provisionStatusOp,
+    testId: 'bmc-provision-not-enabled',
+    el: () => <BMCProvisionCard profileID="3" />,
+  },
 ];
 
 describe('BMC cards capability gate', () => {
