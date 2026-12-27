@@ -1,5 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { useEffect } from "react";
 import { PlatformClient, PlatformProvider } from "trusted-platform-sdk";
 
 import { ToastProbe } from "@/test/control-plane-fetch";
@@ -88,7 +89,9 @@ let dismissToasts: (() => void) | undefined;
 
 function ToastDismiss() {
   const { dismiss, toasts } = useToast();
-  dismissToasts = () => toasts.forEach((t) => dismiss(t.id));
+  useEffect(() => {
+    dismissToasts = () => toasts.forEach((t) => dismiss(t.id));
+  });
   return null;
 }
 
