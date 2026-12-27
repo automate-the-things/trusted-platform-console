@@ -44,6 +44,14 @@ interface VLANDisplay {
 }
 
 /** VLANs of the first bridge, through useSDN. Create VLAN and the dialog's Create are gated on the server's POST /api/v1/sdn/bridges/{bridge_id}/vlans capability (#2033). */
+// The SDK resolves a failed request with success: false rather than
+// rejecting, so a refused delete must be raised here, not counted as deleted.
+function requireDeleted(res: { success?: boolean; error?: { message?: string } } | undefined): void {
+  if (res && res.success === false) {
+    throw new Error(res.error?.message || 'VLAN delete failed');
+  }
+}
+
 export default function VLANsPage() {
   const { toast } = useToast();
   const sdn = useSDN();
@@ -373,30 +381,53 @@ export default function VLANsPage() {
   const handleBulkDelete = async (selectedVlans: VLANDisplay[]) => {
     if (!selectedBridgeId) return;
     const deletable = selectedVlans.filter((v) => v.vlanId !== 1);
-    if (deletable.length < selectedVlans.length) {
+    const excluded = deletable.length < selectedVlans.length;
+    if (deletable.length === 0) {
+      // Only the default VLAN was selected: there is nothing to ask about.
+      toast({
+        title: 'Partial Delete',
+        description: 'Default VLAN was excluded from deletion',
+      });
+      return;
+    }
+    if (
+      !window.confirm(
+        `Are you sure you want to delete ${deletable.length} VLAN(s)?` +
+          (excluded ? ' The default VLAN is excluded.' : '')
+      )
+    ) {
+      return;
+    }
+    if (excluded) {
       toast({
         title: 'Partial Delete',
         description: 'Default VLAN was excluded from deletion',
       });
     }
-    if (deletable.length === 0) return;
 
-    try {
-      await Promise.all(
-        deletable.map((v) => sdn.deleteVLAN(selectedBridgeId, v.vlanId))
-      );
+    // Every delete is settled before the list is read again: one refused
+    // delete must neither hide the others' outcome nor leave the table
+    // showing rows the server no longer has.
+    const results = await Promise.allSettled(
+      deletable.map(async (v) => requireDeleted(await sdn.deleteVLAN(selectedBridgeId, v.vlanId)))
+    );
+    const failures = results.filter((r): r is PromiseRejectedResult => r.status === 'rejected');
+    if (failures.length === 0) {
       toast({
         title: 'VLANs Deleted',
         description: `${deletable.length} VLANs have been deleted`,
       });
-      refetchVlans();
-    } catch (err) {
+    } else {
+      const reason = failures[0].reason;
       toast({
         title: 'Error deleting VLANs',
-        description: err instanceof Error ? err.message : 'Unknown error',
+        description: `${failures.length} of ${deletable.length} VLANs were not deleted: ${
+          reason instanceof Error ? reason.message : 'Unknown error'
+        }`,
         variant: 'destructive',
       });
     }
+    refetchVlans();
   };
 
   const handleBulkSuspend = (selectedVlans: VLANDisplay[]) => {

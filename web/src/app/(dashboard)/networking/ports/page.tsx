@@ -72,6 +72,14 @@ function formatBytes(bytes: number): string {
   return parseFloat((bytes / Math.pow(k, i)).toFixed(2)) + ' ' + sizes[i];
 }
 
+// The SDK resolves a failed request with success: false rather than
+// rejecting, so a refused delete must be raised here, not counted as deleted.
+function requireDeleted(res: { success?: boolean; error?: { message?: string } } | undefined): void {
+  if (res && res.success === false) {
+    throw new Error(res.error?.message || 'port delete failed');
+  }
+}
+
 export default function SDNPortsPage() {
   const { toast } = useToast();
   const sdn = useSDN();
@@ -432,22 +440,32 @@ export default function SDNPortsPage() {
 
   const handleBulkDelete = async (selectedPorts: SDNPort[]) => {
     if (!selectedBridgeId) return;
-    try {
-      await Promise.all(
-        selectedPorts.map((p) => sdn.deletePort(selectedBridgeId, p.id))
-      );
+    if (!window.confirm(`Are you sure you want to delete ${selectedPorts.length} port(s)?`)) {
+      return;
+    }
+    // Every delete is settled before the list is read again: one refused
+    // delete must neither hide the others' outcome nor leave the table
+    // showing rows the server no longer has.
+    const results = await Promise.allSettled(
+      selectedPorts.map(async (p) => requireDeleted(await sdn.deletePort(selectedBridgeId, p.id)))
+    );
+    const failures = results.filter((r): r is PromiseRejectedResult => r.status === 'rejected');
+    if (failures.length === 0) {
       toast({
         title: 'Ports Deleted',
         description: `${selectedPorts.length} ports have been deleted`,
       });
-      refetchPorts();
-    } catch (err) {
+    } else {
+      const reason = failures[0].reason;
       toast({
         title: 'Error deleting ports',
-        description: err instanceof Error ? err.message : 'Unknown error',
+        description: `${failures.length} of ${selectedPorts.length} ports were not deleted: ${
+          reason instanceof Error ? reason.message : 'Unknown error'
+        }`,
         variant: 'destructive',
       });
     }
+    refetchPorts();
   };
 
   if (!capsLoading && !canRead) {

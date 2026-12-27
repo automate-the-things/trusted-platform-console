@@ -86,6 +86,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  vi.restoreAllMocks();
 });
 
 describe("VLANsPage", () => {
@@ -145,5 +146,69 @@ describe("VLANsPage", () => {
     fireEvent.click(create);
     await screen.findByLabelText("VLAN ID *");
     expect(screen.getByRole("button", { name: "Create" }).getAttribute("data-capability-op")).toBe(CREATE_OP);
+  });
+
+  describe("bulk delete", () => {
+    const vlans = [
+      { id: "v1", config: { vlanId: 1, name: "default", bridgeId: "br-int", ports: [] } },
+      { id: "v100", config: { vlanId: 100, name: "prod-data", bridgeId: "br-int", ports: [] } },
+      { id: "v200", config: { vlanId: 200, name: "lab", bridgeId: "br-int", ports: [] } },
+    ];
+
+    it("asks first and sends nothing when cancelled", async () => {
+      const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+      withVLANs(vlans);
+      render(<VLANsPage />);
+      await screen.findByText("prod-data");
+      const reads = sdn.listVLANs.mock.calls.length;
+
+      fireEvent.click(screen.getByText("bulk-Delete"));
+
+      expect(confirm).toHaveBeenCalledWith(
+        "Are you sure you want to delete 2 VLAN(s)? The default VLAN is excluded.",
+      );
+      expect(sdn.deleteVLAN).not.toHaveBeenCalled();
+      expect(toast).not.toHaveBeenCalled();
+      expect(sdn.listVLANs.mock.calls.length).toBe(reads);
+    });
+
+    it("deletes each selected VLAN but the default once confirmed", async () => {
+      vi.spyOn(window, "confirm").mockReturnValue(true);
+      withVLANs(vlans);
+      sdn.deleteVLAN.mockResolvedValue({});
+      render(<VLANsPage />);
+      await screen.findByText("prod-data");
+
+      fireEvent.click(screen.getByText("bulk-Delete"));
+      await waitFor(() =>
+        expect(toast).toHaveBeenCalledWith({ title: "VLANs Deleted", description: "2 VLANs have been deleted" }),
+      );
+      expect(sdn.deleteVLAN.mock.calls).toEqual([
+        ["br-int", 100],
+        ["br-int", 200],
+      ]);
+    });
+
+    it("reports a VLAN the server refused and reads the list again", async () => {
+      vi.spyOn(window, "confirm").mockReturnValue(true);
+      withVLANs(vlans);
+      sdn.deleteVLAN.mockImplementation(async (_bridge: string, id: number) =>
+        id === 100 ? {} : { success: false, error: { message: "VLAN in use" } },
+      );
+      render(<VLANsPage />);
+      await screen.findByText("prod-data");
+      const reads = sdn.listVLANs.mock.calls.length;
+
+      fireEvent.click(screen.getByText("bulk-Delete"));
+      await waitFor(() =>
+        expect(toast).toHaveBeenCalledWith({
+          title: "Error deleting VLANs",
+          description: "1 of 2 VLANs were not deleted: VLAN in use",
+          variant: "destructive",
+        }),
+      );
+      expect(toast).not.toHaveBeenCalledWith(expect.objectContaining({ title: "VLANs Deleted" }));
+      await waitFor(() => expect(sdn.listVLANs.mock.calls.length).toBeGreaterThan(reads));
+    });
   });
 });
