@@ -30,6 +30,15 @@ const userToken = jwtFor({
   exp: Math.floor(Date.now() / 1000) + 3600,
 });
 
+const ownerToken = jwtFor({
+  sub: "user-1",
+  email: "owner@example.com",
+  tenant_id: "tenant-9",
+  is_tenant_owner: true,
+  roles: [],
+  exp: Math.floor(Date.now() / 1000) + 3600,
+});
+
 const factor: AuthFactor = {
   id: "factor-1",
   user_id: "user-1",
@@ -133,6 +142,53 @@ describe("AccountSecurityPage factor loading", () => {
     expect(await screen.findByText("Desk YubiKey")).toBeTruthy();
     expect(screen.queryByText("Failed to load factors")).toBeNull();
     expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("says the two-factor policy cannot be read instead of showing it off", async () => {
+    document.cookie = `jwt=${ownerToken}; path=/`;
+    fetchMock.mockResolvedValue(jsonResponse(200, { factors: [factor], total: 1 }));
+
+    renderPage();
+
+    expect(await screen.findByText("Desk YubiKey")).toBeTruthy();
+    expect(screen.getByTestId("mfa-policy-state").textContent).toMatch(
+      /current setting cannot be read/
+    );
+    expect(screen.queryByRole("switch")).toBeNull();
+    const require = screen.getByRole("button", { name: "Require 2 or more factors" });
+    const single = screen.getByRole("button", { name: "Allow a single factor" });
+    for (const choice of [require, single]) {
+      expect((choice as HTMLButtonElement).disabled).toBe(false);
+      expect(choice.getAttribute("aria-pressed")).toBe("false");
+    }
+  });
+
+  it("sets the two-factor policy and then shows what was set", async () => {
+    document.cookie = `jwt=${ownerToken}; path=/`;
+    fetchMock.mockImplementation(async (_input, init) =>
+      init?.method === "PUT"
+        ? jsonResponse(200, {})
+        : jsonResponse(200, { factors: [factor], total: 1 })
+    );
+
+    renderPage();
+    expect(await screen.findByText("Desk YubiKey")).toBeTruthy();
+
+    await act(async () =>
+      screen.getByRole("button", { name: "Require 2 or more factors" }).click()
+    );
+
+    await waitFor(() =>
+      expect(screen.getByTestId("mfa-policy-state").textContent).toMatch(
+        /must present 2 or more factors/
+      )
+    );
+    const put = fetchMock.mock.calls.find(([, init]) => init?.method === "PUT");
+    expect(String(put?.[0])).toMatch(/\/api\/v1\/tenants\/tenant-9\/security\/mfa-policy$/);
+    expect(JSON.parse(String(put?.[1]?.body))).toEqual({ require_factor_count: 2 });
+    expect(
+      screen.getByRole("button", { name: "Require 2 or more factors" }).getAttribute("aria-pressed")
+    ).toBe("true");
   });
 
   it("disables Add factor when the server does not offer it", async () => {

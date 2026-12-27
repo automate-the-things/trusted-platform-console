@@ -4,7 +4,8 @@
  * Account → Security page (/account/security)
  *
  * Displays the user's registered auth factors (mTLS, FIDO2, PIV) grouped by type.
- * Tenant admins can toggle the "Require N factors" policy.
+ * Tenant admins can set the "Require N factors" policy; its current value
+ * cannot be read, so the page says so instead of showing a guess.
  */
 
 import { useState } from "react";
@@ -17,8 +18,6 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
-import { Switch } from "@/components/ui/switch";
-import { Label } from "@/components/ui/label";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { useApi, useToast } from "@/hooks";
 import { useAuth } from "@/contexts/AuthContext";
@@ -37,8 +36,11 @@ export default function AccountSecurityPage() {
   const [wizardOpen, setWizardOpen] = useState(false);
   const [rotateTarget, setRotateTarget] = useState<AuthFactor | null>(null);
 
-  // MFA policy state (tenant admin only)
-  const [requireMFA, setRequireMFA] = useState(false);
+  // MFA policy state (tenant admin only). Nothing the console can call reads
+  // the tenant's current policy (the server offers only the PUT), so the page
+  // starts not knowing it: null is "not read", and only a change made here
+  // sets it. Showing "off" before then would state a value nobody read.
+  const [requireMFA, setRequireMFA] = useState<boolean | null>(null);
   const [mfaPolicyBusy, setMFAPolicyBusy] = useState(false);
 
   const isTenantAdmin = user?.isTenantOwner ?? false;
@@ -118,7 +120,7 @@ export default function AccountSecurityPage() {
     });
   }
 
-  async function handleMFAPolicyToggle(checked: boolean) {
+  async function handleMFAPolicyChange(checked: boolean) {
     if (!user?.tenantId) return;
     setMFAPolicyBusy(true);
     const result = await authFactorsApi.setMFAPolicy({
@@ -215,17 +217,30 @@ export default function AccountSecurityPage() {
             </CardDescription>
           </CardHeader>
           <CardContent>
-            <div className="flex items-center gap-3">
-              <Switch
-                id="require-mfa"
-                checked={requireMFA}
-                onCheckedChange={handleMFAPolicyToggle}
+            <p className="text-sm text-muted-foreground mb-3" data-testid="mfa-policy-state">
+              {requireMFA === null
+                ? "The current setting cannot be read: the server offers no way to ask for it. Choosing one below sets it."
+                : requireMFA
+                  ? "Set here: users must present 2 or more factors per session."
+                  : "Set here: a single factor is enough for a session."}
+            </p>
+            <div className="flex flex-wrap items-center gap-3">
+              <Button
+                variant={requireMFA === true ? "default" : "outline"}
+                onClick={() => void handleMFAPolicyChange(true)}
                 disabled={mfaPolicyBusy}
-                aria-label="Require 2 factors per session"
-              />
-              <Label htmlFor="require-mfa" className="cursor-pointer">
-                Require 2 or more factors per session
-              </Label>
+                aria-pressed={requireMFA === true}
+              >
+                Require 2 or more factors
+              </Button>
+              <Button
+                variant={requireMFA === false ? "default" : "outline"}
+                onClick={() => void handleMFAPolicyChange(false)}
+                disabled={mfaPolicyBusy}
+                aria-pressed={requireMFA === false}
+              >
+                Allow a single factor
+              </Button>
               {mfaPolicyBusy && (
                 <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" />
               )}
