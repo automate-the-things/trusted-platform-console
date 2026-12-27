@@ -1,22 +1,13 @@
 // @vitest-environment node
 import fs from 'node:fs'
-import path from 'node:path'
 import { describe, expect, it } from 'vitest'
+import { servedRoutes as served } from '@/test/fixtures/server-routes'
 import { webPath } from './web-path'
 
 // #2044: every op a compute page or card passes to <Gated> must be a route
 // the server serves. A typo would read "not offered by this server" on the
 // control while every component test (which stubs the capability list with
 // the same string) stays green.
-
-const goldenPath = path.resolve(process.cwd(), '..', 'pkg', 'webservice', 'v1', 'testdata', 'routes.golden')
-const served = new Set(
-  fs
-    .readFileSync(goldenPath, 'utf8')
-    .split('\n')
-    .map((l) => l.trim())
-    .filter((l) => l !== ''),
-)
 
 const files = [
   'src/app/(dashboard)/compute/vms/page.tsx',

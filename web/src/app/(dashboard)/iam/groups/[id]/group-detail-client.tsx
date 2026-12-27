@@ -19,6 +19,11 @@ import {
 } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Input } from '@/components/ui/input';
+import {
+  GroupEditForm,
+  UPDATE_GROUP_OP,
+  type GroupEditChanges,
+} from '@/components/features/iam/group-edit-form';
 
 // Group record as the REST API sends it: camelCase or snake_case keys (#445).
 interface GroupWire {
@@ -36,6 +41,16 @@ interface GroupWire {
   membersUnavailable?: string;
 }
 
+type GroupAnswer = GroupWire & { group?: GroupWire };
+
+// The read answer with the saved name and description written in, in the
+// shape the server sent it (wrapped in group or bare).
+function withSaved(prev: unknown, patch: GroupWire): GroupAnswer {
+  const answer = (prev ?? {}) as GroupAnswer;
+  if (answer.group) return { ...answer, group: { ...answer.group, ...patch } };
+  return { ...answer, ...patch };
+}
+
 
 export default function GroupDetailClient() {
   const params = useParams();
@@ -48,9 +63,10 @@ export default function GroupDetailClient() {
   const groupId = resolveDynamicId(params, pathname, 'groups');
   const { loading: capsLoading, capability } = useCapabilities();
   const getCap = capability('GET /api/v1/iam/tenants/{tenant}/groups/{id}');
+  const updateCap = capability(UPDATE_GROUP_OP);
 
   // Read the group once the server says it offers the read
-  const { data: group, isLoading, error, refetch } = useApi(
+  const { data: group, isLoading, error, refetch, mutate: setGroup } = useApi(
     () => {
       if (!tenantId) return Promise.reject(new Error('No tenant ID'));
       return iam.getGroup(tenantId, groupId);
@@ -75,6 +91,48 @@ export default function GroupDetailClient() {
           description: err instanceof Error ? err.message : 'Unknown error',
           variant: 'destructive',
         });
+      },
+    },
+  );
+
+  // Set when the server does not offer the update (501, or 503 with
+  // SERVICE_NOT_CONFIGURED): Save is held off with this reason.
+  const [updateUnavailable, setUpdateUnavailable] = useState<string | undefined>(undefined);
+  // The server's reason for the last refused save; the typed text stays.
+  const [updateError, setUpdateError] = useState<string | undefined>(undefined);
+
+  const updateMutation = useMutation(
+    async (changes: GroupEditChanges) => {
+      if (!tenantId) throw new Error('No tenant ID');
+      const res = await iam.updateGroup({ tenantId, groupId, ...changes });
+      if (res && res.success === false) throw res.error;
+      // An empty-body PUT (200/204) is a success with no record to read.
+      if (res && res.error === undefined && res.data === undefined) {
+        return { ...res, data: {} };
+      }
+      return res;
+    },
+    {
+      onSuccess: (reply, changes) => {
+        // Prefer the server's record; fall back to the values sent.
+        const answer = reply as GroupAnswer | undefined;
+        const record = answer?.group ?? answer;
+        const patch: GroupWire = {};
+        const name = typeof record?.name === 'string' ? record.name : changes.name;
+        const description =
+          typeof record?.description === 'string' ? record.description : changes.description;
+        if (name !== undefined) patch.name = name;
+        if (description !== undefined) patch.description = description;
+        setGroup((prev) => withSaved(prev, patch) as unknown as NonNullable<typeof prev>);
+        toast({ title: 'Group saved', variant: 'success' });
+      },
+      onError: (err) => {
+        const reason = backendUnavailableReason(err);
+        if (reason) {
+          setUpdateUnavailable(reason);
+          return;
+        }
+        setUpdateError(errorMessage(err));
       },
     },
   );
@@ -136,7 +194,9 @@ export default function GroupDetailClient() {
     },
   );
 
-  if (capsLoading || isLoading) {
+  // Only the first read swaps the page for the spinner: a later read keeps
+  // the form and the typed text.
+  if (capsLoading || (isLoading && !group)) {
     return (
       <div className="container mx-auto py-6 flex items-center gap-2">
         <Loader2 className="h-5 w-5 animate-spin" />
@@ -181,7 +241,7 @@ export default function GroupDetailClient() {
   }
 
   // Reads the REST wire shape, which differs from the SDK/proto declaration — #445; typed once that contract is decided.
-  const rawGroup = group as unknown as (GroupWire & { group?: GroupWire }) | null | undefined;
+  const rawGroup = group as unknown as GroupAnswer | null | undefined;
   const g: GroupWire | null = rawGroup?.group ?? rawGroup ?? null;
   const members: string[] = g?.member_ids ?? g?.members ?? g?.memberIds ?? [];
   const roles: string[] = g?.role_ids ?? g?.roles ?? g?.roleIds ?? [];
@@ -212,10 +272,27 @@ export default function GroupDetailClient() {
 
       <Card>
         <CardHeader>
-          <CardTitle>{g?.name || groupId}</CardTitle>
-          <CardDescription>{g?.description || 'No description'}</CardDescription>
+          <CardTitle data-testid="group-name">{g?.name || groupId}</CardTitle>
+          <CardDescription data-testid="group-description">
+            {g?.description || 'No description'}
+          </CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
+          <section id="edit" aria-label="Edit group" className="max-w-md">
+            <GroupEditForm
+              name={g?.name ?? ''}
+              description={g?.description ?? ''}
+              saving={updateMutation.isLoading}
+              unavailableReason={
+                updateUnavailable ?? (updateCap.enabled ? undefined : updateCap.reason)
+              }
+              error={updateError}
+              onSave={(changes) => {
+                setUpdateError(undefined);
+                updateMutation.mutate(changes);
+              }}
+            />
+          </section>
           <div className="flex items-center gap-4">
             <Badge variant="outline">
               {listingUnavailable ? 'members unavailable' : `${members.length} members`}

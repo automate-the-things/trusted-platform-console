@@ -1,6 +1,6 @@
 # Identity and access: user guide
 
-> **Status: NORMATIVE** · Scope: sign-in, account security, users, roles, groups, policies, applications and API tokens in the web console · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: sign-in, account security, users, roles, groups, policies, applications and API tokens in the web console · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
 These pages manage how you sign in, and the users, roles, groups, policies and applications of your tenant.
@@ -29,7 +29,7 @@ After sign-in the console opens the dashboard.
 | Account security | `/account/security` | Manage your authentication factors |
 | Users | `/iam/users` | List, create, edit and delete users |
 | Roles | `/iam/roles` | List, create, edit and delete roles |
-| Groups | `/iam/groups` | List, create and delete groups; manage members |
+| Groups | `/iam/groups` | List, create, edit and delete groups; manage members |
 | Policies | `/iam/policies` | Create, edit, validate, test and delete policies |
 | Applications | `/iam/apps` | Register, rename and delete applications; rotate secrets |
 | API Tokens | `/iam/tokens` | Register and delete client credentials; rotate secrets |
@@ -69,7 +69,9 @@ Open **Roles** and choose **Add Role**. Enter a name, a description and the perm
 
 ### Manage a group
 
-Open **Groups** and choose **Add Group**. Enter a name and a description. The console makes the group's ID from the name. Open the group to add a member by user ID, or to remove one. Removing a member does not ask for confirmation. The console cannot change a group's name or description.
+Open **Groups** and choose **Add Group**. Enter a name and a description. The console makes the group's ID from the name. Open the group to add a member by user ID, or to remove one. Removing a member does not ask for confirmation.
+
+To change a group's name or description, choose **Edit** on its row in **Groups**, or open the group. Change the fields and choose **Save**. Save stays off until something changed, and while the name is empty. You can clear the description. Save sends only the fields you changed; the group's ID and members stay as they are. If the server refuses the change, the page shows its reason and keeps what you typed. If the server cannot change groups, Save stays off and shows the server's reason.
 
 ### Write and test a policy
 

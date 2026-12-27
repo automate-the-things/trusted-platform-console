@@ -86,40 +86,53 @@ export default function ConfigPage() {
     [],
   );
 
-  const fetchConfig = React.useCallback(async () => {
-    setIsLoading(true);
-    setError(null);
-    try {
+  // Sets state only once the read answers, so the mount effect may call it.
+  const readConfig = React.useCallback(() => {
+    const ask = async () => {
       const res = await platform.getConfig();
       if (!res.success || !res.data) {
         throw new Error(res.error?.message ?? "configuration unavailable");
       }
-      setConfig(res.data);
-    } catch (e: unknown) {
-      const msg = e instanceof Error ? e.message : String(e);
-      setError(msg);
-    } finally {
-      setIsLoading(false);
-    }
+      return res.data;
+    };
+    return ask()
+      .then((data) => {
+        setError(null);
+        setConfig(data);
+      })
+      .catch((e: unknown) => {
+        const msg = e instanceof Error ? e.message : String(e);
+        setError(msg);
+      })
+      .finally(() => setIsLoading(false));
   }, [platform]);
 
-  const fetchSnapshots = React.useCallback(async () => {
-    try {
+  const fetchConfig = React.useCallback(async () => {
+    setIsLoading(true);
+    setError(null);
+    await readConfig();
+  }, [readConfig]);
+
+  const fetchSnapshots = React.useCallback(() => {
+    const ask = async (): Promise<SnapshotSummary[] | null> => {
       const res = await fetch("/api/v1/platform/config/snapshots", fetchOpts);
-      if (!res.ok) return; // 503 when store isn't configured — non-fatal
+      if (!res.ok) return null; // 503 when store isn't configured — non-fatal
       const body = await res.json();
-      const list: SnapshotSummary[] =
-        body.payload?.snapshots ?? body.snapshots ?? [];
-      setSnapshots(list);
-    } catch {
-      // snapshot listing is best-effort; failure shouldn't block the page
-    }
+      return body.payload?.snapshots ?? body.snapshots ?? [];
+    };
+    return ask()
+      .then((list) => {
+        if (list) setSnapshots(list);
+      })
+      .catch(() => {
+        // snapshot listing is best-effort; failure shouldn't block the page
+      });
   }, [fetchOpts]);
 
   React.useEffect(() => {
-    void fetchConfig();
+    void readConfig();
     void fetchSnapshots();
-  }, [fetchConfig, fetchSnapshots]);
+  }, [readConfig, fetchSnapshots]);
 
   const handleCaptureSnapshot = async () => {
     // Cancel (null) captures nothing; an empty answer is a deliberate choice.

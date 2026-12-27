@@ -1,6 +1,6 @@
 # Standalone build: engineering
 
-> **Status: NORMATIVE** · Scope: building, checking and releasing this repository · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: building, checking and releasing this repository · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
 This repository builds, tests and releases its user interfaces without a checkout of go-trusted-platform.
@@ -12,10 +12,11 @@ A unit is a directory with its own `package.json` and `package-lock.json`. The `
 | Unit | Directory | State |
 |---|---|---|
 | `trusted-platform-console-desktop` | `cmd/platformctl/frontend` | runs |
-| `trusted-platform-console-web` | `web` | skipped: `core-sdk-unpublished` |
+| `trusted-platform-console-web` | `web` | runs |
 
 - A GUI unit is named after the repository, or after the repository and a suffix. Its name is also the name of its release file.
-- `WEB_SKIP.<unit>` skips a unit. The only accepted value is `core-sdk-unpublished`. `make web-skips` prints every skip with its reason. The SDK is published on the go-trusted-platform releases, but `web/package.json` does not pin it, so the skip stays.
+- `WEB_SKIP.<unit>` skips a unit. The only accepted value is `core-sdk-unpublished`. `make web-skips` prints every skip with its reason. No unit is skipped.
+- Each unit builds into its own `dist/`, which `make dist` packs. `web/next.config.mjs` sets `distDir` for this: with `output: 'export'` it names the directory of the export, and the build itself stays in `web/.next/`.
 - `WEB_TEST_UNITS` lists units that hold only tests. It is empty.
 - `test/integration/web/` is not a unit. It has no lock file, and `make web-check` rejects a unit without one.
 
@@ -53,12 +54,16 @@ These run for every unit that is not skipped.
 
 `VERSION` is the release tag without its `v`.
 
-`make e2e` fails with `no unit defines an e2e script`, because the desktop unit has no such script and `web/` is skipped.
+`make e2e` runs the mocked suite of `web/`. The desktop unit has no `e2e` script.
 
 `make check-standalone` runs `scripts/check-standalone.test.mjs`, which requires that:
 
 - at least one unit runs;
-- no running unit has a `file:` dependency;
+- no running unit takes a dependency from a local path (`file:`, `link:` or a bare path), in `package.json` or in `package-lock.json`;
+- no build or test configuration at a unit's root names a path outside the unit that the repository does not hold;
+- no source file imports from outside its unit;
+- no unit test reads a path that the repository does not hold;
+- the server routes fixture is unchanged and comes from the SDK release that `web/package.json` names;
 - `.gitignore` covers the build output;
 - no tracked file is ignored.
 
@@ -103,27 +108,35 @@ Each running unit repeats the pins in `package.json`: `engines.node`, `packageMa
 
 The image hash is the first 16 characters of the sha256 over `build/docker/devcontainer/Dockerfile`, `scripts/tool-pins.sh`, `scripts/install-trivy.sh` and `.trivy-version`. A change to any of them gives a new image.
 
-`scripts/core-pins.sh` is the place to pin the go-trusted-platform server for the end-to-end job. `CORE_SERVER_VERSION` is `none`: go-trusted-platform releases the server, but this repository does not pin one, so the job runs no end-to-end suite. [Pending upstream releases](#pending-upstream-releases) has the steps to adopt the server and the SDK.
+`scripts/core-pins.sh` is the place to pin the go-trusted-platform server for the end-to-end job. `CORE_SERVER_VERSION` is `none`: go-trusted-platform releases the server, but this repository does not pin one, so the job runs no end-to-end suite. [Pending upstream releases](#pending-upstream-releases) has the steps to adopt it.
+
+## The SDK pin
+
+`web/package.json` names `trusted-platform-sdk`, the JavaScript SDK of go-trusted-platform, by its release URL at one exact version, v0.2.99-alpha. The `overrides` entry makes every other use of the package resolve to the same URL. `web/package-lock.json` records the integrity of the file, and `npm ci` refuses any other. The SDK is not in the npm registry.
+
+`web/src/test/fixtures/server-routes/` holds the routes that the server of the same release serves: `routes.golden` is an unchanged copy of `pkg/webservice/v1/testdata/routes.golden` in go-trusted-platform, and `release.json` records its release and sha256. The unit tests compare the console's gates with it.
+
+To take a new release, in one commit:
+
+1. Change the URL in `web/package.json` and run `make lock`.
+2. Copy `routes.golden` from the tag of that release, and update the release and the sha256 in `release.json`.
+3. Run `make check-standalone` and `make test`. `web/src/lib/capability-gate-coverage.test.ts` lists the operations that the console gates but the server does not serve; it fails when the new release serves one of them.
+
+The SDK has no method to start, stop or restart a daemon service. `web/src/hooks/use-platform-services.ts` sends those requests through the SDK's `ApiClient`. The v0.2.99-alpha server does not serve the routes either, so it does not offer the three controls.
+
+## Open failures in the web unit
+
+`web/` installs, type-checks, passes its unit tests and builds. One target does not pass for it yet ([issue #1](https://github.com/automate-the-things/trusted-platform-console/issues/1)):
+
+| Target | Cause |
+|---|---|
+| `make lint` | The React hooks rules of `eslint-config-next` report errors in the pages, components and hooks, most of them `react-hooks/set-state-in-effect` |
 
 ## Pending upstream releases
 
-go-trusted-platform publishes both artefacts below on its [GitHub releases](https://github.com/automate-the-things/go-trusted-platform/releases), from v0.2.1-alpha on. This repository pins neither yet. [Issue #1](https://github.com/automate-the-things/trusted-platform-console/issues/1) tracks their adoption.
+go-trusted-platform publishes the `platformd` server for linux-amd64 on its [GitHub releases](https://github.com/automate-the-things/go-trusted-platform/releases), as `go-trusted-platform-server-<version>-linux-amd64.tar.gz` and `platformd-<version>-linux-amd64`, each with its `.sha256`. `web/e2e/real-server/` and `test/integration/web/` need it. This repository does not pin it yet: `CORE_SERVER_VERSION` is `none` in `scripts/core-pins.sh`. [Issue #1](https://github.com/automate-the-things/trusted-platform-console/issues/1) tracks its adoption.
 
-| Needed by | Artefact | Published as | Here today |
-|---|---|---|---|
-| `web/` (deps, lint, typecheck, test, build) | `trusted-platform-sdk`, the JavaScript SDK (`sdk/javascript`, v0.1.0 when imported) | `go-trusted-platform-sdk-<version>.tgz` with its `.sha256`. It is not in the npm registry | not pinned: `web/` is skipped (`core-sdk-unpublished`) |
-| `web/e2e/real-server/` and `test/integration/web/` | the `platformd` server, linux-amd64 | `go-trusted-platform-server-<version>-linux-amd64.tar.gz` and `platformd-<version>-linux-amd64`, each with its `.sha256` | not pinned: `CORE_SERVER_VERSION` is `none` in `scripts/core-pins.sh` |
-
-`web/package.json` does not name the SDK, but the sources and the end-to-end fixtures in `web/` import it, and `web/package-lock.json` records it as a path that does not exist here. To adopt the SDK:
-
-1. Name it in `web/package.json` by its release URL, at one exact version: `https://github.com/automate-the-things/go-trusted-platform/releases/download/v<version>/go-trusted-platform-sdk-<version>.tgz`.
-2. Remove the aliases of `trusted-platform-sdk` and `trusted-platform-sdk/react` to `../sdk/javascript` in `web/next.config.mjs`.
-3. Remove the `WEB_SKIP` line from the `Makefile`. `make lock` runs only for units that are not skipped.
-4. Run `make lock` to regenerate `web/package-lock.json`.
-
-Before the first release with the web console, make the release step find its build: `make dist` packs `dist/` of each unit (`DIST_DIR`), and `web/` exports to `web/out/`.
-
-To adopt the server, set `CORE_SERVER_VERSION` and `CORE_SERVER_SHA256_X64` in `scripts/core-pins.sh`, and add `CORE_SERVER_ASSET` there with the name of the release file. Adopt the SDK first or in the same change: `make e2e` fails while `web/` is skipped. Take the server and the SDK from the same release.
+To adopt the server, set `CORE_SERVER_VERSION`, `CORE_SERVER_ASSET` (the name of the release file) and `CORE_SERVER_SHA256_X64` in `scripts/core-pins.sh`. Take the server from the same release as the SDK.
 
 The pin alone does not run the suites that need a server. `make e2e` runs `npm run e2e`, which is the mocked suite. The job must also run the real-server and integration suites, and give the real-server suite the path of the daemon in `PLATFORMD_BIN`.
 
@@ -172,6 +185,8 @@ A release holds two files per GUI unit that is not skipped:
 
 - `trusted-platform-console-desktop-<version>.tar.gz`
 - `trusted-platform-console-desktop-<version>.tar.gz.sha256`
+- `trusted-platform-console-web-<version>.tar.gz`
+- `trusted-platform-console-web-<version>.tar.gz.sha256`
 
 The archive has one top directory, `<name>-<version>/`, with the unit's build output. Entries are sorted, owned by user 0 and dated with the commit time, so the same build output gives the same archive.
 
@@ -199,4 +214,4 @@ The checksum does not prove who made the file: releases are not signed.
 | `engines.node is not <version>` | `package.json` and `scripts/tool-pins.sh` differ | Change them together |
 | `<directory>/package-lock.json is missing` | A running unit has no lock file | Commit one; `make lock` updates a lock file but cannot create the first |
 | `VERSION is not set (the release tag without its v)` | `dist`, `dist-tar` or `web-assets` ran without a version | Pass `VERSION=<v>` |
-| `no unit defines an e2e script` | No running unit has end-to-end tests | None while `web/` is skipped |
+| `no unit defines an e2e script` | No running unit has end-to-end tests | Define an `e2e` script in a unit that runs |

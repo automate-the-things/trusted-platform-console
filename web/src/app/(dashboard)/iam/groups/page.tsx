@@ -112,8 +112,9 @@ export default function GroupsPage() {
     router.push(`/iam/groups/${group.id}`);
   }, [router]);
 
+  // The group page carries the edit form under #edit (#11).
   const handleEdit = useCallback((group: DisplayGroup) => {
-    router.push(`/iam/groups/${group.id}`);
+    router.push(`/iam/groups/${group.id}#edit`);
   }, [router]);
 
   const handleDelete = useCallback((group: DisplayGroup) => {
