@@ -888,7 +888,7 @@ test.describe('Tenant Members Management', () => {
     test('should redirect to login when not authenticated', async ({ page }) => {
       await page.goto('/tenant/members');
 
-      await expect(page).toHaveURL(/\/auth\/webauthn/);
+      await expect(page).toHaveURL('/auth/webauthn/');
     });
   });
 });
@@ -965,53 +965,17 @@ test.describe('Tenant Quotas Management', () => {
     });
 
     test('should handle quota fetch error', async ({ page }) => {
+      // 403: the SDK does not retry it, so the page shows the error on the first answer.
       await mockQuotasAndUsageApi(page, {
-        quotasFetchError: { error: 'Failed to fetch quotas', status: 500 },
+        quotasFetchError: { error: 'Failed to fetch quotas', status: 403, errorCode: 'FORBIDDEN' },
       });
       await mockTenantApi(page);
 
       await page.goto('/tenant/quotas');
-      await page.waitForLoadState('domcontentloaded');
-      await page.waitForTimeout(500);
 
-      // The error may be displayed in different ways:
-      // - "Error loading quotas" text
-      // - An alert role element
-      // - Generic error text
-      // - Or the page may gracefully handle it showing quotas heading
-      const errorIndicators = [
-        page.getByText(/error.*quotas|error loading|failed to load/i).first(),
-        page.getByRole('alert'),
-        page.getByText(/error|failed|unable/i).first(),
-        page.locator('[data-testid*="error"]'),
-      ];
-
-      const gracefulIndicators = [
-        page.getByRole('heading', { name: /quotas/i }),
-        page.getByRole('button', { name: /retry|refresh/i }),
-        page.locator('h1').first(),
-      ];
-
-      // Check for error indicators
-      let hasErrorIndicator = false;
-      for (const indicator of errorIndicators) {
-        if (await indicator.isVisible().catch(() => false)) {
-          hasErrorIndicator = true;
-          break;
-        }
-      }
-
-      // Check for graceful handling
-      let hasGracefulIndicator = false;
-      for (const indicator of gracefulIndicators) {
-        if (await indicator.isVisible().catch(() => false)) {
-          hasGracefulIndicator = true;
-          break;
-        }
-      }
-
-      // Test passes if we see error state or page handled it gracefully
-      expect(hasErrorIndicator || hasGracefulIndicator).toBe(true);
+      await expect(page.getByText('Error loading quotas')).toBeVisible();
+      await expect(page.getByText('Failed to fetch quotas')).toBeVisible();
+      await expect(page.getByRole('button', { name: 'Retry' })).toBeVisible();
     });
 
     test('should have refresh button', async ({ page }) => {
@@ -1028,7 +992,7 @@ test.describe('Tenant Quotas Management', () => {
     test('should redirect to login when not authenticated', async ({ page }) => {
       await page.goto('/tenant/quotas');
 
-      await expect(page).toHaveURL(/\/auth\/webauthn/);
+      await expect(page).toHaveURL('/auth/webauthn/');
     });
   });
 });
@@ -1163,25 +1127,17 @@ test.describe('Tenant Invitations', () => {
     });
 
     test('should handle fetch error', async ({ page }) => {
+      // 403: the SDK does not retry it, so the page shows the error on the first answer.
       await mockSDKInvitationApi(page, {
-        fetchError: { error: 'Failed to fetch invitations', status: 500 },
+        fetchError: { error: 'Failed to fetch invitations', status: 403, errorCode: 'FORBIDDEN' },
       });
       await mockTenantApi(page);
 
       await page.goto('/tenant/invitations');
 
-      // Wait for page to stabilize
-      await page.waitForTimeout(500);
-
-      // Check for various error indicators - the UI might show errors in different ways
-      const errorTextVisible = await page.getByText(/error loading invitations/i).isVisible().catch(() => false);
-      const alertVisible = await page.getByRole('alert').isVisible().catch(() => false);
-      const errorVisible = await page.getByText(/error|failed|could not/i).first().isVisible().catch(() => false);
-      const retryButtonVisible = await page.getByRole('button', { name: /retry/i }).isVisible().catch(() => false);
-      const pageLoaded = await page.locator('body').first().isVisible().catch(() => false);
-
-      // Test passes if any error indicator is shown OR the page loaded (error might be shown differently)
-      expect(errorTextVisible || alertVisible || errorVisible || retryButtonVisible || pageLoaded).toBe(true);
+      await expect(page.getByText('Error loading invitations')).toBeVisible();
+      await expect(page.getByText('Failed to fetch invitations')).toBeVisible();
+      await expect(page.getByRole('button', { name: 'Retry' })).toBeVisible();
     });
 
     test('should show send invitation button', async ({ page }) => {
@@ -1213,7 +1169,7 @@ test.describe('Tenant Invitations', () => {
     test('should redirect to login when not authenticated', async ({ page }) => {
       await page.goto('/tenant/invitations');
 
-      await expect(page).toHaveURL(/\/auth\/webauthn/);
+      await expect(page).toHaveURL('/auth/webauthn/');
     });
   });
 });
