@@ -119,17 +119,23 @@ export function TokenForm({
   };
 
   const toggleScope = (scope: string) => {
-    if (formData.scopes.includes(scope)) {
-      setFormData({
-        ...formData,
-        scopes: formData.scopes.filter((s) => s !== scope),
-      });
-    } else {
-      setFormData({
-        ...formData,
-        scopes: [...formData.scopes, scope],
-      });
+    setFormData((prev) => ({
+      ...prev,
+      scopes: prev.scopes.includes(scope)
+        ? prev.scopes.filter((s) => s !== scope)
+        : [...prev.scopes, scope],
+    }));
+  };
+
+  // A click on the row's text toggles the scope. The checkbox toggles it
+  // itself, and inside a form the Radix checkbox also sends a click from
+  // its hidden input: both are left to the checkbox, or one click would
+  // toggle twice (or loop).
+  const onScopeRowClick = (e: React.MouseEvent<HTMLElement>, scope: string) => {
+    if (loading || (e.target as HTMLElement).closest('button, input')) {
+      return;
     }
+    toggleScope(scope);
   };
 
   const addCustomScope = () => {
@@ -236,7 +242,7 @@ export function TokenForm({
                   <div
                     key={scope.value}
                     className="flex items-start space-x-2 p-2 rounded-md hover:bg-accent cursor-pointer"
-                    onClick={() => toggleScope(scope.value)}
+                    onClick={(e) => onScopeRowClick(e, scope.value)}
                   >
                     <Checkbox
                       checked={formData.scopes.includes(scope.value)}

@@ -56,4 +56,26 @@ describe('TokenForm', () => {
     expect(field('expiresAt').value).toBe(inOneMonth());
     expect(screen.queryByText('Token name is required')).toBeNull();
   });
+
+  function readUsers(): HTMLElement {
+    return screen.getAllByRole('checkbox')[0];
+  }
+
+  it('selects a scope with one click on its checkbox and clears it with a second', () => {
+    render(form(true));
+    fireEvent.click(readUsers());
+    expect(readUsers().getAttribute('aria-checked')).toBe('true');
+    expect(screen.getByText('Selected Scopes')).toBeTruthy();
+    fireEvent.click(readUsers());
+    expect(readUsers().getAttribute('aria-checked')).toBe('false');
+    expect(screen.queryByText('Selected Scopes')).toBeNull();
+  });
+
+  it('selects a scope with one click on its row and clears it with a second', () => {
+    render(form(true));
+    fireEvent.click(screen.getByText('Read Users'));
+    expect(readUsers().getAttribute('aria-checked')).toBe('true');
+    fireEvent.click(screen.getByText('Read Users'));
+    expect(readUsers().getAttribute('aria-checked')).toBe('false');
+  });
 });
