@@ -52,6 +52,7 @@ const realServer = [
   'gateway',
   'iam-access-port',
   'iam-apps-port',
+  'iam-group-edit',
   'iam-groups-members',
   'iam-policies-apps',
   'iam-tokens-port',
