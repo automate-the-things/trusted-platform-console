@@ -22,6 +22,7 @@ import { Badge } from '@/components/ui/badge';
 import { useDNS, useMutation, useToast } from '@/hooks';
 import { toRecordType } from "@/utils/dns-record-type";
 import type { DNSRecord } from '@/types/infrastructure';
+import { isFormRecord } from './dns-record-form';
 import { Gated } from '@/components/features/capabilities/gated';
 
 const UPDATE_RECORD_OP = 'PUT /api/v1/dns/zones/{zone}/records';
@@ -123,6 +124,11 @@ export function DNSRecordTable({
                 <TableCell>{record.ttl}s</TableCell>
                 <TableCell>{record.priority ?? '-'}</TableCell>
                 <TableCell className="text-right">
+                  {onEdit && !isFormRecord(record) && (
+                    <span className="mr-2 text-xs text-muted-foreground">
+                      {record.type} records cannot be edited here
+                    </span>
+                  )}
                   <DropdownMenu>
                     <DropdownMenuTrigger asChild>
                       <Button
@@ -137,7 +143,7 @@ export function DNSRecordTable({
                     <DropdownMenuContent align="end">
                       <DropdownMenuLabel>Actions</DropdownMenuLabel>
                       <DropdownMenuSeparator />
-                      {onEdit && (
+                      {onEdit && isFormRecord(record) && (
                         <Gated op={UPDATE_RECORD_OP}>
                           <DropdownMenuItem onSelect={() => onEdit(record)}>
                             <Edit className="mr-2 h-4 w-4" />
