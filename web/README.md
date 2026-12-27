@@ -7,7 +7,7 @@ The web console is a Next.js 16 and React 19 application. It is exported as stat
 
 ## Build
 
-The console imports `trusted-platform-sdk`, which [go-trusted-platform](https://github.com/automate-the-things/go-trusted-platform/releases) publishes as a release asset. `web/package.json` pins one release by its URL, so a clean checkout installs, tests and builds `web/`. [The SDK pin](../docs/standalone-build/engineering.md#the-sdk-pin) says how to take a new release. `make lint` does not pass yet ([open failures](../docs/standalone-build/engineering.md#open-failures-in-the-web-unit)).
+The console imports `trusted-platform-sdk`, which [go-trusted-platform](https://github.com/automate-the-things/go-trusted-platform/releases) publishes as a release asset. `web/package.json` pins one release by its URL, so a clean checkout installs, tests and builds `web/`. [The SDK pin](../docs/standalone-build/engineering.md#the-sdk-pin) says how to take a new release.
 
 The versions are pinned in the repository: Node 26.15.0 and npm 11.21.3. Run the root targets with these versions installed or in the toolchain image:
 
