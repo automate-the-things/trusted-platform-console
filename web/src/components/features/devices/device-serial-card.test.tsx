@@ -39,6 +39,21 @@ async function editAndSave(value: string) {
 const puts = (sent: SentRequest[]) => sent.filter((r) => r.method === 'PUT');
 
 describe('DeviceSerialCard', () => {
+  it('shows the new serial when the device record changes, replacing an edit', async () => {
+    stubControlPlane(routes());
+    const field = () => screen.getByLabelText('Serial') as HTMLInputElement;
+    const { rerender } = render(withControlPlane(<DeviceSerialCard deviceId="7" serial="node-07" />));
+    await screen.findByLabelText('Serial');
+    expect(field().value).toBe('node-07');
+    fireEvent.change(field(), { target: { value: 'typed' } });
+    rerender(withControlPlane(<DeviceSerialCard deviceId="7" serial="node-07" />));
+    expect(field().value).toBe('typed');
+    rerender(withControlPlane(<DeviceSerialCard deviceId="7" serial="node-09" />));
+    expect(field().value).toBe('node-09');
+    cleanup();
+    vi.unstubAllGlobals();
+  });
+
   afterEach(() => {
     cleanup();
     vi.unstubAllGlobals();
