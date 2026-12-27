@@ -16,6 +16,7 @@ import { Label } from '@/components/ui/label';
 import { Button } from '@/components/ui/button';
 import { Loader2 } from 'lucide-react';
 import { Gated } from '@/components/features/capabilities/gated';
+import { parsePermissions } from '../permissions-text';
 
 export default function NewRolePage() {
   const router = useRouter();
@@ -30,10 +31,7 @@ export default function NewRolePage() {
     async () => {
       if (!tenantId) throw new Error('No tenant available');
       const id = name.toLowerCase().replace(/[^a-z0-9-]+/g, '-');
-      const perms = permissions
-        .split(',')
-        .map((p) => p.trim())
-        .filter((p) => p.length > 0);
+      const perms = parsePermissions(permissions);
       return iam.createRole({
         tenantId,
         id,
