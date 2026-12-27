@@ -186,4 +186,28 @@ describe('AddFactorWizard mTLS generate', () => {
     expect(add).toHaveBeenCalledTimes(1);
     expect(screen.queryByText('Your new factor is ready to use.')).toBeNull();
   });
+
+  // A success whose JSON carries no factor is not an added factor (#14).
+  it('reports a success without a factor as an error and passes nothing on', async () => {
+    stubIssue(issued);
+    const add = vi
+      .spyOn(authFactorsApi, 'add')
+      .mockResolvedValue({ ok: true, data: {} } as Awaited<ReturnType<typeof authFactorsApi.add>>);
+    const onAdded = vi.fn();
+    render(
+      <AddFactorWizard open onOpenChange={vi.fn()} userId="u1" onAdded={onAdded} />,
+    );
+    fireEvent.click(screen.getByRole('radio', { name: 'mTLS Certificate' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }));
+    fireEvent.click(screen.getByRole('button', { name: /Generate certificate/ }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Download private key' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }));
+    fireEvent.change(screen.getByLabelText('Label'), { target: { value: 'Laptop' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Add factor' }));
+
+    expect(await screen.findByText('The server returned no factor.')).toBeTruthy();
+    expect(add).toHaveBeenCalledTimes(1);
+    expect(onAdded).not.toHaveBeenCalled();
+    expect(step()).toBe('3');
+  });
 });

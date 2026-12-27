@@ -704,7 +704,12 @@ export function AddFactorWizard({
       return;
     }
 
-    const factor = result.data.factor;
+    // A success that carries no factor added nothing this wizard can show.
+    const factor = result.data?.factor;
+    if (!factor) {
+      setState((s) => ({ ...s, error: "The server returned no factor." }));
+      return;
+    }
     setAddedFactor(factor);
     // The key has been saved (step 2 required it); drop it from memory.
     setState((s) => ({ ...s, step: 4, mtlsKeyPEM: "" }));
