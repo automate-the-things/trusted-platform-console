@@ -125,9 +125,8 @@ export function IDevIDTable({ idevids, onIDevIDChange, emptyMessage }: IDevIDTab
   const revokeMutation = useMutation(
     async () => {
       const response = await idevid.deleteIDevIDCertificate();
-      if (response.error) {
-        throw new Error(response.error.message || 'Failed to revoke certificate');
-      }
+      const refusal = refusalOf(response, 'Failed to revoke certificate');
+      if (refusal) throw refusal;
       return response;
     },
     {

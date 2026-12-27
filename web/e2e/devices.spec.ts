@@ -2094,6 +2094,8 @@ export async function mockIDevIDApi(
         contentType: 'application/json',
         body: JSON.stringify({
           status: {
+            success: true,
+            message: 'IDevID certificate deleted',
             generated: false,
             installed: false,
             certificateInstalled: false,
