@@ -69,7 +69,7 @@ describe("TPMNVRAMPage refusals", () => {
   it("shows the error of a refused write and keeps the typed text", async () => {
     tpm.writeNVRAM.mockResolvedValue(refused);
     const dialog = await openRow("Write");
-    fireEvent.change(within(dialog).getByPlaceholderText("payload bytes…"), { target: { value: "typed" } });
+    fireEvent.change(within(dialog).getByLabelText("Data (UTF-8 text)"), { target: { value: "typed" } });
     fireEvent.click(within(dialog).getByRole("button", { name: "Write" }));
 
     expect(await within(dialog).findByText(REFUSAL)).toBeTruthy();
@@ -82,7 +82,7 @@ describe("TPMNVRAMPage refusals", () => {
     render(<TPMNVRAMPage />);
     fireEvent.click(screen.getByRole("button", { name: "Define Index" }));
     const dialog = await screen.findByRole("dialog");
-    fireEvent.change(within(dialog).getByPlaceholderText("0x1500001"), { target: { value: "0x1500002" } });
+    fireEvent.change(within(dialog).getByLabelText(/^Handle/), { target: { value: "0x1500002" } });
     fireEvent.click(within(dialog).getByRole("button", { name: "Define" }));
 
     expect(await within(dialog).findByText(REFUSAL)).toBeTruthy();

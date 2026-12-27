@@ -380,7 +380,7 @@ test.describe('TPM text round trip', () => {
       // `--init` set the owner-hierarchy auth to this run's SO PIN (global-setup.ts).
       const ownerAuth = process.env[OWNER_AUTH_ENV];
       expect(ownerAuth, `${OWNER_AUTH_ENV} is set by global setup`).toBeTruthy();
-      await dialog.getByPlaceholder('leave blank for unlocked TPMs').fill(ownerAuth!);
+      await dialog.getByLabel('Owner-hierarchy password (if locked)').fill(ownerAuth!);
       const defined = apiResponse(adminPage, 'POST', /^\/api\/v1\/tpm\/nvram$/);
       await control(dialog, defineOp).click();
       const defineResp = await defined;

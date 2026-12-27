@@ -58,7 +58,7 @@ async function open(title: "Read" | "Write"): Promise<HTMLElement> {
 }
 
 function type(dialog: HTMLElement, text: string) {
-  fireEvent.change(within(dialog).getByPlaceholderText("payload bytes…"), { target: { value: text } });
+  fireEvent.change(within(dialog).getByLabelText("Data (UTF-8 text)"), { target: { value: text } });
 }
 
 beforeEach(() => {

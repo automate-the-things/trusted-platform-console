@@ -25,8 +25,8 @@ async function define(handle: string, size: string): Promise<HTMLElement> {
   render(<TPMNVRAMPage />);
   fireEvent.click(screen.getByRole("button", { name: "Define Index" }));
   const dialog = await screen.findByRole("dialog");
-  fireEvent.change(within(dialog).getByPlaceholderText("0x1500001"), { target: { value: handle } });
-  fireEvent.change(within(dialog).getByRole("spinbutton"), { target: { value: size } });
+  fireEvent.change(within(dialog).getByLabelText(/^Handle/), { target: { value: handle } });
+  fireEvent.change(within(dialog).getByLabelText("Size (bytes)"), { target: { value: size } });
   fireEvent.click(within(dialog).getByRole("button", { name: "Define" }));
   return dialog;
 }

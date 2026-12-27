@@ -524,8 +524,9 @@ export default function TPMNVRAMPage() {
           </DialogHeader>
           <div className="space-y-3">
             <div>
-              <Label>Auth password (optional)</Label>
+              <Label htmlFor="nv-read-password">Auth password (optional)</Label>
               <Input
+                id="nv-read-password"
                 type="password"
                 value={readState.password}
                 onChange={(e) => setReadState((s) => ({ ...s, password: e.target.value }))}
@@ -542,23 +543,29 @@ export default function TPMNVRAMPage() {
               <div className="space-y-2">
                 <div>
                   <div className="flex items-center justify-between mb-1">
-                    <Label className="text-xs">Hex</Label>
+                    <Label id="nv-read-hex-label" className="text-xs">Hex</Label>
                     <Button variant="ghost" size="sm" onClick={() => copyToClipboard(base64ToHexDump(readState.data || ""))}>
                       <Copy className="h-3 w-3 mr-1" /> Copy
                     </Button>
                   </div>
-                  <pre className="bg-muted p-2 rounded text-xs font-mono whitespace-pre-wrap break-all max-h-32 overflow-y-auto">
+                  <pre
+                    aria-labelledby="nv-read-hex-label"
+                    className="bg-muted p-2 rounded text-xs font-mono whitespace-pre-wrap break-all max-h-32 overflow-y-auto"
+                  >
                     {base64ToHexDump(readState.data || "") || "(empty)"}
                   </pre>
                 </div>
                 <div>
-                  <Label className="text-xs">Text (UTF-8)</Label>
+                  <Label id="nv-read-text-label" className="text-xs">Text (UTF-8)</Label>
                   {readText === null ? (
                     <p className="text-xs text-muted-foreground">
                       These bytes are not valid UTF-8 text. The hex view shows every byte.
                     </p>
                   ) : (
-                    <pre className="bg-muted p-2 rounded text-xs font-mono whitespace-pre-wrap break-all max-h-20 overflow-y-auto">
+                    <pre
+                      aria-labelledby="nv-read-text-label"
+                      className="bg-muted p-2 rounded text-xs font-mono whitespace-pre-wrap break-all max-h-20 overflow-y-auto"
+                    >
                       {readText || "(no text)"}
                     </pre>
                   )}
@@ -616,8 +623,9 @@ export default function TPMNVRAMPage() {
               />
             </div>
             <div>
-              <Label>Index auth password (optional)</Label>
+              <Label htmlFor="nv-define-password">Index auth password (optional)</Label>
               <Input
+                id="nv-define-password"
                 type="password"
                 value={defineState.password}
                 onChange={(e) => setDefineState((s) => ({ ...s, password: e.target.value }))}
@@ -625,8 +633,9 @@ export default function TPMNVRAMPage() {
               />
             </div>
             <div>
-              <Label>Owner-hierarchy password (if locked)</Label>
+              <Label htmlFor="nv-define-owner-password">Owner-hierarchy password (if locked)</Label>
               <Input
+                id="nv-define-owner-password"
                 type="password"
                 value={defineState.parentPassword}
                 onChange={(e) => setDefineState((s) => ({ ...s, parentPassword: e.target.value }))}
@@ -638,8 +647,8 @@ export default function TPMNVRAMPage() {
               </p>
             </div>
             <div>
-              <Label>Attributes</Label>
-              <div className="flex flex-wrap gap-1 mt-1">
+              <Label id="nv-define-attributes-label">Attributes</Label>
+              <div role="group" aria-labelledby="nv-define-attributes-label" className="flex flex-wrap gap-1 mt-1">
                 {["AUTHREAD", "AUTHWRITE", "OWNERREAD", "OWNERWRITE", "PPREAD", "PPWRITE", "WRITELOCK", "READLOCK", "NO_DA"].map((a) => {
                   const on = defineState.attrs.includes(a);
                   return (
@@ -709,8 +718,9 @@ export default function TPMNVRAMPage() {
               </p>
             </div>
             <div>
-              <Label>Auth password (optional)</Label>
+              <Label htmlFor="nv-write-password">Auth password (optional)</Label>
               <Input
+                id="nv-write-password"
                 type="password"
                 value={writeState.password}
                 onChange={(e) => setWriteState((s) => ({ ...s, password: e.target.value }))}
