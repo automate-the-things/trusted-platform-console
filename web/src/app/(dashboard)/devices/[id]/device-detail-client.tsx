@@ -121,7 +121,6 @@ export default function DeviceDetailPage() {
     const eventLog = raw.event_log;
     const signingPub = raw.signing_pub;
     const createdAt = raw.created_at;
-    const updatedAt = raw.updated_at;
     const lastHeartbeatAt = raw.last_heartbeat_at;
     const lastHeartbeatAddr: string | undefined = raw.last_heartbeat_addr || undefined;
     const lifecycleState: string = raw.state || '';
@@ -209,7 +208,7 @@ export default function DeviceDetailPage() {
   };
 
   const deleteMutation = useMutation(
-    async (_: void) => {
+    async () => {
       // Wire field names differ from the SDK Device type — #329 follow-ups.
       return await deviceService.deleteDevice(deviceId);
     },

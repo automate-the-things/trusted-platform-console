@@ -77,8 +77,9 @@ export interface DeviceDetail extends Device {
   attestCert?: string;
   /** mTLS peer address (host:port) the last heartbeat arrived from; the collector's dial candidate after DNS */
   lastHeartbeatAddr?: string;
-  certificates: DeviceCertificate[];
-  attestationHistory: AttestationRecord[];
+  /** The device GET carries neither list; each comes from an endpoint of its own. */
+  certificates?: DeviceCertificate[];
+  attestationHistory?: AttestationRecord[];
   metadata?: Record<string, string>;
 }
 

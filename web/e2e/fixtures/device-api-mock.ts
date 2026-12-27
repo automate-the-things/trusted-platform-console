@@ -52,8 +52,10 @@ export interface DeviceDetail extends Device {
   // Extended fields
   description?: string;
   tags?: string[];
-  certificates: DeviceCertificate[];
-  attestationHistory: AttestationRecord[];
+  // The device GET carries neither list; a test that sets one checks that
+  // the page does not show it.
+  certificates?: DeviceCertificate[];
+  attestationHistory?: AttestationRecord[];
 }
 
 export interface TPMInfo {
@@ -152,12 +154,11 @@ export function createMockDevice(overrides: Partial<Device> = {}): Device {
 
 /**
  * Creates a mock device detail for detail page tests.
- * Includes all fields expected by the detail page including display fields.
+ * Includes the display fields the detail page expects; like the server, it
+ * carries no certificate or attestation list unless a test sets one.
  */
 export function createMockDeviceDetail(overrides: Partial<DeviceDetail> = {}): DeviceDetail {
   const baseDevice = createMockDevice(overrides);
-  const now = new Date();
-  const futureDate = new Date(now.getTime() + 365 * 24 * 60 * 60 * 1000);
 
   // Determine if device has TPM based on attest_pub
   const hasTPM = !!baseDevice.attest_pub;
@@ -180,28 +181,6 @@ export function createMockDeviceDetail(overrides: Partial<DeviceDetail> = {}): D
     // Extended fields
     description: 'Test device for E2E testing',
     tags: ['test', 'e2e'],
-    certificates: overrides.certificates ?? [
-      {
-        id: `cert-${baseDevice.id}-1`,
-        type: 'EK',
-        subject: `CN=Device ${baseDevice.id} EK`,
-        serialNumber: `EK-${String(baseDevice.id).padStart(8, '0')}`,
-        issuedAt: now.toISOString(),
-        expiresAt: futureDate.toISOString(),
-        status: 'active',
-      },
-    ],
-    attestationHistory: overrides.attestationHistory ?? [
-      {
-        id: `attest-${baseDevice.id}-1`,
-        timestamp: now.toISOString(),
-        status: 'passed',
-        nonce: 'mock-nonce-value',
-        pcrValues: { 0: 'abc123', 1: 'def456', 7: 'ghi789' },
-        signature: 'mock-signature',
-        quote: 'mock-quote',
-      },
-    ],
     ...overrides,
   };
 }
