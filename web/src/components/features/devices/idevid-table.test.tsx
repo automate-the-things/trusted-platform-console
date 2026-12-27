@@ -1,4 +1,4 @@
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -107,5 +107,58 @@ describe('IDevIDTable', () => {
   it('does not mark a row far from expiry', () => {
     render(<IDevIDTable idevids={[row()]} />);
     expect(screen.queryByLabelText('Expiring soon')).toBeNull();
+  });
+});
+
+describe('IDevIDTable refused actions', () => {
+  let rejections: unknown[];
+  const onRejection = (reason: unknown) => {
+    rejections.push(reason);
+  };
+
+  beforeEach(() => {
+    rejections = [];
+    process.on('unhandledRejection', onRejection);
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+  });
+
+  afterEach(() => {
+    process.off('unhandledRejection', onRejection);
+  });
+
+  // Lets a rejection nobody handled reach the process listener.
+  const settle = () => new Promise((r) => setTimeout(r, 20));
+
+  it('shows one message and leaves no unhandled rejection when renew is refused', async () => {
+    const onChange = vi.fn();
+    service.deleteIDevID.mockResolvedValue({ error: { message: 'renew refused' } });
+    render(<IDevIDTable idevids={[row()]} onIDevIDChange={onChange} />);
+    fireEvent.click(screen.getByText('Renew Certificate'));
+    await waitFor(() => expect(toast).toHaveBeenCalled());
+    await settle();
+    expect(toast).toHaveBeenCalledTimes(1);
+    expect(toast).toHaveBeenCalledWith(
+      expect.objectContaining({ title: 'Error', description: 'renew refused', variant: 'destructive' }),
+    );
+    expect(service.generateIDevID).not.toHaveBeenCalled();
+    expect(onChange).not.toHaveBeenCalled();
+    expect(rejections).toEqual([]);
+    await waitFor(() => expect((screen.getByText('Open menu').closest('button') as HTMLButtonElement).disabled).toBe(false));
+  });
+
+  it('shows one message and leaves no unhandled rejection when revoke is refused', async () => {
+    const onChange = vi.fn();
+    service.deleteIDevIDCertificate.mockResolvedValue({ error: { message: 'revoke refused' } });
+    render(<IDevIDTable idevids={[row()]} onIDevIDChange={onChange} />);
+    fireEvent.click(screen.getByText('Revoke Certificate'));
+    await waitFor(() => expect(toast).toHaveBeenCalled());
+    await settle();
+    expect(toast).toHaveBeenCalledTimes(1);
+    expect(toast).toHaveBeenCalledWith(
+      expect.objectContaining({ title: 'Error', description: 'revoke refused', variant: 'destructive' }),
+    );
+    expect(onChange).not.toHaveBeenCalled();
+    expect(rejections).toEqual([]);
+    await waitFor(() => expect((screen.getByText('Open menu').closest('button') as HTMLButtonElement).disabled).toBe(false));
   });
 });
