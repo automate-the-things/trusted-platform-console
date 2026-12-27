@@ -37,6 +37,30 @@ import { useToast } from '@/hooks/use-toast';
 import { useIDevID, useMutation } from '@/hooks';
 import type { IDevID } from '@/types/device';
 
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/** Days before expiry from which a certificate is shown as expiring soon. */
+export const EXPIRY_WARNING_DAYS = 30;
+
+/**
+ * True while a certificate has not yet expired and expires within `days`
+ * days of `now`, counted to the millisecond: a certificate that expires in
+ * one hour is within any number of days. A missing or unreadable expiry
+ * never is.
+ */
+export function expiresWithin(expiresAt: string | undefined, days: number, now: number = Date.now()): boolean {
+  if (!expiresAt) return false;
+  const expiry = Date.parse(expiresAt);
+  if (Number.isNaN(expiry)) return false;
+  const left = expiry - now;
+  return left > 0 && left <= days * DAY_MS;
+}
+
+/** The expiry warning of the IDevID list and detail pages. */
+export function isExpiringSoon(expiresAt: string | undefined, now: number = Date.now()): boolean {
+  return expiresWithin(expiresAt, EXPIRY_WARNING_DAYS, now);
+}
+
 interface IDevIDTableProps {
   idevids: IDevID[];
   onIDevIDChange?: () => void;
@@ -195,13 +219,6 @@ export function IDevIDTable({ idevids, onIDevIDChange }: IDevIDTableProps) {
       month: 'short',
       day: 'numeric',
     });
-  };
-
-  const isExpiringSoon = (expiresAt: string): boolean => {
-    const expiryDate = new Date(expiresAt);
-    const now = new Date();
-    const daysUntilExpiry = Math.floor((expiryDate.getTime() - now.getTime()) / (1000 * 60 * 60 * 24));
-    return daysUntilExpiry <= 30 && daysUntilExpiry > 0;
   };
 
   return (

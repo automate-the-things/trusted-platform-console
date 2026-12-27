@@ -27,6 +27,7 @@ import { useIDevID, useMutation } from '@/hooks';
 import { useCapabilities } from '@/hooks/use-capabilities';
 import { Gated } from '@/components/features/capabilities/gated';
 import { NotEnabled } from '@/components/features/capabilities/not-enabled';
+import { isExpiringSoon } from '@/components/features/devices/idevid-table';
 
 // #2033 slice 3: the ops this page's reads and controls request.
 const infoOp = 'GET /api/v1/idevid/info';
@@ -263,14 +264,6 @@ export default function IDevIDDetailPage() {
     if (status === 'active') return <Badge variant="default">Active</Badge>;
     if (status === 'expired') return <Badge variant="secondary">Expired</Badge>;
     return <Badge variant="outline">Unknown</Badge>;
-  };
-
-  const isExpiringSoon = (expiresAt?: string): boolean => {
-    if (!expiresAt) return false;
-    const expiryDate = new Date(expiresAt);
-    const now = new Date();
-    const daysUntilExpiry = Math.floor((expiryDate.getTime() - now.getTime()) / (1000 * 60 * 60 * 24));
-    return daysUntilExpiry <= 30 && daysUntilExpiry > 0;
   };
 
   if (!capsLoading && !infoCap.enabled) {

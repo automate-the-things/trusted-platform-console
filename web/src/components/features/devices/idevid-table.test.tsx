@@ -1,0 +1,103 @@
+import { cleanup, render, screen } from '@testing-library/react';
+import type { ReactNode } from 'react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+const { toast, push, service } = vi.hoisted(() => ({
+  toast: vi.fn(),
+  push: vi.fn(),
+  service: {
+    deleteIDevID: vi.fn(),
+    generateIDevID: vi.fn(),
+    deleteIDevIDCertificate: vi.fn(),
+    getIDevIDCertificate: vi.fn(),
+  },
+}));
+
+vi.mock('next/navigation', () => ({ useRouter: () => ({ push }) }));
+vi.mock('@/hooks/use-toast', () => ({ useToast: () => ({ toast }) }));
+vi.mock('@/hooks', async () => {
+  const sdk = await import('trusted-platform-sdk');
+  return { useMutation: sdk.useMutation, useIDevID: () => service };
+});
+
+// Radix menus do not open in jsdom; plain buttons keep the items clickable.
+vi.mock('@/components/ui/dropdown-menu', () => ({
+  DropdownMenu: ({ children }: { children: ReactNode }) => <div>{children}</div>,
+  DropdownMenuTrigger: ({ children }: { children: ReactNode }) => <>{children}</>,
+  DropdownMenuContent: ({ children }: { children: ReactNode }) => <div>{children}</div>,
+  DropdownMenuLabel: ({ children }: { children: ReactNode }) => <div>{children}</div>,
+  DropdownMenuSeparator: () => null,
+  DropdownMenuItem: ({ children, onClick }: { children: ReactNode; onClick?: () => void }) => (
+    <button onClick={onClick}>{children}</button>
+  ),
+}));
+
+import { IDevIDTable, expiresWithin, isExpiringSoon } from './idevid-table';
+import type { IDevID } from '@/types/device';
+
+const HOUR = 60 * 60 * 1000;
+const DAY = 24 * HOUR;
+const NOW = Date.parse('2030-06-01T12:00:00Z');
+
+function row(over: Partial<IDevID> = {}): IDevID {
+  return {
+    id: 'idevid',
+    deviceId: '',
+    deviceName: 'This node',
+    subject: 'node-1',
+    serialNumber: '01ab',
+    status: 'active',
+    issuedAt: '2030-01-01T00:00:00Z',
+    expiresAt: '2099-01-01T00:00:00Z',
+    ...over,
+  } as IDevID;
+}
+
+beforeEach(() => {
+  toast.mockReset();
+  for (const fn of Object.values(service)) fn.mockReset();
+});
+
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
+
+describe('expiresWithin and isExpiringSoon', () => {
+  const at = (ms: number) => new Date(NOW + ms).toISOString();
+
+  it('warns for a certificate that expires in one hour', () => {
+    expect(isExpiringSoon(at(HOUR), NOW)).toBe(true);
+    expect(expiresWithin(at(HOUR), 7, NOW)).toBe(true);
+  });
+
+  it('warns up to the moment of expiry and not after it', () => {
+    expect(isExpiringSoon(at(1), NOW)).toBe(true);
+    expect(isExpiringSoon(at(0), NOW)).toBe(false);
+    expect(isExpiringSoon(at(-HOUR), NOW)).toBe(false);
+  });
+
+  it('counts the window in days to the millisecond', () => {
+    expect(isExpiringSoon(at(30 * DAY), NOW)).toBe(true);
+    expect(isExpiringSoon(at(30 * DAY + 1), NOW)).toBe(false);
+    expect(expiresWithin(at(7 * DAY + HOUR), 7, NOW)).toBe(false);
+  });
+
+  it('never warns for an expiry that is missing or not a date', () => {
+    expect(isExpiringSoon(undefined, NOW)).toBe(false);
+    expect(isExpiringSoon('', NOW)).toBe(false);
+    expect(isExpiringSoon('soon', NOW)).toBe(false);
+  });
+});
+
+describe('IDevIDTable', () => {
+  it('marks a row that expires in one hour as expiring soon', () => {
+    render(<IDevIDTable idevids={[row({ expiresAt: new Date(Date.now() + HOUR).toISOString() })]} />);
+    expect(screen.getByLabelText('Expiring soon')).toBeTruthy();
+  });
+
+  it('does not mark a row far from expiry', () => {
+    render(<IDevIDTable idevids={[row()]} />);
+    expect(screen.queryByLabelText('Expiring soon')).toBeNull();
+  });
+});
