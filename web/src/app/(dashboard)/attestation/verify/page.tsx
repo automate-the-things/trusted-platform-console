@@ -393,6 +393,7 @@ export default function VerifyPage() {
           <DataTable
             columns={columns}
             data={verifications}
+            getRowId={(verification) => verification.id}
             searchKey="deviceName"
             searchPlaceholder="Search by device name..."
             filterableColumns={[

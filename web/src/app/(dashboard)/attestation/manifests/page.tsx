@@ -388,6 +388,7 @@ export default function ManifestsPage() {
           <DataTable
             columns={columns}
             data={manifests}
+            getRowId={(manifest) => manifest.id}
             searchKey="name"
             searchPlaceholder="Search manifests..."
             filterableColumns={[

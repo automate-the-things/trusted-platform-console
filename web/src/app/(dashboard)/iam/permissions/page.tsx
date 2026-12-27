@@ -602,6 +602,7 @@ export default function PermissionsPage() {
               <DataTable
                 columns={groupColumns}
                 data={groups}
+                getRowId={(group) => group.id}
                 searchKey="name"
                 searchPlaceholder="Search groups..."
                 loading={loading}
@@ -630,6 +631,7 @@ export default function PermissionsPage() {
               <DataTable
                 columns={policyColumns}
                 data={policies}
+                getRowId={(policy) => policy.name}
                 searchKey="name"
                 searchPlaceholder="Search policies..."
                 loading={loading}
@@ -702,6 +704,7 @@ export default function PermissionsPage() {
               <DataTable
                 columns={permissionColumns}
                 data={permissions}
+                getRowId={(permission) => permission.id}
                 searchKey="name"
                 searchPlaceholder="Search permissions..."
                 filterableColumns={[

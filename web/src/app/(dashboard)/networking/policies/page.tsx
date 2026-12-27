@@ -270,6 +270,11 @@ export default function SDNPoliciesPage() {
             <DataTable
               columns={columns}
               data={policies}
+              // The server keys a policy by its ID; the type leaves it optional,
+              // so a row without one keeps its position, apart from every ID.
+              getRowId={(policy, index) =>
+                policy.id ? JSON.stringify(["id", policy.id]) : JSON.stringify(["row", index])
+              }
               loading={isLoading}
               searchKey="name"
               searchPlaceholder="Search policies..."

@@ -528,6 +528,7 @@ export default function InvitationsPage() {
             <DataTable
               columns={columns}
               data={invitations}
+              getRowId={(invitation) => invitation.id}
               searchKey="email"
               searchPlaceholder="Search by email..."
             />

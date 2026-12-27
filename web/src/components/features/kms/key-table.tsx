@@ -229,6 +229,7 @@ export function KeyTable({
     <DataTable
       columns={columns}
       data={keys}
+      getRowId={(key) => key.id}
       searchKey="name"
       searchPlaceholder="Search keys by name..."
       filterableColumns={filterableColumns}
