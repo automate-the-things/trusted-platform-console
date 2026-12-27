@@ -61,6 +61,26 @@ export function isExpiringSoon(expiresAt: string | undefined, now: number = Date
   return expiresWithin(expiresAt, EXPIRY_WARNING_DAYS, now);
 }
 
+// An answer the server refused: the SDK's error, or the operation status the
+// server reports as failed. Nothing for an answer that succeeded.
+export interface IDevIDAnswer {
+  success?: boolean;
+  error?: { message?: string };
+  data?: { status?: { success?: boolean; message?: string; error?: { message?: string } } };
+}
+
+/** The refusal in an IDevID answer, with the server's reason, or undefined. */
+export function refusalOf(response: IDevIDAnswer, fallback: string): Error | undefined {
+  if (response.error || response.success === false) {
+    return new Error(response.error?.message || fallback);
+  }
+  const status = response.data?.status;
+  if (!status?.success) {
+    return new Error(status?.error?.message || status?.message || fallback);
+  }
+  return undefined;
+}
+
 interface IDevIDTableProps {
   idevids: IDevID[];
   onIDevIDChange?: () => void;
@@ -77,14 +97,11 @@ export function IDevIDTable({ idevids, onIDevIDChange, emptyMessage }: IDevIDTab
   const renewMutation = useMutation(
     async (deviceName: string) => {
       // Renew by regenerating IDevID
-      const deleteResponse = await idevid.deleteIDevID();
-      if (deleteResponse.error) {
-        throw new Error(deleteResponse.error.message || 'Failed to delete IDevID');
-      }
+      const deleteRefusal = refusalOf(await idevid.deleteIDevID(), 'Failed to delete IDevID');
+      if (deleteRefusal) throw deleteRefusal;
       const generateResponse = await idevid.generateIDevID({});
-      if (generateResponse.error) {
-        throw new Error(generateResponse.error.message || 'Failed to generate IDevID');
-      }
+      const generateRefusal = refusalOf(generateResponse, 'Failed to generate IDevID');
+      if (generateRefusal) throw generateRefusal;
       return generateResponse;
     },
     {
