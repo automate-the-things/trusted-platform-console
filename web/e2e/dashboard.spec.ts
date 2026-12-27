@@ -473,7 +473,7 @@ test.describe('Dashboard Overview', () => {
     await page.goto('/dashboard');
 
     // Tenant info card should be visible
-    await expect(page.getByText('Tenant Information')).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Tenant Information' })).toBeVisible();
     await expect(page.getByText('My Workspace')).toBeVisible();
     // Use exact match to avoid matching "Active Devices" or "Active users"
     await expect(page.getByText('ACTIVE', { exact: true })).toBeVisible();
@@ -675,7 +675,7 @@ test.describe('Loading States', () => {
     await page.goto('/dashboard');
 
     // Wait for data to load
-    await expect(page.getByText('Tenant Information')).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Tenant Information' })).toBeVisible();
     await expect(page.getByText('Quick Actions')).toBeVisible();
     await expect(page.getByText('System Health')).toBeVisible();
   });
@@ -723,7 +723,7 @@ test.describe('Responsive Layout', () => {
 
     // All dashboard sections should be visible
     await expect(page.getByRole('heading', { name: /dashboard/i })).toBeVisible();
-    await expect(page.getByText('Tenant Information')).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Tenant Information' })).toBeVisible();
     await expect(page.getByText('Quick Actions')).toBeVisible();
     await expect(page.getByText('System Health')).toBeVisible();
   });
