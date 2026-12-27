@@ -5,6 +5,7 @@ import {
 } from './fixtures/auth-setup';
 import { mockTenantApi, ApiError } from './fixtures/api-mock';
 import type { TPMInfoResponse } from 'trusted-platform-sdk';
+import { openDetailPage } from './fixtures/static-export';
 
 /**
  * TPM and Attestation E2E Tests
@@ -1489,12 +1490,7 @@ test.describe('Attestation Management', () => {
       await mockAttestationApi(page, { manifests });
       await mockTenantApi(page);
 
-      try {
-        await page.goto('/attestation/detail-test', { waitUntil: 'domcontentloaded', timeout: 30000 });
-      } catch {
-        // Navigation timeout - try again
-        await page.goto('/attestation/detail-test', { waitUntil: 'networkidle', timeout: 30000 });
-      }
+      await openDetailPage(page, '/attestation', 'detail-test');
 
       // Wait for page to stabilize
       await page.waitForTimeout(500);
@@ -1514,7 +1510,7 @@ test.describe('Attestation Management', () => {
       await mockAttestationApi(page, { manifests });
       await mockTenantApi(page);
 
-      await page.goto('/attestation/quote-test');
+      await openDetailPage(page, '/attestation', 'quote-test');
 
       // Verify TPM quote section
       await expect(page.getByRole('heading', { name: 'TPM Quote' })).toBeVisible();
@@ -1529,12 +1525,7 @@ test.describe('Attestation Management', () => {
       await mockAttestationApi(page, { manifests });
       await mockTenantApi(page);
 
-      try {
-        await page.goto('/attestation/verify-test', { waitUntil: 'domcontentloaded', timeout: 30000 });
-      } catch {
-        // Navigation timeout - try again
-        await page.goto('/attestation/verify-test', { waitUntil: 'networkidle', timeout: 30000 });
-      }
+      await openDetailPage(page, '/attestation', 'verify-test');
 
       // Wait for page to stabilize
       await page.waitForTimeout(500);
@@ -1558,12 +1549,7 @@ test.describe('Attestation Management', () => {
       await mockAttestationApi(page, { manifests });
       await mockTenantApi(page);
 
-      try {
-        await page.goto('/attestation/device-test', { waitUntil: 'domcontentloaded', timeout: 30000 });
-      } catch {
-        // Navigation timeout - try again
-        await page.goto('/attestation/device-test', { waitUntil: 'networkidle', timeout: 30000 });
-      }
+      await openDetailPage(page, '/attestation', 'device-test');
 
       // Wait for page to stabilize
       await page.waitForTimeout(500);
@@ -1586,12 +1572,7 @@ test.describe('Attestation Management', () => {
       await mockAttestationApi(page, { manifests: [] });
       await mockTenantApi(page);
 
-      try {
-        await page.goto('/attestation/non-existent', { waitUntil: 'domcontentloaded', timeout: 30000 });
-      } catch {
-        // Navigation timeout - try again
-        await page.goto('/attestation/non-existent', { waitUntil: 'networkidle', timeout: 30000 });
-      }
+      await openDetailPage(page, '/attestation', 'non-existent');
 
       // Wait for page to stabilize
       await page.waitForTimeout(500);
@@ -1616,12 +1597,7 @@ test.describe('Attestation Management', () => {
       await mockAttestationApi(page, { manifests });
       await mockTenantApi(page);
 
-      try {
-        await page.goto('/attestation/back-test', { waitUntil: 'domcontentloaded', timeout: 30000 });
-      } catch {
-        // Navigation timeout - try again
-        await page.goto('/attestation/back-test', { waitUntil: 'networkidle', timeout: 30000 });
-      }
+      await openDetailPage(page, '/attestation', 'back-test');
 
       // Wait for page to stabilize
       await page.waitForTimeout(500);
