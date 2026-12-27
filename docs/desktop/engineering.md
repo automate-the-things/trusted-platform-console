@@ -1,6 +1,6 @@
 # Desktop GUI: engineering
 
-> **Status: NORMATIVE** · Scope: the desktop front end in `cmd/platformctl/frontend/` · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: the desktop front end in `cmd/platformctl/frontend/` · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 > † marks a statement about the Go half or the daemon that the source in this repository cannot confirm.
 
@@ -13,8 +13,10 @@ Paths are relative to `cmd/platformctl/frontend/`. The front end is written in S
 | `npm run dev` | Serves the page with Vite. The bindings are absent, so connecting fails |
 | `npm run lint` | `svelte-check --threshold warning`, which reports errors and warnings |
 | `npm run typecheck` | `svelte-check` with its default threshold |
+| `npm run check` | The same as `typecheck` |
 | `npm test` | Runs the vitest suite |
 | `npm run build` | Writes the static files to `dist/` |
+| `npm run preview` | Serves `dist/` with Vite |
 
 The root targets run the same scripts: see [Standalone build](../standalone-build/engineering.md). The unit has no ESLint and no end-to-end suite.
 
