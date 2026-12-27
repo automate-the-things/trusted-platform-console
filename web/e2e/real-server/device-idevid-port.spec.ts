@@ -131,7 +131,16 @@ test.describe('Device IDevID, real server', () => {
       const answer = await openIDevID(page);
       // The server's list read is the daemon's IDevID info: it carries no `idevids` list.
       expect(Array.isArray(answer.body?.idevids)).toBe(false);
-      await expect(page.getByRole('cell', { name: 'No IDevID certificates found' })).toBeVisible();
+      expect(Array.isArray(answer.body?.payload?.idevids)).toBe(false);
+      // So the list is empty unless the daemon's own IDevID has a certificate,
+      // which is then its one row.
+      expect(rowsOf(answer)).toBeLessThanOrEqual(1);
+      if (rowsOf(answer) === 0) {
+        await expect(page.getByRole('cell', { name: 'No IDevID certificates found' })).toBeVisible();
+      } else {
+        await expect(page.getByRole('cell', { name: 'This node' })).toBeVisible();
+        await expect(page.getByRole('cell', { name: 'No IDevID certificates found' })).toHaveCount(0);
+      }
     });
 
     test('should display Issue IDevID button', async ({ adminPage: page }) => {
@@ -277,17 +286,17 @@ test.describe('Device IDevID, real server', () => {
       await expect(page.getByRole('dialog')).toHaveCount(0);
     });
 
-    // gap: should issue certificate successfully: the form's submit generates the daemon's own IDevID key (POST /api/v1/idevid/generate) and a CSR; the daemon is shared by every real-server spec, so the harness cannot issue without changing state other specs read, and the server issues no per-device certificate the list would then show
+    // gap: should issue certificate successfully: the form's submit generates the daemon's own IDevID key (POST /api/v1/idevid/generate) and a CSR; the daemon is shared by every real-server spec, so the harness cannot issue without changing state other specs read, and the list shows only that one IDevID, not a per-device certificate
   });
 
   test.describe('IDevID Certificate Actions', () => {
-    // gap: should open actions menu: the row menu needs a certificate row, which the page shows only when the daemon's own IDevID has a certificate installed; installing one changes state other specs share (route audit: the IDevID certificate list route)
-    // gap: should navigate to certificate details: needs a certificate row to open from; the one row is the daemon's own IDevID, shown only with a certificate installed, which changes state other specs share
-    // gap: should download certificate: needs a certificate row to open the menu on; the one row is the daemon's own IDevID, shown only with a certificate installed, which changes state other specs share
+    // gap: should open actions menu: the row menu needs a certificate row; not yet written; the pinned daemon starts with a certificate on its own IDevID, so the one row it shows can be read without changing shared state (route audit: the IDevID certificate list route)
+    // gap: should navigate to certificate details: needs a certificate row to open from; not yet written; the pinned daemon starts with a certificate on its own IDevID, so the one row it shows can be read without changing shared state
+    // gap: should download certificate: needs a certificate row to open the menu on; not yet written; the pinned daemon starts with a certificate on its own IDevID, so the one row it shows can be read without changing shared state
     // gap: should renew certificate: needs an active certificate row; renew deletes and regenerates the daemon's own IDevID, which other specs share
     // gap: should revoke certificate with confirmation: needs an active certificate row; revoke deletes the daemon's own IDevID certificate, which other specs share
-    // gap: should cancel revoke when dialog is dismissed: needs an active certificate row; the one row is the daemon's own IDevID, shown only with a certificate installed, which changes state other specs share
-    // gap: should not show renew/revoke for non-active certificates: needs a revoked or expired certificate row; the one row is the daemon's own IDevID, and only an installed certificate past its expiry would make it non-active
+    // gap: should cancel revoke when dialog is dismissed: needs an active certificate row; dismissing the confirm sends nothing, so it is not yet written; the pinned daemon starts with a certificate on its own IDevID, so the one row it shows can be read without changing shared state
+    // gap: should not show renew/revoke for non-active certificates: needs a revoked or expired certificate row; the one row is the daemon's own IDevID, whose pinned certificate is active; only one past its expiry would make it non-active
   });
 
   test.describe('IDevID Error States', () => {
@@ -324,9 +333,9 @@ test.describe('Device IDevID, real server', () => {
   });
 
   test.describe('IDevID Table Display', () => {
-    // gap: should display certificate subject: needs a certificate row; the one row is the daemon's own IDevID, shown only with a certificate installed, which changes state other specs share
-    // gap: should display serial number in monospace font: needs a certificate row; the one row is the daemon's own IDevID, shown only with a certificate installed, which changes state other specs share
-    // gap: should display formatted dates: needs a certificate row with issued and expiry dates; the one row is the daemon's own IDevID, shown only with a certificate installed, which changes state other specs share
+    // gap: should display certificate subject: needs a certificate row; not yet written; the pinned daemon starts with a certificate on its own IDevID, so the one row it shows can be read without changing shared state
+    // gap: should display serial number in monospace font: needs a certificate row; not yet written; the pinned daemon starts with a certificate on its own IDevID, so the one row it shows can be read without changing shared state
+    // gap: should display formatted dates: needs a certificate row with issued and expiry dates; not yet written; the pinned daemon starts with a certificate on its own IDevID, so the one row it shows can be read without changing shared state
     // gap: should display multiple certificates: the daemon has one IDevID per host, so the page shows at most one row
   });
 });
