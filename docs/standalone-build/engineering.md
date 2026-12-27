@@ -1,6 +1,6 @@
 # Standalone build: engineering
 
-> **Status: NORMATIVE** · Scope: building, checking and releasing this repository · Last verified: 2026-12-26
+> **Status: NORMATIVE** · Scope: building, checking and releasing this repository · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
 This repository builds, tests and releases its user interfaces without a checkout of go-trusted-platform.
@@ -62,6 +62,8 @@ These run for every unit that is not skipped.
 - no running unit takes a dependency from a local path (`file:`, `link:` or a bare path), in `package.json` or in `package-lock.json`;
 - no build or test configuration at a unit's root names a path outside the unit that the repository does not hold;
 - no source file imports from outside its unit;
+- no unit test reads a path that the repository does not hold;
+- the server routes fixture is unchanged and comes from the SDK release that `web/package.json` names;
 - `.gitignore` covers the build output;
 - no tracked file is ignored.
 
@@ -112,18 +114,23 @@ The image hash is the first 16 characters of the sha256 over `build/docker/devco
 
 `web/package.json` names `trusted-platform-sdk`, the JavaScript SDK of go-trusted-platform, by its release URL at one exact version, v0.2.99-alpha. The `overrides` entry makes every other use of the package resolve to the same URL. `web/package-lock.json` records the integrity of the file, and `npm ci` refuses any other. The SDK is not in the npm registry.
 
-To take a new release, change the URL in `web/package.json` and run `make lock`, in one commit.
+`web/src/test/fixtures/server-routes/` holds the routes that the server of the same release serves: `routes.golden` is an unchanged copy of `pkg/webservice/v1/testdata/routes.golden` in go-trusted-platform, and `release.json` records its release and sha256. The unit tests compare the console's gates with it.
+
+To take a new release, in one commit:
+
+1. Change the URL in `web/package.json` and run `make lock`.
+2. Copy `routes.golden` from the tag of that release, and update the release and the sha256 in `release.json`.
+3. Run `make check-standalone` and `make test`. `web/src/lib/capability-gate-coverage.test.ts` lists the operations that the console gates but the server does not serve; it fails when the new release serves one of them.
 
 The SDK has no method to start, stop or restart a daemon service. `web/src/hooks/use-platform-services.ts` sends those requests through the SDK's `ApiClient`. The v0.2.99-alpha server does not serve the routes either, so it does not offer the three controls.
 
 ## Open failures in the web unit
 
-`web/` installs, type-checks and builds. Two targets do not pass for it yet ([issue #1](https://github.com/automate-the-things/trusted-platform-console/issues/1)):
+`web/` installs, type-checks, passes its unit tests and builds. One target does not pass for it yet ([issue #1](https://github.com/automate-the-things/trusted-platform-console/issues/1)):
 
 | Target | Cause |
 |---|---|
 | `make lint` | The React hooks rules of `eslint-config-next` report errors in the pages, components and hooks, most of them `react-hooks/set-state-in-effect` |
-| `make test` | Tests in `web/src/lib/` read files that stayed in go-trusted-platform: `docs/ui/coverage-matrix.md`, `pkg/webservice/v1/testdata/routes.golden` and `scripts/web-test-read-paths.sh` |
 
 ## Pending upstream releases
 
