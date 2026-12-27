@@ -25,6 +25,7 @@ vi.mock('next/navigation', () => ({
 const CREATE_PATH = '/api/v1/device/templates/42/create-profile';
 const FULFIL_PATH = '/api/v1/provisioning/sessions/sess-1/fulfill';
 const FULFIL_OP = 'POST /api/v1/provisioning/sessions/{sessionID}/fulfill';
+const CREATE_OP = 'POST /api/v1/device/templates/{id:[0-9]+}/create-profile';
 const SUBMIT_SESSION = 'Create Profile and Provision Device';
 const NOT_CONFIGURED = 'not-configured: provisioning';
 const SESSION_QUERY = 'ekSerial=EK-0007&macAddress=02%3A00%3A00%3A00%3A00%3A07&sessionId=sess-1';
@@ -32,20 +33,31 @@ const SESSION_QUERY = 'ekSerial=EK-0007&macAddress=02%3A00%3A00%3A00%3A00%3A07&s
 // The capabilities answer over the fulfil op; an op in `off` is offered
 // disabled, with the reason a server gives for an unconfigured service.
 function caps(off: string[] = []): Answer {
-  const capabilities = [FULFIL_OP].map((op) =>
+  const capabilities = [FULFIL_OP, CREATE_OP].map((op) =>
     off.includes(op) ? { op, kind: 'route', enabled: false, reason: NOT_CONFIGURED } : { op, kind: 'route', enabled: true }
   );
   return ok({ capabilities, total: capabilities.length, enabled: capabilities.filter((c) => c.enabled).length });
 }
 
-async function renderPage() {
+async function renderPage(routes: Record<string, Answer> = {}) {
   const sent = stubControlPlane({
     'GET /api/v1/device/templates/42': ok({ id: 42, name: 'edge-node', role: 'edge' }),
+    'GET /api/v1/capabilities': caps(),
     [`POST ${CREATE_PATH}`]: ok({ id: 9 }),
+    ...routes,
   });
   const { container } = render(withControlPlane(<CreateProfileClient />));
   await screen.findByRole('heading', { level: 1, name: 'Create Profile from Template' });
   return { sent, form: container.querySelector('form') as HTMLFormElement };
+}
+
+// #14: Create Profile follows the server's capability for the create op.
+async function submitPlain() {
+  const button = await screen.findByRole('button', { name: 'Create Profile' });
+  await waitFor(() => expect(button.getAttribute('data-capability-enabled')).toBe('true'));
+  await act(async () => {
+    fireEvent.click(button);
+  });
 }
 
 describe('CreateProfileClient request body', () => {
@@ -66,9 +78,7 @@ describe('CreateProfileClient request body', () => {
       fireEvent.change(input, { target: { value: `value-of-${input.id}` } });
     }
 
-    await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: 'Create Profile' }));
-    });
+    await submitPlain();
     await screen.findByRole('heading', { name: 'Profile Created' });
 
     const create = sent.find((r) => r.method === 'POST' && r.path === CREATE_PATH);
@@ -94,18 +104,46 @@ describe('CreateProfileClient request body', () => {
     expect(screen.getByLabelText('Static IP Address')).toBeDefined();
   });
 
-  it('sends no fulfil and no capability read without a session', async () => {
+  it('sends no fulfil without a session', async () => {
     const { sent } = await renderPage();
 
     expect(screen.getByRole('button', { name: 'Create Profile' })).toBeDefined();
-    await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: 'Create Profile' }));
-    });
+    await submitPlain();
     await screen.findByRole('heading', { name: 'Profile Created' });
 
     expect(sent.some((r) => r.method === 'POST' && r.path === CREATE_PATH)).toBe(true);
     expect(sent.some((r) => r.path.endsWith('/fulfill'))).toBe(false);
-    expect(sent.some((r) => r.path === '/api/v1/capabilities')).toBe(false);
+  });
+
+  it('treats an answer without a profile id as an error, not a created profile', async () => {
+    await renderPage({ [`POST ${CREATE_PATH}`]: ok({}) });
+    // The toaster outlives a test, so count this test's success toasts only.
+    const successToasts = () => screen.queryAllByText(/^Profile created/).length;
+    const before = successToasts();
+
+    await submitPlain();
+
+    const toast = await screen.findByText('Error creating profile: The server returned no profile id.');
+    expect(toast.getAttribute('data-variant')).toBe('destructive');
+    expect(screen.queryByRole('heading', { name: 'Profile Created' })).toBeNull();
+    expect(successToasts()).toBe(before);
+  });
+
+  it('withholds Create Profile, with the reason, and sends nothing when the create op is not offered', async () => {
+    const { sent } = await renderPage({ 'GET /api/v1/capabilities': caps([CREATE_OP]) });
+
+    const button = screen.getByRole('button', { name: 'Create Profile' }) as HTMLButtonElement;
+    await waitFor(() => {
+      expect(button.getAttribute('data-capability-enabled')).toBe('false');
+      expect(button.getAttribute('title')).toBe(NOT_CONFIGURED);
+    });
+    expect(button.disabled).toBe(true);
+    await act(async () => {
+      fireEvent.click(button);
+      fireEvent.submit(button.closest('form') as HTMLFormElement);
+    });
+
+    expect(sent.some((r) => r.method === 'POST')).toBe(false);
   });
 });
 

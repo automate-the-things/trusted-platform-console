@@ -27,6 +27,10 @@ import type { DeviceRole, CreateProfileFromTemplateRequest } from 'trusted-platf
 import { deviceRoleLabel } from '@/lib/device-role';
 import { profileOverrides } from '@/lib/device-profile-networks';
 import { assignedSessionId } from '@/lib/provisioning-assign';
+import { useCapabilities } from '@/hooks/use-capabilities';
+import { errorMessage } from '@/lib/backend-unavailable';
+
+const CREATE_OP = 'POST /api/v1/device/templates/{id:[0-9]+}/create-profile';
 
 // ============================================================================
 // Helper Functions
@@ -50,6 +54,7 @@ export default function CreateProfileClient() {
   const searchParams = useSearchParams();
   const { toast } = useToast();
   const deviceService = useDevice();
+  const { capability } = useCapabilities();
 
   const [staticIp, setStaticIp] = useState('');
   // #2046: the sessions list's Assign Template opens this page with the
@@ -85,8 +90,11 @@ export default function CreateProfileClient() {
   const createProfileMutation = useMutation(
     async (request: CreateProfileFromTemplateRequest) => {
       const profileResponse = await deviceService.createProfileFromTemplate(request);
-      if (!sessionId || profileResponse.error !== undefined) return profileResponse;
+      if (profileResponse.error !== undefined) return profileResponse;
       const profileId = profileResponse.data?.id;
+      // #14: an answer without a profile id created nothing this page can show.
+      if (!sessionId && !profileId) throw new Error('The server returned no profile id.');
+      if (!sessionId) return profileResponse;
       if (!profileId) {
         throw new Error('The server returned no profile id, so the session was not fulfilled.');
       }
@@ -123,7 +131,7 @@ export default function CreateProfileClient() {
       onError: (err) => {
         toast({
           title: sessionId ? 'Error provisioning device' : 'Error creating profile',
-          description: err.message,
+          description: errorMessage(err, 'The profile was not created.'),
           variant: 'destructive',
         });
       },
@@ -133,6 +141,8 @@ export default function CreateProfileClient() {
   const handleSubmit = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (sessionAmbiguous) return;
+    // A disabled button can still submit the form, so check the capability too.
+    if (!sessionId && !capability(CREATE_OP).enabled) return;
     setFulfilError(null);
 
     try {
@@ -361,12 +371,14 @@ export default function CreateProfileClient() {
               </Button>
             </Gated>
           ) : (
-            <Button type="submit" disabled={createProfileMutation.isLoading}>
-              {createProfileMutation.isLoading && (
-                <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-              )}
-              Create Profile
-            </Button>
+            <Gated op={CREATE_OP}>
+              <Button type="submit" disabled={createProfileMutation.isLoading}>
+                {createProfileMutation.isLoading && (
+                  <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                )}
+                Create Profile
+              </Button>
+            </Gated>
           )}
         </div>
       </form>
