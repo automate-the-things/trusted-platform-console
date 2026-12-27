@@ -125,8 +125,13 @@ export async function openDetailPage(
 ): Promise<void> {
   const base = route.replace(/\/+$/, '');
   await page.goto(`${base}/${PLACEHOLDER}/`);
-  // pushState is only router-integrated once the app has hydrated.
+  // pushState is only router-integrated once the app has hydrated: React
+  // marks the elements it has hydrated with its fiber key, and the router
+  // patches history in an effect of the same commit.
   if (hydrated) await hydrated.waitFor();
+  await page.waitForFunction(() =>
+    Object.keys(document.body).some((key) => key.startsWith('__reactFiber'))
+  );
   await page.waitForLoadState('networkidle');
   await page.evaluate(
     (url) => window.history.pushState(null, '', url),
