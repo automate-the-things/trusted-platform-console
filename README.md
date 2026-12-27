@@ -14,7 +14,7 @@ The three source directories have the same paths in go-trusted-platform, so a ch
 
 ## Status
 
-Alpha, with no release yet. The desktop front end and the web console build here on their own, the web console against the released JavaScript SDK of go-trusted-platform. The web console does not pass `make lint` yet ([open failures](docs/standalone-build/engineering.md#open-failures-in-the-web-unit)). `make e2e` runs the mocked suite and the real-server suite against the go-trusted-platform server of the SDK's release, 0.2.99-alpha ([the server pin](docs/standalone-build/engineering.md#the-server-pin)). The real-server suite cannot load the 0.2.99-alpha SDK package yet, and the integration suite is not wired in yet ([pending upstream releases](docs/standalone-build/engineering.md#pending-upstream-releases)).
+Alpha, with no release yet. The desktop front end and the web console build here on their own, the web console against the released JavaScript SDK of go-trusted-platform. The web console does not pass `make lint` yet ([open failures](docs/standalone-build/engineering.md#open-failures-in-the-web-unit)). `make e2e` runs the mocked suite and the real-server suite against the go-trusted-platform server of the SDK's release, 0.2.99-alpha ([the server pin](docs/standalone-build/engineering.md#the-server-pin)). The real-server suite loads, but the released server refuses its test configuration, and the integration suite is not wired in yet ([pending upstream releases](docs/standalone-build/engineering.md#pending-upstream-releases)).
 
 ## Features
 
