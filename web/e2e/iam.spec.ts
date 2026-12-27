@@ -4,6 +4,7 @@ import {
   createTenantMemberSession,
 } from './fixtures/auth-setup';
 import { mockTenantApi, ApiError } from './fixtures/api-mock';
+import { mockCapabilities } from './fixtures/capabilities-mock';
 import {
   Role,
   Group,
@@ -2356,6 +2357,83 @@ test.describe('IAM Management', () => {
       // Verify group was removed
       const groupsAfter = mockApi.getGroups();
       expect(groupsAfter.length).toBe(0);
+    });
+
+    // #11: Edit in the list opens the group page's form; a new name and a
+    // cleared description are saved, shown, and kept across a reload, and
+    // the group ID and its members do not change.
+    test('edits a group name and description from Edit in the list', async ({ page }) => {
+      test.setTimeout(120000);
+      const users = [
+        createMockIAMUser({ id: 'user-1', email: 'member@example.com', name: 'Member', groups: ['group-1'] }),
+      ];
+      const groups = [
+        createMockIAMGroup({ id: 'group-1', name: 'Edit Group', description: 'Before edit', memberCount: 1 }),
+      ];
+      const mockApi = await mockExtendedIAMApi(page, { initialUsers: users, initialGroups: groups });
+      await mockTenantApi(page);
+      await mockCapabilities(page, [
+        'GET /api/v1/iam/tenants/{tenant}/groups',
+        'GET /api/v1/iam/tenants/{tenant}/groups/{id}',
+        'PUT /api/v1/iam/tenants/{tenant}/groups/{id}',
+        'DELETE /api/v1/iam/tenants/{tenant}/groups/{id}',
+      ]);
+
+      const puts: unknown[] = [];
+      page.on('request', (request) => {
+        if (request.method() === 'PUT' && new URL(request.url()).pathname.endsWith('/groups/group-1')) {
+          puts.push(request.postDataJSON());
+        }
+      });
+
+      await page.goto('/iam/groups');
+      await page.getByRole('row', { name: /Edit Group/i }).getByRole('button').last().click();
+      await page.getByRole('menuitem', { name: 'Edit', exact: true }).click();
+      await expect(page).toHaveURL(/\/iam\/groups\/group-1\/?#edit$/, { timeout: 45000 });
+
+      // Static export: the build emits the group page for __placeholder__
+      // and the client reads the real ID from the URL (see devices.spec.ts).
+      const openGroup = async () => {
+        const read = page.waitForResponse(
+          (response) =>
+            response.request().method() === 'GET' && new URL(response.url()).pathname.endsWith('/groups/group-1'),
+        );
+        await page.goto('/iam/groups/__placeholder__/');
+        await page.getByText(/Error loading group/).waitFor({ timeout: 30000 });
+        await page.waitForLoadState('networkidle');
+        await page.evaluate(() => window.history.pushState(null, '', '/iam/groups/group-1/#edit'));
+        return read;
+      };
+      await openGroup();
+
+      const name = page.getByLabel('Group name');
+      const description = page.getByLabel('Description');
+      await expect(name).toHaveValue('Edit Group', { timeout: 30000 });
+      await expect(description).toHaveValue('Before edit');
+      const save = page.getByRole('button', { name: 'Save' });
+      await expect(save).toBeDisabled();
+
+      await name.fill('Renamed Group');
+      await description.fill('');
+      await save.click();
+
+      await expect(page.getByTestId('group-name')).toHaveText('Renamed Group');
+      await expect(page.getByTestId('group-description')).toHaveText('No description');
+      await expect(save).toBeDisabled();
+      expect(puts).toEqual([
+        { tenantId: expect.any(String), groupId: 'group-1', name: 'Renamed Group', description: '' },
+      ]);
+      expect(mockApi.getGroups()).toEqual([
+        expect.objectContaining({ id: 'group-1', name: 'Renamed Group', description: '', memberCount: 1 }),
+      ]);
+
+      // Read the group again from the server, as a reload does.
+      const reread = openGroup();
+      const answer = (await (await reread).json()) as { group: { id: string }; members: { id: string }[] };
+      expect(answer.group.id).toBe('group-1');
+      expect(answer.members.map((m) => m.id)).toEqual(['user-1']);
+      await expect(page.getByLabel('Group name')).toHaveValue('Renamed Group');
+      await expect(page.getByLabel('Description')).toHaveValue('');
     });
   });
 
