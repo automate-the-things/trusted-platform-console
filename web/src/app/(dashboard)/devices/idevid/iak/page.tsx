@@ -77,7 +77,11 @@ export default function IAKPage() {
 
   const exists = useApi(() => idevid.hasIAK(), [idevid], { enabled: existsEnabled });
   const present = exists.data?.exists === true;
-  const info = useApi(() => idevid.getIAKInfo(), [idevid, present], {
+  // infoTick asks for a fresh key info read after a refresh. The read follows the presence read that refresh just
+  // finished, so it runs only when that answer says the IAK exists: a refetch called from here would still see the
+  // presence from before the refresh and read the info of a key that is gone.
+  const [infoTick, setInfoTick] = React.useState(0);
+  const info = useApi(() => idevid.getIAKInfo(), [idevid, present, infoTick], {
     enabled: infoCapEnabled && present,
   });
 
@@ -89,7 +93,7 @@ export default function IAKPage() {
 
   const refresh = async () => {
     await exists.refetch();
-    if (present && infoCapEnabled) await info.refetch();
+    setInfoTick((tick) => tick + 1);
   };
 
   const run = async (title: string, action: () => Promise<unknown>, done?: string) => {
@@ -160,7 +164,7 @@ export default function IAKPage() {
   const keyInfo = present && infoCapEnabled && !exists.error && !info.error ? info.data?.keyInfo : undefined;
   const readError = exists.error
     ? `HasIAK failed: ${failureMessage(exists.error)}`
-    : info.error
+    : present && info.error
       ? `GetIAKInfo failed: ${failureMessage(info.error)}`
       : "";
 
