@@ -11,6 +11,7 @@ import { useParams, usePathname, useRouter } from 'next/navigation';
 import { resolveDynamicId } from '@/utils/dynamic-route';
 import { useAuth } from '@/contexts/AuthContext';
 import { useIAM, useApi, useMutation, useToast } from '@/hooks';
+import { errorMessage } from '@/lib/backend-unavailable';
 import { useCapabilities } from '@/hooks/use-capabilities';
 import { Gated } from '@/components/features/capabilities/gated';
 import { LegacyUser, UpdateUserInput, LegacyRole, ActivityLogEntry } from '@/types/iam';
@@ -65,6 +66,8 @@ export default function UserDetailPage() {
   const getCap = capability('GET /api/v1/iam/tenants/{tenant}/users/{id}');
 
   const [isEditFormOpen, setIsEditFormOpen] = useState(false);
+  // True from a press of Retry until the read it starts has answered.
+  const [retrying, setRetrying] = useState(false);
 
   // Fetch user using SDK
   const { data: user, isLoading: userLoading, error: userError, refetch: refetchUser } = useApi(
@@ -226,15 +229,39 @@ export default function UserDetailPage() {
     );
   }
 
-  if (userError) {
+  // The SDK answers a refused read with a plain { code, message } object,
+  // not an Error, so the reason is read from its message field.
+  const userErrorReason = userError ? errorMessage(userError, 'Failed to load user') : undefined;
+  const retryUser = async () => {
+    setRetrying(true);
+    try {
+      await refetchUser();
+    } finally {
+      setRetrying(false);
+    }
+  };
+  const loadError = (userErrorReason !== undefined || retrying) && (
+    <div className="space-y-4" role="alert">
+      <p className="text-destructive">
+        {retrying ? 'Reading the user again…' : `Error loading user: ${userErrorReason}`}
+      </p>
+      <Button variant="outline" size="sm" onClick={() => void retryUser()} disabled={retrying}>
+        {retrying ? 'Retrying…' : 'Retry'}
+      </Button>
+    </div>
+  );
+
+  // A first read that failed leaves no record to show. A later read that
+  // fails (after a save or a role change) keeps the record: useApi keeps
+  // its data, and the reason shows above it.
+  if (loadError && !legacyUser) {
     return (
-      <div className="container mx-auto py-6">
-        <Card>
-          <CardContent className="py-6">
-            <p className="text-destructive">
-              Error loading user: {userError instanceof Error ? userError.message : 'Failed to load user'}
-            </p>
-          </CardContent>
+      <div className="container mx-auto py-6 space-y-4">
+        <Button variant="ghost" size="sm" onClick={() => router.push('/iam/users')}>
+          <ArrowLeft className="h-4 w-4 mr-2" /> Back to Users
+        </Button>
+        <Card data-testid="user-load-error">
+          <CardContent className="py-6">{loadError}</CardContent>
         </Card>
       </div>
     );
@@ -278,6 +305,12 @@ export default function UserDetailPage() {
           </Button>
         </Gated>
       </div>
+
+      {loadError && (
+        <Card data-testid="user-load-error">
+          <CardContent className="py-4">{loadError}</CardContent>
+        </Card>
+      )}
 
       {/* User Info Card */}
       <Card>
