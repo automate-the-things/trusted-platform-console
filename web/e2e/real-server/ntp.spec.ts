@@ -1,6 +1,6 @@
 /**
  * NTP page against the real-server harness (#2058, ruling 972), run by
- * `make web-e2e`.
+ * `make e2e` (npm run e2e:real-server).
  *
  * No page.route and no api-mock: the harness's adminPage carries a
  * server-issued session, and the test reads GET /api/v1/capabilities and

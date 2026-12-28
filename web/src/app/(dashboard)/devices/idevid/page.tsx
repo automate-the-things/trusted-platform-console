@@ -5,7 +5,7 @@
  * Display all IDevID certificates with filtering and management capabilities
  */
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import Link from 'next/link';
 import { Plus, Filter, AlertCircle, Fingerprint, KeyRound } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -26,7 +26,7 @@ import {
 } from '@/components/ui/select';
 import { Input } from '@/components/ui/input';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
-import { IDevIDTable } from '@/components/features/devices/idevid-table';
+import { IDevIDTable, expiresWithin } from '@/components/features/devices/idevid-table';
 import { IDevIDForm } from '@/components/features/devices/idevid-form';
 import { Gated } from '@/components/features/capabilities/gated';
 import { NotEnabled } from '@/components/features/capabilities/not-enabled';
@@ -34,6 +34,61 @@ import { useToast } from '@/hooks/use-toast';
 import { useIDevID } from '@/hooks';
 import { useCapabilities } from '@/hooks/use-capabilities';
 import type { IDevID, IDevIDFilters } from '@/types/device';
+import type { GetIDevIDInfoResponse } from 'trusted-platform-sdk';
+
+type ListReply = Partial<GetIDevIDInfoResponse> & { idevids?: IDevID[] };
+
+// GET /api/v1/idevid answers the node's own IDevID (GetIDevIDInfo) inside the
+// response envelope, `payload.keyInfo`. The node has one IDevID, so the list
+// is its certificate when one is installed, and empty otherwise. A reply that
+// carries `idevids` is read as the list.
+function idevidsFromReply(body: unknown): IDevID[] {
+  const reply = (body ?? {}) as ListReply & { payload?: ListReply };
+  const data = reply.payload ?? reply;
+  if (Array.isArray(data.idevids)) return data.idevids;
+  const key = data.keyInfo;
+  const cert = key?.hasCertificate ? key.certificateInfo : undefined;
+  if (!cert) return [];
+  const expiry = cert.expiresAt ? Date.parse(cert.expiresAt) : NaN;
+  // No status is claimed for an expiry that is absent or not a date.
+  const status = Number.isNaN(expiry) ? undefined : expiry < Date.now() ? 'expired' : 'active';
+  return [
+    {
+      id: 'idevid',
+      deviceId: '',
+      deviceName: 'This node',
+      subject: cert.subjectCn ?? '',
+      serialNumber: cert.serialNumber ?? '',
+      ...(status ? { status } : {}),
+      issuedAt: cert.issuedAt ?? '',
+      expiresAt: cert.expiresAt ?? '',
+    } as IDevID,
+  ];
+}
+
+// The server route takes no filter, so the filters apply to the rows that were
+// read. A row matches every filter that is set: the search looks in the
+// device name, subject and serial number; a status filter wants that status;
+// an expiry filter wants a certificate that has not expired and expires
+// within that many days.
+function filterIDevIDs(rows: IDevID[], filters: IDevIDFilters, now = Date.now()): IDevID[] {
+  const search = filters.search?.trim().toLowerCase();
+  return rows.filter((row) => {
+    if (filters.status && row.status !== filters.status) return false;
+    if (filters.expiringDays !== undefined && !expiresWithin(row.expiresAt, filters.expiringDays, now)) {
+      return false;
+    }
+    if (search) {
+      const fields = [row.deviceName, row.subject, row.serialNumber];
+      if (!fields.some((field) => field?.toLowerCase().includes(search))) return false;
+    }
+    return true;
+  });
+}
+
+function hasFilter(filters: IDevIDFilters): boolean {
+  return Boolean(filters.status || filters.search || filters.expiringDays !== undefined);
+}
 
 export default function IDevIDPage() {
   const { toast } = useToast();
@@ -48,46 +103,68 @@ export default function IDevIDPage() {
   const listCap = capability('GET /api/v1/idevid');
   const listEnabled = !capsLoading && listCap.enabled;
 
-  const fetchIDevIDs = async () => {
-    setIsLoading(true);
-    try {
+  // The list turning on starts a read: loading from the render that changes
+  // it. A filter change does not read again: it filters the rows read.
+  const [readFor, setReadFor] = useState(listEnabled);
+  if (readFor !== listEnabled) {
+    setReadFor(listEnabled);
+    if (listEnabled) setIsLoading(true);
+  }
+  const shown = useMemo(() => filterIDevIDs(idevids, filters), [idevids, filters]);
+  const filtered = hasFilter(filters);
+
+  // The reads set state only in their promise callbacks, once they answer.
+  const readIDevIDs = () => {
+    const ask = async () => {
       const response = await fetch('/api/v1/idevid');
       if (!response.ok) {
         throw new Error('Failed to fetch IDevID certificates');
       }
-      const data = await response.json();
-      setIDevIDs(data.idevids || []);
-    } catch (error) {
-      toast({
-        title: 'Error',
-        description: error instanceof Error ? error.message : 'Failed to fetch IDevID certificates',
-        variant: 'destructive',
+      return response.json();
+    };
+    return ask()
+      .then((data) => {
+        setIDevIDs(idevidsFromReply(data));
+      })
+      .catch((error: unknown) => {
+        toast({
+          title: 'Error',
+          description: error instanceof Error ? error.message : 'Failed to fetch IDevID certificates',
+          variant: 'destructive',
+        });
+        setIDevIDs([]);
+      })
+      .finally(() => {
+        setIsLoading(false);
       });
-      setIDevIDs([]);
-    } finally {
-      setIsLoading(false);
-    }
   };
 
-  const fetchExpiringCertificates = async () => {
-    try {
+  const fetchIDevIDs = () => {
+    setIsLoading(true);
+    return readIDevIDs();
+  };
+
+  const fetchExpiringCertificates = () => {
+    const ask = async () => {
       const response = await fetch('/api/v1/idevid/expiring');
-      if (response.ok) {
-        const data = await response.json();
-        setExpiringCount(data.count || 0);
-      }
-    } catch (error) {
-      // Silent fail - this is just a warning
-      console.error('Failed to fetch expiring certificates:', error);
-    }
+      return response.ok ? response.json() : undefined;
+    };
+    return ask()
+      .then((data) => {
+        if (data !== undefined) setExpiringCount(data.count || 0);
+      })
+      .catch((error: unknown) => {
+        // Silent fail - this is just a warning
+        console.error('Failed to fetch expiring certificates:', error);
+      });
   };
 
   useEffect(() => {
     if (!listEnabled) return;
-    fetchIDevIDs();
+    readIDevIDs();
     fetchExpiringCertificates();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [filters, listEnabled]);
+  }, [listEnabled]);
 
   const handleSuccess = () => {
     setIsDialogOpen(false);
@@ -200,7 +277,7 @@ export default function IDevIDPage() {
               <SelectItem value="90">Expiring in 90 days</SelectItem>
             </SelectContent>
           </Select>
-          {(filters.status || filters.search || filters.expiringDays) && (
+          {filtered && (
             <Button
               variant="ghost"
               onClick={() => setFilters({})}
@@ -221,7 +298,13 @@ export default function IDevIDPage() {
           </div>
         </div>
       ) : (
-        <IDevIDTable idevids={idevids} onIDevIDChange={fetchIDevIDs} />
+        <IDevIDTable
+          idevids={shown}
+          onIDevIDChange={fetchIDevIDs}
+          emptyMessage={
+            filtered ? 'No IDevID certificate matches the filters' : undefined
+          }
+        />
       )}
     </div>
   );

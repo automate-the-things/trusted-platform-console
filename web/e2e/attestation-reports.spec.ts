@@ -362,7 +362,10 @@ test.describe('Fleet table attestation column (#428)', () => {
     await mockTenantApi(page);
     await page.goto('/devices');
 
-    const rowFor = (name: string) => page.getByRole('row').filter({ hasText: name });
+    // By the name's own button: a text filter for 'Synced-Node' also matches
+    // the row of 'Unsynced-Node'.
+    const rowFor = (name: string) =>
+      page.getByRole('row').filter({ has: page.getByRole('button', { name, exact: true }) });
     await expect(rowFor('Unsynced-Node').getByTestId('fleet-clock-unsynced')).toContainText('Clock unsynced');
     await expect(rowFor('Synced-Node').getByTestId('fleet-clock-unsynced')).toHaveCount(0);
   });
@@ -379,7 +382,7 @@ test.describe('Fleet table attestation column (#428)', () => {
 
     const row = page.getByRole('row').filter({ hasText: 'Refresh-Me' });
     await expect(row.getByTestId('fleet-report')).toContainText('stale');
-    await row.getByRole('button', { name: 'Open menu' }).click();
+    await row.getByRole('button', { name: 'Actions for Refresh-Me' }).click();
     await page.getByRole('menuitem', { name: /refresh attestation/i }).click();
 
     await expect(page.getByText('Collection enqueued')).toBeVisible();
@@ -394,7 +397,10 @@ test.describe('Fleet table attestation column (#428)', () => {
     await page.goto('/devices');
 
     const row = page.getByRole('row').filter({ hasText: 'No-Reporting' });
-    await expect(row.getByText('Reporting not configured')).toBeVisible();
+    // The SDK retries a 503 on a read three times with exponential backoff
+    // (1 s, 2 s, 4 s plus up to 30 % jitter, DEFAULT_RETRY_CONFIG) before the
+    // page sees the error, so the column settles after about 9 s.
+    await expect(row.getByText('Reporting not configured')).toBeVisible({ timeout: 20_000 });
     await expect(row.getByTestId('fleet-never-collected')).toHaveCount(0);
   });
 });

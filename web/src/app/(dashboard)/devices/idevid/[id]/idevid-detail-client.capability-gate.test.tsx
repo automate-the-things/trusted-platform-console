@@ -2,7 +2,7 @@
 // it fetches; Renew follows POST /api/v1/idevid/generate and DELETE
 // /api/v1/idevid, Revoke DELETE /api/v1/idevid/certificate and Download
 // GET /api/v1/idevid/certificate. Verify Chain requests no route.
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const caps = vi.hoisted(() => ({ capability: vi.fn(), loading: false }));
@@ -46,20 +46,28 @@ const revokeOp = 'DELETE /api/v1/idevid/certificate';
 const downloadOp = 'GET /api/v1/idevid/certificate';
 const reason = 'not-configured: idevid';
 
+// The info read answers the node's own IDevID key (GetIDevIDInfoResponse).
 const detail = {
-  deviceName: 'dev-one',
-  status: 'active',
-  subject: 'CN=dev-one',
-  serialNumber: '01',
-  signatureAlgorithm: 'SHA256-RSA',
-  issuedAt: '2026-01-01T00:00:00Z',
-  expiresAt: '2030-01-01T00:00:00Z',
-  keyAlgorithm: 'RSA',
-  keySize: 2048,
-  publicKey: 'pk',
-  chain: { certificate: 'c', intermediate: [], root: 'r' },
-  extensions: {},
-  renewals: [],
+  keyInfo: {
+    handle: 25165826,
+    algorithm: 'RSA_2048',
+    publicKeyPem: 'pk',
+    createdAt: '2026-01-01T00:00:00Z',
+    hasCertificate: true,
+    certificateInfo: {
+      keyType: 'IDevID',
+      tpmHandle: 25165826,
+      subjectCn: 'dev-one',
+      issuerCn: 'dev-issuer',
+      serialNumber: '01',
+      fingerprint: 'ff',
+      keyAlgorithm: 'RSA',
+      signatureAlgorithm: 'SHA256-RSA',
+      keySize: 2048,
+      issuedAt: '2026-01-01T00:00:00Z',
+      expiresAt: '2099-01-01T00:00:00Z',
+    },
+  },
 };
 
 function offOnly(off: string) {
@@ -89,6 +97,7 @@ describe('IDevIDDetailPage capability gate', () => {
     caps.capability.mockReset();
     caps.capability.mockImplementation(() => ({ enabled: true }));
     for (const fn of Object.values(service)) fn.mockReset();
+    toast.mockReset();
     service.getIDevIDInfo.mockResolvedValue({ data: detail });
     vi.spyOn(window, 'confirm').mockReturnValue(true);
   });
@@ -96,6 +105,20 @@ describe('IDevIDDetailPage capability gate', () => {
   afterEach(() => {
     cleanup();
     vi.restoreAllMocks();
+  });
+
+  it('warns until the moment of expiry: a certificate that expires in one hour', async () => {
+    const inOneHour = new Date(Date.now() + 60 * 60 * 1000).toISOString();
+    service.getIDevIDInfo.mockResolvedValue({
+      data: { keyInfo: { ...detail.keyInfo, certificateInfo: { ...detail.keyInfo.certificateInfo, expiresAt: inOneHour } } },
+    });
+    await renderLoaded();
+    expect(screen.getByText('Certificate Expiring Soon')).toBeTruthy();
+  });
+
+  it('gives no expiry warning for a certificate far from expiry', async () => {
+    await renderLoaded();
+    expect(screen.queryByText('Certificate Expiring Soon')).toBeNull();
   });
 
   it('shows the reason in place of the details and reads nothing when the info op is off', async () => {
@@ -166,6 +189,47 @@ describe('IDevIDDetailPage capability gate', () => {
     expect(service.getIDevIDCertificate).not.toHaveBeenCalled();
   });
 
+  it('shows the key details the server answers for a key without a certificate', async () => {
+    service.getIDevIDInfo.mockResolvedValue({
+      data: {
+        keyInfo: { handle: 1, algorithm: 'ECDSA_P256', createdAt: '2026-01-01T00:00:00Z', hasCertificate: false },
+      },
+    });
+    render(<IDevIDDetailPage />);
+    expect(await screen.findByRole('heading', { name: 'IDevID' })).toBeTruthy();
+    expect(screen.getByText('ECDSA_P256')).toBeTruthy();
+    expect(screen.getByText('0x00000001')).toBeTruthy();
+    expect(screen.getByText('No certificate is installed for this key.')).toBeTruthy();
+    expect(screen.queryByText('Invalid Date')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Revoke' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Download' })).toBeNull();
+  });
+
+  it('shows the installed certificate the server answers', async () => {
+    await renderLoaded();
+    expect(screen.getByText('dev-issuer')).toBeTruthy();
+    expect(screen.getByText('01')).toBeTruthy();
+    expect(screen.getByText('SHA256-RSA')).toBeTruthy();
+    expect(screen.getByText('Active')).toBeTruthy();
+    expect(screen.getByText('2048 bits')).toBeTruthy();
+  });
+
+  it('claims no status and no date for a certificate without a readable expiry', async () => {
+    service.getIDevIDInfo.mockResolvedValue({
+      data: {
+        keyInfo: {
+          ...detail.keyInfo,
+          certificateInfo: { ...detail.keyInfo.certificateInfo, expiresAt: '' },
+        },
+      },
+    });
+    await renderLoaded();
+    expect(screen.queryByText('Invalid Date')).toBeNull();
+    expect(screen.queryByText('Active')).toBeNull();
+    expect(screen.getByText('Unknown')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Revoke' })).toBeNull();
+  });
+
   it('offers every control when the server does', async () => {
     await renderLoaded();
     expect(service.getIDevIDInfo).toHaveBeenCalled();
@@ -174,5 +238,91 @@ describe('IDevIDDetailPage capability gate', () => {
       expect(b.disabled).toBe(false);
       expect(b.hasAttribute('title')).toBe(false);
     }
+  });
+
+  const done = { success: true, data: { status: { success: true, message: 'ok' } } };
+
+  it('reports a renew the generate step refuses as a failure', async () => {
+    service.deleteIDevID.mockResolvedValue(done);
+    service.generateIDevID.mockResolvedValue({ success: false, error: { message: 'generate refused' } });
+    await renderLoaded();
+    fireEvent.click(button('Renew'));
+    await waitFor(() =>
+      expect(toast).toHaveBeenCalledWith(
+        expect.objectContaining({ variant: 'destructive', description: 'generate refused' }),
+      ),
+    );
+    expect(toast).not.toHaveBeenCalledWith(expect.objectContaining({ title: 'Success' }));
+  });
+
+  it('reports a renew the delete step refuses as a failure and generates nothing', async () => {
+    service.deleteIDevID.mockResolvedValue({ success: false, error: { message: 'delete refused' } });
+    await renderLoaded();
+    fireEvent.click(button('Renew'));
+    await waitFor(() =>
+      expect(toast).toHaveBeenCalledWith(
+        expect.objectContaining({ variant: 'destructive', description: 'delete refused' }),
+      ),
+    );
+    expect(service.generateIDevID).not.toHaveBeenCalled();
+  });
+
+  it('reports a renew as done only when both steps succeed', async () => {
+    service.deleteIDevID.mockResolvedValue(done);
+    service.generateIDevID.mockResolvedValue(done);
+    await renderLoaded();
+    fireEvent.click(button('Renew'));
+    await waitFor(() =>
+      expect(toast).toHaveBeenCalledWith(
+        expect.objectContaining({ title: 'Success', description: 'Certificate renewed successfully' }),
+      ),
+    );
+  });
+
+  it('reports a revoke the server refuses as a failure', async () => {
+    service.deleteIDevIDCertificate.mockResolvedValue({
+      success: true,
+      data: { status: { success: false, message: 'no certificate installed' } },
+    });
+    await renderLoaded();
+    fireEvent.click(button('Revoke'));
+    await waitFor(() =>
+      expect(toast).toHaveBeenCalledWith(
+        expect.objectContaining({ variant: 'destructive', description: 'no certificate installed' }),
+      ),
+    );
+    expect(toast).not.toHaveBeenCalledWith(expect.objectContaining({ title: 'Success' }));
+  });
+
+  it('saves no file and shows an error when the download answer says it failed without an error field', async () => {
+    const createObjectURL = vi.fn(() => 'blob:x');
+    Object.assign(window.URL, { createObjectURL, revokeObjectURL: vi.fn() });
+    service.getIDevIDCertificate.mockResolvedValue({
+      success: false,
+      data: { certificate: { pem: '-----BEGIN CERTIFICATE-----' } },
+    });
+    await renderLoaded();
+    fireEvent.click(button('Download'));
+    await waitFor(() =>
+      expect(toast).toHaveBeenCalledWith(
+        expect.objectContaining({
+          variant: 'destructive',
+          description: 'Failed to download certificate: the server refused the request',
+        }),
+      ),
+    );
+    expect(toast).not.toHaveBeenCalledWith(expect.objectContaining({ title: 'Success' }));
+    expect(createObjectURL).not.toHaveBeenCalled();
+  });
+
+  it('reports a revoke as done when the server succeeds', async () => {
+    service.deleteIDevIDCertificate.mockResolvedValue(done);
+    await renderLoaded();
+    fireEvent.click(button('Revoke'));
+    await waitFor(() =>
+      expect(toast).toHaveBeenCalledWith(
+        expect.objectContaining({ title: 'Success', description: 'Certificate revoked successfully' }),
+      ),
+    );
   });
 });

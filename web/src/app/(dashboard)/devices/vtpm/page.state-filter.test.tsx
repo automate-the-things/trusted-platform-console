@@ -98,6 +98,22 @@ describe("vTPM state filter", () => {
   });
 });
 
+describe("vTPM list read error", () => {
+  // A failed read used to leave the empty table, which says there is no vTPM.
+  it("says the error in place of the list, and Retry reads the list again", async () => {
+    vtpm.listBundles.mockResolvedValueOnce({ error: { message: "bundles unavailable", status: 500 } });
+    render(<VTPMPage />);
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain("Failed to load vTPM instances");
+    expect(alert.textContent).toContain("bundles unavailable");
+    expect(screen.queryByRole("table")).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect((await screen.findAllByText("vm-alpha")).some((el) => el.closest("tr"))).toBe(true);
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+});
+
 describe("vTPM list row name", () => {
   // The REST BundleResponse (pkg/api/rest/vtpm_handlers.go) sends hostname at
   // the top level and no manifest: the row shows that host name, not the ID.

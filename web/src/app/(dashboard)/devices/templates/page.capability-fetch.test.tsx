@@ -61,7 +61,7 @@ function routes(off: string[]) {
       case 'GET /api/v1/capabilities':
         return Promise.resolve(caps(off));
       case 'GET /api/v1/device/templates':
-        return Promise.resolve(ok({ templates: [template], pagination: { total: 1 } }));
+        return Promise.resolve(ok({ templates: [template, { ...template, id: 8, name: 'tmpl-two' }], pagination: { total: 2 } }));
       default:
         return Promise.resolve(jsonResponse(404, { code: 404, error: `no route ${key}`, success: false }));
     }
@@ -114,5 +114,11 @@ describe('DeviceTemplatesPage list fetch follows its capability', () => {
     await screen.findByText('tmpl-one');
     expect(callsTo('GET', '/api/v1/device/templates')).toHaveLength(1);
     expect(screen.queryByTestId('templates-not-enabled')).toBeNull();
+  });
+
+  it('names the menu button of each row for its template', async () => {
+    renderPage([]);
+    expect(await screen.findByRole('button', { name: 'Actions for tmpl-one' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Actions for tmpl-two' })).toBeTruthy();
   });
 });

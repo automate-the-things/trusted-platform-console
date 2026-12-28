@@ -41,6 +41,17 @@ const AVAILABLE_SCOPES = [
   { value: 'admin', label: 'Admin', description: 'Full administrative access' },
 ];
 
+/** An empty token that expires one month from now. */
+function blankToken(): CreateTokenInput {
+  const oneMonthFromNow = new Date();
+  oneMonthFromNow.setMonth(oneMonthFromNow.getMonth() + 1);
+  return {
+    name: '',
+    scopes: [],
+    expiresAt: oneMonthFromNow.toISOString().split('T')[0],
+  };
+}
+
 /**
  * Token creation form component
  */
@@ -59,21 +70,16 @@ export function TokenForm({
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [customScope, setCustomScope] = useState('');
 
-  React.useEffect(() => {
+  // Reset the form when the dialog opens, in the render that opens it.
+  const [wasOpen, setWasOpen] = useState(false);
+  if (wasOpen !== open) {
+    setWasOpen(open);
     if (open) {
-      // Reset form when dialog opens
-      const oneMonthFromNow = new Date();
-      oneMonthFromNow.setMonth(oneMonthFromNow.getMonth() + 1);
-
-      setFormData({
-        name: '',
-        scopes: [],
-        expiresAt: oneMonthFromNow.toISOString().split('T')[0],
-      });
+      setFormData(blankToken());
       setErrors({});
       setCustomScope('');
     }
-  }, [open]);
+  }
 
   const validate = (): boolean => {
     const newErrors: Record<string, string> = {};

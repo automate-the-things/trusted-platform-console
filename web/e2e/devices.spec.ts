@@ -24,6 +24,7 @@ import {
   mockDeviceApi,
   mockProfileApi,
 } from './fixtures/device-api-mock';
+import { openDetailPage } from './fixtures/static-export';
 
 // ============================================================================
 // Test Suites
@@ -57,18 +58,22 @@ test.describe('Devices Management', () => {
       await expect(page.getByRole('columnheader', { name: 'Status', exact: true })).toBeVisible();
       await expect(page.getByRole('columnheader', { name: /actions/i })).toBeVisible();
 
-      // Verify devices are displayed (model is used as display name)
-      await expect(page.getByText('Server-01')).toBeVisible();
-      await expect(page.getByText('VM-01')).toBeVisible();
+      // Verify devices are displayed (the serial is the display name)
+      await expect(page.getByText('SN-00000001')).toBeVisible();
+      await expect(page.getByText('SN-00000002')).toBeVisible();
     });
 
     test('should display device status badges correctly', async ({ page }) => {
-      // Note: SDK Device type does not have status field.
-      // The page hardcodes all devices to 'online' status during transformation.
-      // This test verifies that the UI displays the hardcoded status.
+      // The status derives from the lifecycle state and the heartbeat
+      // (src/lib/device-status.ts): a fresh heartbeat is Online, a stale
+      // one Offline, none Unknown.
       const devices = [
-        createMockDevice({ id: 1, model: 'Online-Device' }),
-        createMockDevice({ id: 2, model: 'Another-Device' }),
+        createMockDevice({ id: 1, model: 'Online-Device', last_heartbeat_at: new Date().toISOString() }),
+        createMockDevice({
+          id: 2,
+          model: 'Offline-Device',
+          last_heartbeat_at: new Date(Date.now() - 60 * 60_000).toISOString(),
+        }),
       ];
 
       await mockDeviceApi(page, { initialDevices: devices });
@@ -76,8 +81,10 @@ test.describe('Devices Management', () => {
 
       await page.goto('/devices');
 
-      // All devices should show as Online since status is hardcoded
-      await expect(page.locator('text=Online').first()).toBeVisible();
+      const online = page.getByRole('row').filter({ hasText: 'Online-Device' });
+      await expect(online.getByRole('cell', { name: 'Online', exact: true })).toBeVisible();
+      const offline = page.getByRole('row').filter({ hasText: 'Offline-Device' });
+      await expect(offline.getByRole('cell', { name: 'Offline', exact: true })).toBeVisible();
     });
 
     test('should display device type badges correctly', async ({ page }) => {
@@ -140,27 +147,23 @@ test.describe('Devices Management', () => {
 
       await page.goto('/devices');
 
-      // Wait for devices to load
-      await expect(page.getByText('Production-Server')).toBeVisible();
+      // Wait for devices to load (the serial is the display name)
+      await expect(page.getByText('PROD-001')).toBeVisible();
 
-      // Search for 'Production'
-      await page.fill('input[placeholder*="Search"]', 'Production');
+      // Search for 'PROD': the client-side filter matches the name and serial
+      await page.getByPlaceholder('Search devices...').fill('PROD');
 
-      // Only Production-Server should be visible (client-side filter)
-      await expect(page.getByText('Production-Server')).toBeVisible();
+      // Only PROD-001 should be visible
+      await expect(page.getByText('PROD-001')).toBeVisible();
+      await expect(page.getByText('DEV-001')).toBeHidden();
     });
 
-    // Tests type filter functionality. Since SDK doesn't have device type,
-    // all devices are hardcoded to 'physical'. This test verifies:
-    // - Selecting 'physical' keeps all devices visible
-    // - Selecting 'virtual' hides all devices (none match)
-    // SKIP: Filter dropdown UI not yet implemented
-    test.skip('should filter devices by type', async ({ page }) => {
-      test.setTimeout(90000);
-
+    // Every device the SDK returns is physical, and its status derives from
+    // its lifecycle state and heartbeat.
+    test('should filter devices by type and status', async ({ page }) => {
       const devices = [
-        createMockDevice({ id: 1, model: 'Device-Alpha' }),
-        createMockDevice({ id: 2, model: 'Device-Beta' }),
+        createMockDevice({ id: 1, model: 'Device-Online', state: 'active', last_heartbeat_at: new Date().toISOString() }),
+        createMockDevice({ id: 2, model: 'Device-Silent' }),
       ];
 
       await mockDeviceApi(page, { initialDevices: devices });
@@ -168,106 +171,32 @@ test.describe('Devices Management', () => {
 
       await page.goto('/devices');
 
-      // Wait for devices to load
-      await expect(page.getByText('Device-Alpha')).toBeVisible({ timeout: 15000 });
-      await expect(page.getByText('Device-Beta')).toBeVisible();
+      await expect(page.getByText('Device-Online')).toBeVisible();
+      await expect(page.getByText('Device-Silent')).toBeVisible();
 
-      // Filter by physical type - all devices should remain visible (all are physical)
-      // Use more flexible locator for the type filter button
-      const typeSelect = page.locator('button').filter({ hasText: /all types|type/i }).first();
-      const typeSelectVisible = await typeSelect.isVisible({ timeout: 5000 }).catch(() => false);
+      const typeFilter = page.getByRole('combobox').filter({ hasText: /all types|physical|virtual/i });
+      const statusFilter = page.getByRole('combobox').filter({ hasText: /all statuses|online|offline|disabled|unknown/i });
 
-      if (!typeSelectVisible) {
-        // Filter button may not exist or have different text - skip the filter test
-        const alphaVisible = await page.getByText('Device-Alpha').isVisible();
-        expect(alphaVisible).toBe(true);
-        return;
-      }
+      await typeFilter.click();
+      await page.getByRole('option', { name: 'Virtual' }).click();
+      await expect(page.getByText('No devices found')).toBeVisible();
+      await expect(page.getByText('Device-Online')).toHaveCount(0);
+      await expect(page.getByText('Device-Silent')).toHaveCount(0);
 
-      await typeSelect.click();
+      await typeFilter.click();
+      await page.getByRole('option', { name: 'Physical' }).click();
+      await expect(page.getByText('Device-Online')).toBeVisible();
+      await expect(page.getByText('Device-Silent')).toBeVisible();
 
-      // Wait for dropdown to appear and select physical
-      const physicalOption = page.getByRole('option', { name: /physical/i }).first();
-      const physicalVisible = await physicalOption.isVisible({ timeout: 5000 }).catch(() => false);
-      if (physicalVisible) {
-        await physicalOption.click();
+      await statusFilter.click();
+      await page.getByRole('option', { name: 'Online' }).click();
+      await expect(page.getByText('Device-Online')).toBeVisible();
+      await expect(page.getByText('Device-Silent')).toHaveCount(0);
 
-        // Both devices should still be visible (both are 'physical' type)
-        await expect(page.getByText('Device-Alpha')).toBeVisible();
-        await expect(page.getByText('Device-Beta')).toBeVisible();
-
-        // Now filter by virtual type - no devices should be visible
-        await typeSelect.click();
-        const virtualOption = page.getByRole('option', { name: /virtual/i }).first();
-        const virtualVisible = await virtualOption.isVisible({ timeout: 5000 }).catch(() => false);
-        if (virtualVisible) {
-          await virtualOption.click();
-
-          // No devices should be visible (none are 'virtual' type)
-          await expect(page.getByText('Device-Alpha')).not.toBeVisible();
-          await expect(page.getByText('Device-Beta')).not.toBeVisible();
-        }
-      }
-    });
-
-    // Tests status filter functionality. Since SDK doesn't have device status,
-    // all devices are hardcoded to 'online'. This test verifies:
-    // - Selecting 'online' keeps all devices visible
-    // - Selecting 'offline' hides all devices (none match)
-    // SKIP: Filter dropdown UI not yet implemented
-    test.skip('should filter devices by status', async ({ page }) => {
-      test.setTimeout(90000);
-
-      const devices = [
-        createMockDevice({ id: 1, model: 'Device-One' }),
-        createMockDevice({ id: 2, model: 'Device-Two' }),
-      ];
-
-      await mockDeviceApi(page, { initialDevices: devices });
-      await mockTenantApi(page);
-
-      await page.goto('/devices');
-
-      // Wait for devices to load
-      await expect(page.getByText('Device-One')).toBeVisible({ timeout: 15000 });
-      await expect(page.getByText('Device-Two')).toBeVisible();
-
-      // Filter by online status - all devices should remain visible (all are online)
-      // Use more flexible locator for the status filter button
-      const statusSelect = page.locator('button').filter({ hasText: /all statuses|status/i }).first();
-      const statusSelectVisible = await statusSelect.isVisible({ timeout: 5000 }).catch(() => false);
-
-      if (!statusSelectVisible) {
-        // Filter button may not exist or have different text - skip the filter test
-        const oneVisible = await page.getByText('Device-One').isVisible();
-        expect(oneVisible).toBe(true);
-        return;
-      }
-
-      await statusSelect.click();
-
-      // Wait for dropdown to appear and select online
-      const onlineOption = page.getByRole('option', { name: /online/i }).first();
-      const onlineVisible = await onlineOption.isVisible({ timeout: 5000 }).catch(() => false);
-      if (onlineVisible) {
-        await onlineOption.click();
-
-        // Both devices should still be visible (both are 'online' status)
-        await expect(page.getByText('Device-One')).toBeVisible();
-        await expect(page.getByText('Device-Two')).toBeVisible();
-
-        // Now filter by offline status - no devices should be visible
-        await statusSelect.click();
-        const offlineOption = page.getByRole('option', { name: /offline/i }).first();
-        const offlineVisible = await offlineOption.isVisible({ timeout: 5000 }).catch(() => false);
-        if (offlineVisible) {
-          await offlineOption.click();
-
-          // No devices should be visible (none are 'offline' status)
-          await expect(page.getByText('Device-One')).not.toBeVisible();
-          await expect(page.getByText('Device-Two')).not.toBeVisible();
-        }
-      }
+      await statusFilter.click();
+      await page.getByRole('option', { name: 'Unknown' }).click();
+      await expect(page.getByText('Device-Silent')).toBeVisible();
+      await expect(page.getByText('Device-Online')).toHaveCount(0);
     });
 
     test('should clear filters', async ({ page }) => {
@@ -301,18 +230,27 @@ test.describe('Devices Management', () => {
     });
 
     test('should display TPM status for devices', async ({ page }) => {
-      // Device with attestPub will show as having TPM with 'Unknown' manufacturer (SDK limitation)
-      // Device without attestPub will show 'No TPM'
+      // The SDK carries no TPM details: a device with attestPub shows its
+      // model as the TPM manufacturer, and 'Unknown' when it has no model.
+      // A device without attestPub shows 'No TPM'.
       const devices = [
         createMockDevice({
           id: 1,
-          model: 'TPM-Device',
-          attestPub: 'mock-attest-pub-key',
+          serial: 'TPM-001',
+          model: 'TPM-Model',
+          attest_pub: 'mock-attest-pub-key',
+        }),
+        createMockDevice({
+          id: 3,
+          serial: 'TPM-002',
+          attest_pub: 'mock-attest-pub-key',
+          // A fresh heartbeat makes the status Online, so 'Unknown' is the TPM cell.
+          last_heartbeat_at: new Date().toISOString(),
         }),
         createMockDevice({
           id: 2,
           model: 'No-TPM-Device',
-          attestPub: undefined,
+          attest_pub: undefined,
         }),
       ];
 
@@ -321,8 +259,10 @@ test.describe('Devices Management', () => {
 
       await page.goto('/devices');
 
-      // Device with attestPub should show 'Unknown' as manufacturer (SDK doesn't provide TPM details)
-      await expect(page.getByText('Unknown')).toBeVisible();
+      const withModel = page.getByRole('row').filter({ hasText: 'TPM-001' });
+      await expect(withModel.getByText('TPM-Model')).toBeVisible();
+      const withoutModel = page.getByRole('row').filter({ hasText: 'TPM-002' });
+      await expect(withoutModel.getByText('Unknown', { exact: true }).first()).toBeVisible();
 
       // Device without attestPub should show 'No TPM'
       await expect(page.getByText(/no tpm/i)).toBeVisible();
@@ -335,61 +275,20 @@ test.describe('Devices Management', () => {
     });
 
     test('should navigate to device details from list', async ({ page }) => {
-      const device = createMockDevice({ id: 1, model: 'Test-Device' });
-      const deviceDetail = createMockDeviceDetail({ id: 1, model: 'Test-Device' });
+      const device = createMockDevice({ id: 1, model: 'Test-Device', serial: 'SN-NAV-0001' });
+      const deviceDetail = createMockDeviceDetail({ id: 1, model: 'Test-Device', serial: 'SN-NAV-0001' });
 
       await mockDeviceApi(page, { initialDevices: [device], deviceDetail });
       await mockTenantApi(page);
 
       await page.goto('/devices');
 
-      // Wait for the device table to fully render
-      await expect(page.getByText('Test-Device')).toBeVisible();
+      // The device's name button opens its detail page with router.push.
+      await page.getByRole('button', { name: 'SN-NAV-0001', exact: true }).click();
 
-      // Try multiple navigation approaches in sequence
-      let navigated = false;
-
-      // Approach 1: Click the actions menu and select "View Details"
-      const openMenuButton = page.getByRole('button', { name: /open menu/i }).first();
-      if (await openMenuButton.isVisible({ timeout: 2000 }).catch(() => false)) {
-        await openMenuButton.click();
-        await page.waitForTimeout(500); // Allow dropdown animation
-
-        const viewDetailsMenuItem = page.getByRole('menuitem', { name: /view details/i });
-        if (await viewDetailsMenuItem.isVisible({ timeout: 2000 }).catch(() => false)) {
-          await viewDetailsMenuItem.click();
-          await page.waitForTimeout(1000); // Wait for navigation
-          if (page.url().includes('/devices/1')) {
-            navigated = true;
-          }
-        }
-      }
-
-      // Approach 2: Try clicking on a direct link in the row
-      if (!navigated) {
-        const rowLink = page.locator('a[href*="/devices/1"]').first();
-        if (await rowLink.isVisible({ timeout: 1000 }).catch(() => false)) {
-          await rowLink.click();
-          await page.waitForTimeout(1000);
-          if (page.url().includes('/devices/1')) {
-            navigated = true;
-          }
-        }
-      }
-
-      // Approach 3: Navigate directly via URL (always succeeds)
-      if (!navigated) {
-        await page.goto('/devices/1', { waitUntil: 'domcontentloaded' });
-      }
-
-      // Wait for page to fully load
-      await page.waitForLoadState('domcontentloaded');
-
-      // Verify we're on the device details page
-      await expect(page).toHaveURL(/\/devices\/1/);
-
-      // Verify the page content loaded
-      await expect(page.locator('h1').first()).toBeVisible({ timeout: 5000 });
+      await expect(page).toHaveURL(/\/devices\/1\/?$/);
+      await expect(page.getByRole('heading', { level: 1, name: 'SN-NAV-0001' })).toBeVisible();
+      await expect(page.getByRole('textbox', { name: 'Model' })).toHaveValue('Test-Device');
     });
 
     test('should display device information', async ({ page }) => {
@@ -402,28 +301,25 @@ test.describe('Devices Management', () => {
       await mockDeviceApi(page, { initialDevices: [deviceDetail as Device], deviceDetail });
       await mockTenantApi(page);
 
-      await page.goto('/devices/1');
+      await openDetailPage(page, '/devices', '1');
 
-      // Verify device name in header (model is used as display name)
-      // Use locator('h1') to target only the main heading, avoiding strict mode violation
-      // when both h1 and h3 contain the same device name
-      await expect(page.locator('h1').filter({ hasText: /production-server/i })).toBeVisible();
-
-      // Verify device details are shown
-      await expect(page.getByText('SN-12345678')).toBeVisible();
+      // The serial is the device's name in the header; the model is shown
+      // in its own field.
+      await expect(page.getByRole('heading', { level: 1, name: 'SN-12345678' })).toBeVisible();
+      await expect(page.getByRole('textbox', { name: 'Model' })).toHaveValue('Production-Server');
     });
 
     test('should display TPM info tab', async ({ page }) => {
       const deviceDetail = createMockDeviceDetail({
         id: 1,
         model: 'TPM-Device',
-        attestPub: 'mock-attest-pub-key',
+        attest_pub: 'mock-attest-pub-key',
       });
 
       await mockDeviceApi(page, { initialDevices: [deviceDetail as Device], deviceDetail });
       await mockTenantApi(page);
 
-      await page.goto('/devices/1');
+      await openDetailPage(page, '/devices', '1');
 
       // TPM info should be displayed (will show 'Unknown' due to SDK limitation)
       // Use first() to avoid strict mode violation when 'Unknown' appears multiple times
@@ -450,13 +346,14 @@ test.describe('Devices Management', () => {
       await mockDeviceApi(page, { initialDevices: [deviceDetail as Device], deviceDetail });
       await mockTenantApi(page);
 
-      await page.goto('/devices/1');
+      await openDetailPage(page, '/devices', '1');
 
-      // Click on attestation history tab
       await page.getByRole('tab', { name: /attestation history/i }).click();
 
-      // Verify attestation record is shown
-      await expect(page.getByText(/passed/i).first()).toBeVisible();
+      // The device read carries no attestation history and its endpoint is not
+      // wired, so the page lists none, whatever extra fields the payload holds.
+      await expect(page.getByText('No attestation records found')).toBeVisible();
+      await expect(page.getByText('test-nonce')).toHaveCount(0);
     });
 
     test('should display certificates tab', async ({ page }) => {
@@ -480,14 +377,14 @@ test.describe('Devices Management', () => {
       await mockDeviceApi(page, { initialDevices: [deviceDetail as Device], deviceDetail });
       await mockTenantApi(page);
 
-      await page.goto('/devices/1');
+      await openDetailPage(page, '/devices', '1');
 
-      // Click on certificates tab
       await page.getByRole('tab', { name: /certificates/i }).click();
 
-      // Verify certificate is shown
-      await expect(page.getByText('EK-00000001')).toBeVisible();
-      await expect(page.getByText(/active/i).first()).toBeVisible();
+      // The device read carries no certificates and their endpoint is not
+      // wired, so the page lists none, whatever extra fields the payload holds.
+      await expect(page.getByText('No certificates found')).toBeVisible();
+      await expect(page.getByText('EK-00000001')).toHaveCount(0);
     });
 
     test('should show device not found when device does not exist', async ({ page }) => {
@@ -497,7 +394,7 @@ test.describe('Devices Management', () => {
       });
       await mockTenantApi(page);
 
-      await page.goto('/devices/999');
+      await openDetailPage(page, '/devices', '999');
 
       await expect(page.getByText(/device not found/i)).toBeVisible();
       await expect(page.getByRole('button', { name: /back to devices/i })).toBeVisible();
@@ -509,7 +406,7 @@ test.describe('Devices Management', () => {
       await mockDeviceApi(page, { initialDevices: [deviceDetail as Device], deviceDetail });
       await mockTenantApi(page);
 
-      await page.goto('/devices/1');
+      await openDetailPage(page, '/devices', '1');
 
       // Click back button
       await page.locator('button').filter({ has: page.locator('svg') }).first().click();
@@ -550,25 +447,24 @@ test.describe('Devices Management', () => {
       // Open register dialog
       await page.getByRole('button', { name: /register device/i }).click();
 
-      // Fill out the form
-      await page.getByPlaceholder('my-device').fill('New-Test-Device');
+      // Fill out the form: a device is registered by its serial alone
       await page.getByPlaceholder('SN123456789').fill('SN-NEW-12345');
 
       // Submit the form - use keyboard enter to avoid viewport issues
-      await page.keyboard.press('Enter');
+      await page.getByPlaceholder('SN123456789').press('Enter');
 
       // Should show success message
       await expect(page.getByText(/device registered successfully/i)).toBeVisible();
 
-      // Device should appear in list
-      await expect(page.getByText('New-Test-Device')).toBeVisible();
+      // Device should appear in list under its serial
+      await expect(page.getByRole('button', { name: 'SN-NEW-12345', exact: true })).toBeVisible();
 
       // Verify device was added to mock state
       const devices = mockApi.getDevices();
       expect(devices.length).toBe(1);
     });
 
-    test('should validate device name is required', async ({ page }) => {
+    test('should validate the serial number is required', async ({ page }) => {
       await mockDeviceApi(page, { initialDevices: [] });
       await mockTenantApi(page);
 
@@ -577,11 +473,11 @@ test.describe('Devices Management', () => {
       // Open register dialog
       await page.getByRole('button', { name: /register device/i }).click();
 
-      // Try to submit without name - use keyboard enter to avoid viewport issues
-      await page.keyboard.press('Enter');
+      // Try to submit without a serial - use keyboard enter to avoid viewport issues
+      await page.getByPlaceholder('SN123456789').press('Enter');
 
       // Should show validation error
-      await expect(page.getByText(/name is required/i)).toBeVisible();
+      await expect(page.getByText('Serial number is required')).toBeVisible();
     });
 
     test('should delete a device with confirmation', async ({ page }) => {
@@ -599,7 +495,7 @@ test.describe('Devices Management', () => {
       page.on('dialog', (dialog) => dialog.accept());
 
       // Click on actions menu using row-based selector
-      await page.getByRole('row').filter({ hasText: 'Delete-Me' }).getByRole('button').click();
+      await page.getByRole('row').filter({ hasText: 'Delete-Me' }).getByRole('button', { name: /^Actions for / }).click();
 
       // Click delete
       await page.getByRole('menuitem', { name: /delete/i }).click();
@@ -627,7 +523,7 @@ test.describe('Devices Management', () => {
       page.on('dialog', (dialog) => dialog.dismiss());
 
       // Click on actions menu using row-based selector
-      await page.getByRole('row').filter({ hasText: 'Keep-Me' }).getByRole('button').click();
+      await page.getByRole('row').filter({ hasText: 'Keep-Me' }).getByRole('button', { name: /^Actions for / }).click();
 
       // Click delete
       await page.getByRole('menuitem', { name: /delete/i }).click();
@@ -642,7 +538,7 @@ test.describe('Devices Management', () => {
       await mockDeviceApi(page, { initialDevices: [deviceDetail as Device], deviceDetail });
       await mockTenantApi(page);
 
-      await page.goto('/devices/1');
+      await openDetailPage(page, '/devices', '1');
 
       // Set up dialog handler for confirmation
       page.on('dialog', (dialog) => dialog.accept());
@@ -666,13 +562,19 @@ test.describe('Devices Management', () => {
       await page.goto('/devices');
 
       // Click on actions menu using row-based selector
-      await page.getByRole('row').filter({ hasText: 'Toggle-Device' }).getByRole('button').click();
+      await page.getByRole('row').filter({ hasText: 'Toggle-Device' }).getByRole('button', { name: /^Actions for / }).click();
 
-      // Click disable device
+      // Disable asks for confirmation before it sends POST .../disable.
+      const confirmations: string[] = [];
+      page.on('dialog', (dialog) => {
+        confirmations.push(dialog.message());
+        void dialog.accept();
+      });
       await page.getByRole('menuitem', { name: /disable device/i }).click();
 
-      // Should show success message (or info if not implemented)
-      await expect(page.getByText(/device.*disabled|not yet implemented/i)).toBeVisible();
+      await expect(page.getByText('Device disabled: its switch port is blocked.')).toBeVisible();
+      expect(confirmations).toHaveLength(1);
+      expect(confirmations[0]).toMatch(/^Disable .*\? Its switch port is blocked/);
     });
 
     test('refresh attestation enqueues a collection instead of claiming a verdict (#428)', async ({ page }) => {
@@ -701,7 +603,7 @@ test.describe('Devices Management', () => {
       await page.goto('/devices');
 
       // Click on actions menu using row-based selector
-      await page.getByRole('row').filter({ hasText: 'Attest-Device' }).getByRole('button', { name: 'Open menu' }).click();
+      await page.getByRole('row').filter({ hasText: 'Attest-Device' }).getByRole('button', { name: 'Actions for Attest-Device' }).click();
 
       // The control is named for what it does: it enqueues, it does not attest.
       await page.getByRole('menuitem', { name: /refresh attestation/i }).click();
@@ -717,37 +619,25 @@ test.describe('Devices Management', () => {
     });
 
     test('should handle fetch devices error', async ({ page }) => {
-      await mockDeviceApi(page, {
+      const api = await mockDeviceApi(page, {
         fetchError: { error: 'Failed to fetch devices', status: 500 },
       });
       await mockTenantApi(page);
 
       await page.goto('/devices');
 
-      // Wait for loading state to complete (either error or empty state)
-      await page.waitForTimeout(2000);
+      // A failed read is said where the list would be, with its cause; the
+      // list does not claim that there are no devices.
+      const failure = page.getByRole('alert').filter({ hasText: 'Failed to load devices' });
+      await expect(failure).toContainText('Failed to fetch devices');
+      await expect(page.getByText('No devices found')).toHaveCount(0);
 
-      // Check for various error indicators:
-      // 1. Toast notification with error message
-      // 2. Alert role with error
-      // 3. Empty state with error indication
-      // 4. Generic error text in the page
-      const errorIndicator = page.getByRole('alert')
-        .or(page.getByText(/failed to fetch|error|could not load/i))
-        .or(page.locator('[data-sonner-toast]'))
-        .or(page.getByText(/no devices/i)); // Fallback to empty state
-
-      // If no error is shown, the page might show empty state instead
-      // This is acceptable behavior when the API returns an error
-      const visibleIndicator = await errorIndicator.first().isVisible().catch(() => false);
-
-      if (!visibleIndicator) {
-        // Check if page has moved past loading state
-        const loadingGone = await page.getByText(/loading devices/i).isVisible().catch(() => false);
-        // If loading is still shown after 2s with a 500 error, something is wrong with the mock
-        // Otherwise, page may just show empty state
-        expect(loadingGone).toBe(false);
-      }
+      // Retry reads the list again.
+      api.setError('fetch', null);
+      api.addDevice(createMockDevice({ id: 1, model: 'Device-Back' }));
+      await failure.getByRole('button', { name: 'Retry' }).click();
+      await expect(page.getByText('Device-Back')).toBeVisible();
+      await expect(failure).toHaveCount(0);
     });
 
     test('should handle fetch device details error', async ({ page }) => {
@@ -757,7 +647,7 @@ test.describe('Devices Management', () => {
       });
       await mockTenantApi(page);
 
-      await page.goto('/devices/1');
+      await openDetailPage(page, '/devices', '1');
 
       // Should display error notification
       // Target the notification region specifically to ensure proper element selection
@@ -777,10 +667,10 @@ test.describe('Devices Management', () => {
       await page.getByRole('button', { name: /register device/i }).click();
 
       // Fill out the form
-      await page.getByPlaceholder('my-device').fill('Duplicate-Device');
+      await page.getByPlaceholder('SN123456789').fill('SN-DUPLICATE');
 
       // Submit using keyboard to avoid viewport issues
-      await page.keyboard.press('Enter');
+      await page.getByPlaceholder('SN123456789').press('Enter');
 
       // Should show error
       await expect(page.getByText(/device already exists|failed to register/i)).toBeVisible();
@@ -801,7 +691,7 @@ test.describe('Devices Management', () => {
       page.on('dialog', (dialog) => dialog.accept());
 
       // Click on actions menu using row-based selector
-      await page.getByRole('row').filter({ hasText: 'Error-Delete' }).getByRole('button').click();
+      await page.getByRole('row').filter({ hasText: 'Error-Delete' }).getByRole('button', { name: /^Actions for / }).click();
 
       // Click delete
       await page.getByRole('menuitem', { name: /delete/i }).click();
@@ -848,8 +738,8 @@ test.describe('Devices Management', () => {
       const deviceDetail = createMockDeviceDetail({
         id: 1,
         model: 'Attest-Detail-Device',
-        attestPub: 'mock-attest-pub-key',
-        ekCert: 'mock-ek-cert',
+        attest_pub: 'mock-attest-pub-key',
+        ek_cert: 'mock-ek-cert',
       });
 
       // Never collected until the refresh; afterwards the cache serves a fresh pass.
@@ -907,13 +797,13 @@ test.describe('Devices Management', () => {
       await mockDeviceApi(page, { initialDevices: [deviceDetail as Device], deviceDetail });
       await mockTenantApi(page);
 
-      await page.goto('/devices/1');
+      await openDetailPage(page, '/devices', '1');
 
-      // Click disable button
+      // Disable asks for confirmation before it sends POST .../disable.
+      page.on('dialog', (dialog) => void dialog.accept());
       await page.getByRole('button', { name: /disable/i }).click();
 
-      // Should show feedback message
-      await expect(page.getByText(/disabled|updated|success/i)).toBeVisible();
+      await expect(page.getByText('Device disabled: its switch port is blocked.')).toBeVisible();
     });
 
     test('should show empty attestation history message', async ({ page }) => {
@@ -926,7 +816,7 @@ test.describe('Devices Management', () => {
       await mockDeviceApi(page, { initialDevices: [deviceDetail as Device], deviceDetail });
       await mockTenantApi(page);
 
-      await page.goto('/devices/1');
+      await openDetailPage(page, '/devices', '1');
 
       // Click on attestation history tab
       await page.getByRole('tab', { name: /attestation history/i }).click();
@@ -945,7 +835,7 @@ test.describe('Devices Management', () => {
       await mockDeviceApi(page, { initialDevices: [deviceDetail as Device], deviceDetail });
       await mockTenantApi(page);
 
-      await page.goto('/devices/1');
+      await openDetailPage(page, '/devices', '1');
 
       // Click on certificates tab
       await page.getByRole('tab', { name: /certificates/i }).click();
@@ -962,40 +852,30 @@ test.describe('Devices Management', () => {
       await mockTenantApi(page);
     });
 
-    test('should select device type', async ({ page }) => {
+    // The create contract stores the serial alone (#455): the form asks for
+    // no device type and no operator-typed TPM details.
+    test('should register by serial without a device type', async ({ page }) => {
       await page.goto('/devices');
 
       // Open register dialog
       await page.getByRole('button', { name: /register device/i }).click();
 
-      // Verify default is physical
-      const typeSelect = page.locator('[role="combobox"]').filter({ hasText: /physical device/i });
-      await expect(typeSelect).toBeVisible();
-
-      // Select virtual
-      await typeSelect.click();
-      await page.getByRole('option', { name: /virtual device/i }).click();
-
-      // Verify virtual is selected
-      await expect(page.locator('[role="combobox"]').filter({ hasText: /virtual device/i })).toBeVisible();
+      const dialog = page.getByRole('dialog');
+      await expect(dialog.getByPlaceholder('SN123456789')).toBeVisible();
+      await expect(dialog.getByRole('combobox')).toHaveCount(0);
     });
 
-    test('should fill TPM information', async ({ page }) => {
+    test('should not ask for TPM information', async ({ page }) => {
       await page.goto('/devices');
 
       // Open register dialog
       await page.getByRole('button', { name: /register device/i }).click();
 
-      // Fill device name first
-      await page.fill('input[placeholder="my-device"]', 'TPM-Test-Device');
-
-      // Fill TPM fields
-      await page.fill('input[placeholder*="Infineon"]', 'STMicroelectronics');
-      await page.fill('input[placeholder="2.0"]', '2.0');
-      await page.fill('input[placeholder="7.85"]', '8.0');
-
-      // Verify fields are filled
-      await expect(page.locator('input[placeholder*="Infineon"]')).toHaveValue('STMicroelectronics');
+      // The serial is the form's only field
+      const dialog = page.getByRole('dialog');
+      await expect(dialog.getByPlaceholder('SN123456789')).toBeVisible();
+      await expect(dialog.getByRole('textbox')).toHaveCount(1);
+      await expect(dialog.locator('input[placeholder*="Infineon"]')).toHaveCount(0);
     });
 
     test('should close dialog on cancel', async ({ page }) => {
@@ -1099,7 +979,7 @@ test.describe('Device Profiles', () => {
 
       // Verify form fields - use input name for non-input fields
       await expect(page.getByLabel(/profile name/i)).toBeVisible();
-      await expect(page.getByLabel(/model/i)).toBeVisible();
+      await expect(page.getByRole('dialog').getByLabel(/model/i)).toBeVisible();
       // The Device Role is a Select component with role="combobox", find by the label text nearby
       await expect(page.getByText('Device Role')).toBeVisible();
       await expect(page.getByRole('combobox')).toBeVisible();
@@ -1122,7 +1002,7 @@ test.describe('Device Profiles', () => {
 
       // Fill out the form
       await page.getByLabel(/profile name/i).fill('New Test Profile');
-      await page.getByLabel(/model/i).fill('Test Model');
+      await page.getByRole('dialog').getByLabel(/model/i).fill('Test Model');
 
       // Select role - use combobox role for the Select component within the dialog
       const roleCombobox = page.getByRole('dialog').getByRole('combobox');
@@ -1211,7 +1091,7 @@ test.describe('Device Profiles', () => {
       page.on('dialog', (dialog) => dialog.accept());
 
       // Click on actions menu
-      await page.getByRole('row').filter({ hasText: 'Delete-Me-Profile' }).getByRole('button').click();
+      await page.getByRole('row').filter({ hasText: 'Delete-Me-Profile' }).getByRole('button', { name: /^Actions for / }).click();
 
       // Click delete
       await page.getByRole('menuitem', { name: /delete/i }).click();
@@ -1239,7 +1119,7 @@ test.describe('Device Profiles', () => {
       await expect(page.getByText('Original-Profile')).toBeVisible();
 
       // Click on actions menu
-      await page.getByRole('row').filter({ hasText: 'Original-Profile' }).getByRole('button').click();
+      await page.getByRole('row').filter({ hasText: 'Original-Profile' }).getByRole('button', { name: /^Actions for / }).click();
 
       // Click duplicate
       await page.getByRole('menuitem', { name: /duplicate/i }).click();
@@ -1290,6 +1170,8 @@ test.describe('Device Profiles', () => {
       await createTenantOwnerSession(page.context());
     });
 
+    // The console has no page for one profile: View Details opens the
+    // profile's address, and that address has no page.
     test('should navigate to profile details', async ({ page }) => {
       const profile = createMockProfile({ id: 1, name: 'View-Profile', role: 'server' });
 
@@ -1298,30 +1180,11 @@ test.describe('Device Profiles', () => {
 
       await page.goto('/devices/profiles');
 
-      // Wait for profiles to load
-      await expect(page.getByText('View-Profile')).toBeVisible();
+      await page.getByRole('row').filter({ hasText: 'View-Profile' }).getByRole('button', { name: /^Actions for / }).click();
+      await page.getByRole('menuitem', { name: /view details/i }).click();
 
-      // Click on actions menu button
-      const actionButton = page.getByRole('row').filter({ hasText: 'View-Profile' }).getByRole('button');
-      await actionButton.click();
-
-      // Wait for menu to be visible
-      const viewDetailsItem = page.getByRole('menuitem', { name: /view details/i });
-      await expect(viewDetailsItem).toBeVisible();
-
-      // Click view details - navigation may or may not happen depending on route setup
-      await viewDetailsItem.click();
-
-      // Wait for either navigation or menu to close
-      await page.waitForTimeout(500);
-
-      // The test passes if either:
-      // 1. Navigation happened to profile details page
-      // 2. The menu closed (action was processed)
-      const currentUrl = page.url();
-      const menuClosed = await viewDetailsItem.isVisible().catch(() => false) === false;
-
-      expect(currentUrl.includes('/devices/profiles') || menuClosed).toBe(true);
+      await expect(page).toHaveURL(/\/devices\/profiles\/1\/$/);
+      await expect(page.getByRole('heading', { name: 'This page could not be found.' })).toBeVisible();
     });
 
     test('should navigate to edit profile', async ({ page }) => {
@@ -1332,26 +1195,13 @@ test.describe('Device Profiles', () => {
 
       await page.goto('/devices/profiles');
 
-      // Wait for profiles to load
-      await expect(page.getByText('Edit-Profile')).toBeVisible();
-
-      // Click on actions menu
-      await page.getByRole('row').filter({ hasText: 'Edit-Profile' }).getByRole('button').click();
-
-      // Click edit profile
+      await page.getByRole('row').filter({ hasText: 'Edit-Profile' }).getByRole('button', { name: /^Actions for / }).click();
       await page.getByRole('menuitem', { name: /edit profile/i }).click();
 
-      // Wait for action to process
-      await page.waitForTimeout(500);
-
-      // Test passes if either:
-      // 1. Navigated to edit page
-      // 2. Menu closed (action was processed)
-      const currentUrl = page.url();
-      const navigatedToEdit = currentUrl.includes('/edit') || currentUrl.includes('/profiles/');
-      const menuClosed = await page.getByRole('menuitem', { name: /edit profile/i }).isVisible().catch(() => false) === false;
-
-      expect(navigatedToEdit || menuClosed).toBe(true);
+      // Edit Profile opens a dialog on the list page, filled from the profile.
+      const dialog = page.getByRole('dialog', { name: 'Edit Profile' });
+      await expect(dialog.getByLabel('Profile name')).toHaveValue('Edit-Profile');
+      await expect(page).toHaveURL(/\/devices\/profiles\/$/);
     });
 
     test('should cancel delete when dialog is dismissed', async ({ page }) => {
@@ -1366,7 +1216,7 @@ test.describe('Device Profiles', () => {
       page.on('dialog', (dialog) => dialog.dismiss());
 
       // Click on actions menu
-      await page.getByRole('row').filter({ hasText: 'Keep-Profile' }).getByRole('button').click();
+      await page.getByRole('row').filter({ hasText: 'Keep-Profile' }).getByRole('button', { name: /^Actions for / }).click();
 
       // Click delete
       await page.getByRole('menuitem', { name: /delete/i }).click();
@@ -1533,7 +1383,7 @@ test.describe('Device Profiles', () => {
       page.on('dialog', (dialog) => dialog.accept());
 
       // Click on actions menu
-      await page.getByRole('row').filter({ hasText: 'Error-Delete-Profile' }).getByRole('button').click();
+      await page.getByRole('row').filter({ hasText: 'Error-Delete-Profile' }).getByRole('button', { name: /^Actions for / }).click();
 
       // Click delete
       await page.getByRole('menuitem', { name: /delete/i }).click();
@@ -1873,6 +1723,8 @@ export async function mockIDevIDApi(
         contentType: 'application/json',
         body: JSON.stringify({
           status: {
+            success: true,
+            message: 'IDevID deleted',
             generated: false,
             installed: false,
             certificateInstalled: false,
@@ -2090,6 +1942,8 @@ export async function mockIDevIDApi(
         contentType: 'application/json',
         body: JSON.stringify({
           status: {
+            success: true,
+            message: 'IDevID generated',
             generated: true,
             installed: true,
             certificateInstalled: true,
@@ -2119,6 +1973,8 @@ export async function mockIDevIDApi(
         contentType: 'application/json',
         body: JSON.stringify({
           status: {
+            success: true,
+            message: 'IDevID certificate deleted',
             generated: false,
             installed: false,
             certificateInstalled: false,
@@ -2345,6 +2201,76 @@ test.describe('Device IDevID', () => {
 
       // Search should be cleared
       await expect(searchInput).toHaveValue('');
+    });
+
+    // The server route takes no filter: the page filters the rows it read and
+    // reads nothing again for a filter change.
+    function countListReads(page: Page): { reads: () => number; urls: string[] } {
+      const urls: string[] = [];
+      page.on('request', (request) => {
+        const url = new URL(request.url());
+        if (request.method() === 'GET' && url.pathname === '/api/v1/idevid') urls.push(request.url());
+      });
+      return { reads: () => urls.length, urls };
+    }
+
+    test('filters the rows read: search, status and expiry leave rows out without a new read', async ({ page }) => {
+      const hour = 60 * 60 * 1000;
+      await mockIDevIDApi(page, {
+        initialIDevIDs: [
+          createMockIDevID({ id: 'idv-gw', deviceName: 'Gateway-Node', status: 'active', expiresAt: new Date(Date.now() + hour).toISOString() }),
+          createMockIDevID({ id: 'idv-sn', deviceName: 'Sensor-Node', status: 'revoked' }),
+        ],
+      });
+      await mockDeviceApi(page, { initialDevices: [] });
+      await mockTenantApi(page);
+      const list = countListReads(page);
+
+      await page.goto('/devices/idevid');
+      const gateway = page.getByRole('cell', { name: 'Gateway-Node', exact: true });
+      const sensor = page.getByRole('cell', { name: 'Sensor-Node', exact: true });
+      await expect(gateway).toBeVisible();
+      await expect(sensor).toBeVisible();
+      const reads = list.reads();
+
+      const searchInput = page.getByPlaceholder(/search certificates/i);
+      await searchInput.fill('sensor');
+      await expect(gateway).toHaveCount(0);
+      await expect(sensor).toBeVisible();
+
+      await page.getByRole('button', { name: /clear filters/i }).click();
+      await expect(gateway).toBeVisible();
+      await expect(sensor).toBeVisible();
+
+      await page.locator('button').filter({ hasText: /all statuses/i }).click();
+      await page.getByRole('option', { name: /revoked/i }).click();
+      await expect(gateway).toHaveCount(0);
+      await expect(sensor).toBeVisible();
+
+      await page.getByRole('button', { name: /clear filters/i }).click();
+      await page.locator('button').filter({ hasText: /all certificates/i }).click();
+      await page.getByRole('option', { name: /expiring in 7 days/i }).click();
+      await expect(sensor).toHaveCount(0);
+      await expect(gateway).toBeVisible();
+
+      expect(list.reads()).toBe(reads);
+      for (const url of list.urls) expect(new URL(url).search).toBe('');
+    });
+
+    test('says that no certificate matches when a filter leaves no row', async ({ page }) => {
+      await mockIDevIDApi(page, {
+        initialIDevIDs: [createMockIDevID({ id: 'idv-only', deviceName: 'Only-Node' })],
+      });
+      await mockDeviceApi(page, { initialDevices: [] });
+      await mockTenantApi(page);
+
+      await page.goto('/devices/idevid');
+      await expect(page.getByRole('cell', { name: 'Only-Node', exact: true })).toBeVisible();
+
+      await page.getByPlaceholder(/search certificates/i).fill('no-such-certificate');
+      await expect(page.getByRole('cell', { name: 'Only-Node', exact: true })).toHaveCount(0);
+      await expect(page.getByText(/no idevid certificate matches the filters/i)).toBeVisible();
+      await expect(page.getByText(/no idevid certificates found/i)).toHaveCount(0);
     });
   });
 
@@ -2575,7 +2501,7 @@ test.describe('Device IDevID', () => {
       await expect(page.getByRole('cell', { name: 'Actions-Test-Device', exact: true })).toBeVisible();
 
       // Click the actions button
-      await page.getByRole('button', { name: /open menu/i }).click();
+      await page.getByRole('button', { name: /^Actions for / }).click();
 
       // Actions menu should be visible
       await expect(page.getByRole('menuitem', { name: /view details/i })).toBeVisible();
@@ -2591,10 +2517,10 @@ test.describe('Device IDevID', () => {
       await page.goto('/devices/idevid');
 
       // Wait for table to load
-      await expect(page.getByRole('cell', { name: 'Nav-Test-Device' })).toBeVisible();
+      await expect(page.getByRole('cell', { name: 'Nav-Test-Device', exact: true })).toBeVisible();
 
       // Open actions menu and click view details
-      await page.getByRole('button', { name: /open menu/i }).click();
+      await page.getByRole('button', { name: /^Actions for / }).click();
       await page.getByRole('menuitem', { name: /view details/i }).click();
 
       // Should navigate to certificate details page
@@ -2610,10 +2536,10 @@ test.describe('Device IDevID', () => {
       await page.goto('/devices/idevid');
 
       // Wait for table to load
-      await expect(page.getByRole('cell', { name: 'Download-Test-Device' })).toBeVisible();
+      await expect(page.getByRole('cell', { name: 'Download-Test-Device', exact: true })).toBeVisible();
 
       // Open actions menu and click download
-      await page.getByRole('button', { name: /open menu/i }).click();
+      await page.getByRole('button', { name: /^Actions for / }).click();
       await page.getByRole('menuitem', { name: /download certificate/i }).click();
 
       // Should show success toast (download triggered)
@@ -2629,10 +2555,10 @@ test.describe('Device IDevID', () => {
       await page.goto('/devices/idevid');
 
       // Wait for table to load
-      await expect(page.getByRole('cell', { name: 'Renew-Test-Device' })).toBeVisible();
+      await expect(page.getByRole('cell', { name: 'Renew-Test-Device', exact: true })).toBeVisible();
 
       // Open actions menu and click renew
-      await page.getByRole('button', { name: /open menu/i }).click();
+      await page.getByRole('button', { name: /^Actions for / }).click();
       await page.getByRole('menuitem', { name: /renew certificate/i }).click();
 
       // Should show success toast
@@ -2648,7 +2574,7 @@ test.describe('Device IDevID', () => {
       await page.goto('/devices/idevid');
 
       // Wait for table to load
-      await expect(page.getByRole('cell', { name: 'Revoke-Test-Device' })).toBeVisible();
+      await expect(page.getByRole('cell', { name: 'Revoke-Test-Device', exact: true })).toBeVisible();
 
       // Set up dialog handler to accept confirmation
       page.on('dialog', async (dialog) => {
@@ -2657,7 +2583,7 @@ test.describe('Device IDevID', () => {
       });
 
       // Open actions menu and click revoke
-      await page.getByRole('button', { name: /open menu/i }).click();
+      await page.getByRole('button', { name: /^Actions for / }).click();
       await page.getByRole('menuitem', { name: /revoke certificate/i }).click();
 
       // Should show success toast
@@ -2673,7 +2599,7 @@ test.describe('Device IDevID', () => {
       await page.goto('/devices/idevid');
 
       // Wait for table to load
-      await expect(page.getByRole('cell', { name: 'Cancel-Revoke-Device' })).toBeVisible();
+      await expect(page.getByRole('cell', { name: 'Cancel-Revoke-Device', exact: true })).toBeVisible();
 
       // Set up dialog handler to dismiss confirmation
       page.on('dialog', async (dialog) => {
@@ -2681,11 +2607,11 @@ test.describe('Device IDevID', () => {
       });
 
       // Open actions menu and click revoke
-      await page.getByRole('button', { name: /open menu/i }).click();
+      await page.getByRole('button', { name: /^Actions for / }).click();
       await page.getByRole('menuitem', { name: /revoke certificate/i }).click();
 
       // Certificate should still be shown (not revoked)
-      await expect(page.getByRole('cell', { name: 'Cancel-Revoke-Device' })).toBeVisible();
+      await expect(page.getByRole('cell', { name: 'Cancel-Revoke-Device', exact: true })).toBeVisible();
       // No success message should appear
       await expect(page.getByText(/revoked successfully/i)).not.toBeVisible();
     });
@@ -2699,10 +2625,10 @@ test.describe('Device IDevID', () => {
       await page.goto('/devices/idevid');
 
       // Wait for table to load
-      await expect(page.getByRole('cell', { name: 'Revoked-Cert-Device' })).toBeVisible();
+      await expect(page.getByRole('cell', { name: 'Revoked-Cert-Device', exact: true })).toBeVisible();
 
       // Open actions menu
-      await page.getByRole('button', { name: /open menu/i }).click();
+      await page.getByRole('button', { name: /^Actions for / }).click();
 
       // View Details and Download should be visible
       await expect(page.getByRole('menuitem', { name: /view details/i })).toBeVisible();
@@ -2757,10 +2683,10 @@ test.describe('Device IDevID', () => {
       await page.goto('/devices/idevid');
 
       // Wait for table to load
-      await expect(page.getByRole('cell', { name: 'Renew-Error-Device' })).toBeVisible();
+      await expect(page.getByRole('cell', { name: 'Renew-Error-Device', exact: true })).toBeVisible();
 
       // Open actions menu and click renew
-      await page.getByRole('button', { name: /open menu/i }).click();
+      await page.getByRole('button', { name: /^Actions for / }).click();
       await page.getByRole('menuitem', { name: /renew certificate/i }).click();
 
       // Should show error toast - either the API error message or the fallback
@@ -2779,7 +2705,7 @@ test.describe('Device IDevID', () => {
       await page.goto('/devices/idevid');
 
       // Wait for table to load
-      await expect(page.getByRole('cell', { name: 'Revoke-Error-Device' })).toBeVisible();
+      await expect(page.getByRole('cell', { name: 'Revoke-Error-Device', exact: true })).toBeVisible();
 
       // Set up dialog handler to accept confirmation
       page.on('dialog', async (dialog) => {
@@ -2787,7 +2713,7 @@ test.describe('Device IDevID', () => {
       });
 
       // Open actions menu and click revoke
-      await page.getByRole('button', { name: /open menu/i }).click();
+      await page.getByRole('button', { name: /^Actions for / }).click();
       await page.getByRole('menuitem', { name: /revoke certificate/i }).click();
 
       // Should show error toast - either the API error message or the fallback
@@ -2806,10 +2732,10 @@ test.describe('Device IDevID', () => {
       await page.goto('/devices/idevid');
 
       // Wait for table to load
-      await expect(page.getByRole('cell', { name: 'Download-Error-Device' })).toBeVisible();
+      await expect(page.getByRole('cell', { name: 'Download-Error-Device', exact: true })).toBeVisible();
 
       // Open actions menu and click download
-      await page.getByRole('button', { name: /open menu/i }).click();
+      await page.getByRole('button', { name: /^Actions for / }).click();
       await page.getByRole('menuitem', { name: /download certificate/i }).click();
 
       // Should show error toast - either the API error message or the fallback
@@ -2863,7 +2789,7 @@ test.describe('Device IDevID', () => {
       await page.goto('/devices/idevid');
 
       // Wait for table to load
-      await expect(page.getByRole('cell', { name: 'Subject-Test-Device' })).toBeVisible();
+      await expect(page.getByRole('cell', { name: 'Subject-Test-Device', exact: true })).toBeVisible();
 
       // Verify subject is displayed
       await expect(page.getByText('CN=Test Device,O=Test Organization,C=US')).toBeVisible();
@@ -2881,7 +2807,7 @@ test.describe('Device IDevID', () => {
       await page.goto('/devices/idevid');
 
       // Wait for table to load
-      await expect(page.getByRole('cell', { name: 'Serial-Test-Device' })).toBeVisible();
+      await expect(page.getByRole('cell', { name: 'Serial-Test-Device', exact: true })).toBeVisible();
 
       // Verify serial number is displayed in a code/monospace element
       const serialCell = page.locator('code').filter({ hasText: 'SN-12345678' });
@@ -2903,7 +2829,7 @@ test.describe('Device IDevID', () => {
       await page.goto('/devices/idevid');
 
       // Wait for table to load
-      await expect(page.getByRole('cell', { name: 'Date-Test-Device' })).toBeVisible();
+      await expect(page.getByRole('cell', { name: 'Date-Test-Device', exact: true })).toBeVisible();
 
       // Verify formatted dates are displayed (format: "Jan 15, 2024")
       await expect(page.getByText('Jan 15, 2024')).toBeVisible();
@@ -3628,17 +3554,11 @@ test.describe('Device vTPM', () => {
       // Click view details
       await page.getByRole('menuitem', { name: /view details/i }).click();
 
-      // Wait for action to process
-      await page.waitForTimeout(500);
-
-      // Test passes if either:
-      // 1. Navigated to detail page
-      // 2. Menu closed (action was processed)
-      const currentUrl = page.url();
-      const navigatedToDetails = currentUrl.includes('/devices/vtpm/');
-      const menuClosed = await page.getByRole('menuitem', { name: /view details/i }).isVisible().catch(() => false) === false;
-
-      expect(navigatedToDetails || menuClosed).toBe(true);
+      // View Details opens the bundle's detail page with router.push.
+      await expect(page).toHaveURL(/\/devices\/vtpm\/vtpm-123\/?$/);
+      await expect(page.getByText('vTPM Information')).toBeVisible();
+      // The server's bundle read carries no hostname; the page names it by id.
+      await expect(page.getByRole('heading', { level: 1, name: 'vtpm-123' })).toBeVisible();
     });
 
     test('should navigate to seal data action', async ({ page }) => {
@@ -3783,11 +3703,10 @@ test.describe('Device vTPM', () => {
 
       await page.goto('/devices/vtpm');
 
-      // Should display error notification in toast or show error message
-      // The error message comes from the SDK error response
-      const errorIndicator = page.getByText(/failed to fetch|error|could not load/i)
-        .or(page.getByRole('alert'));
-      await expect(errorIndicator.first()).toBeVisible({ timeout: 15000 });
+      // A failed read is said where the list would be, with its cause.
+      const failure = page.getByRole('alert').filter({ hasText: 'Failed to load vTPM instances' });
+      await expect(failure).toContainText('Failed to fetch vTPM instances');
+      await expect(failure.getByRole('button', { name: 'Retry' })).toBeVisible();
     });
 
     test('should handle create vTPM error', async ({ page }) => {
@@ -3963,7 +3882,7 @@ test.describe('Device vTPM', () => {
       await expect(page.getByText('second-vtpm').first()).toBeVisible();
 
       // Click on actions menu for the second vTPM row
-      await page.getByRole('row').filter({ hasText: 'second-vtpm' }).getByRole('button').click();
+      await page.getByRole('row').filter({ hasText: 'second-vtpm' }).getByRole('button', { name: /open menu/i }).click();
 
       // Click view details
       await page.getByRole('menuitem', { name: /view details/i }).click();

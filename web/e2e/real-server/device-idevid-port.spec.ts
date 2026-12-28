@@ -1,3 +1,4 @@
+import fs from 'node:fs';
 import type { Page, Response } from '@playwright/test';
 import { test, expect } from './fixtures';
 
@@ -6,11 +7,12 @@ import { test, expect } from './fixtures';
  * real-server harness (#2035, epic #1665).
  *
  * The page (web/src/app/(dashboard)/devices/idevid/page.tsx) reads
- * GET /api/v1/idevid and renders `data.idevids` as its table. The server's
- * GET /api/v1/idevid is the daemon's own IDevID info
+ * GET /api/v1/idevid, the daemon's own IDevID info
  * (pkg/webservice/v1/rest/idevid/handlers.go GetIDevIDInfo; 503 when the
- * service is not configured), not a certificate list, and
- * GET /api/v1/idevid/expiring always answers `{count: 0}`. So every case here
+ * service is not configured) in the envelope, `payload.keyInfo`, and renders
+ * one row when that key has a certificate installed (an `idevids` list is
+ * read as the rows). GET /api/v1/idevid/expiring
+ * always answers `{count: 0}`. So every case here
  * reads the answer the page got and asserts what the page renders for it: the
  * error toast when the read fails, the rows the answer carries, the empty
  * state when it carries none. A case that needs a certificate row the server
@@ -29,8 +31,30 @@ const EXPIRING_PATH = '/api/v1/idevid/expiring';
 interface ListAnswer {
   ok: boolean;
   status: number;
-  body: { idevids?: unknown } | null;
+  body: ListBody & { payload?: ListBody } | null;
 }
+
+interface ListBody {
+  idevids?: unknown;
+  keyInfo?: { hasCertificate?: boolean; certificateInfo?: CertInfo };
+}
+
+/** The fields of the IDevID certificate the list row shows. */
+interface CertInfo {
+  subjectCn?: string;
+  serialNumber?: string;
+  issuedAt?: string;
+  expiresAt?: string;
+}
+
+/** The answer of the SDK's IDevID info read. */
+interface InfoAnswer {
+  success?: boolean;
+  data?: { keyInfo?: { hasCertificate?: boolean; certificateInfo?: CertInfo } };
+}
+
+/** The row's device cell: the list shows the node's own IDevID. */
+const ROW_DEVICE = 'This node';
 
 function isGet(r: Response, pathname: string): boolean {
   return r.request().method() === 'GET' && new URL(r.url()).pathname === pathname;
@@ -40,9 +64,73 @@ async function jsonOf(r: Response): Promise<Record<string, unknown> | null> {
   return (await r.json().catch(() => null)) as Record<string, unknown> | null;
 }
 
-/** The rows the page renders for the list answer: `data.idevids`, or none. */
+/**
+ * The rows the page renders for the list answer: an `idevids` list, else one
+ * row for the daemon's IDevID when it has a certificate, else none.
+ */
 function rowsOf(answer: ListAnswer): number {
-  return answer.ok && Array.isArray(answer.body?.idevids) ? (answer.body.idevids as unknown[]).length : 0;
+  if (!answer.ok || !answer.body) return 0;
+  const data = answer.body.payload ?? answer.body;
+  if (Array.isArray(data.idevids)) return data.idevids.length;
+  return data.keyInfo?.hasCertificate && data.keyInfo.certificateInfo ? 1 : 0;
+}
+
+/** The certificate of the one row, when the list answer has one. */
+function certOf(answer: ListAnswer): CertInfo | undefined {
+  if (rowsOf(answer) !== 1) return undefined;
+  const data = answer.body?.payload ?? answer.body;
+  return data?.keyInfo?.certificateInfo;
+}
+
+/** The status the page gives a certificate: from its expiry, none when that is not a date. */
+function statusOf(cert: CertInfo): 'active' | 'expired' | undefined {
+  const expiry = cert.expiresAt ? Date.parse(cert.expiresAt) : NaN;
+  if (Number.isNaN(expiry)) return undefined;
+  return expiry < Date.now() ? 'expired' : 'active';
+}
+
+/**
+ * The certificate the server reports for its own IDevID, read through the
+ * SDK. The pinned server starts with one installed, and no spec removes it.
+ */
+function serverCert(info: InfoAnswer): CertInfo {
+  expect(info.success).toBe(true);
+  const key = info.data?.keyInfo;
+  expect(key?.hasCertificate, 'the server reports a certificate on its IDevID').toBe(true);
+  const cert = key?.certificateInfo;
+  expect(cert, 'the server reports the certificate it has').toBeTruthy();
+  return cert ?? {};
+}
+
+/**
+ * Asserts the rows the page shows once a filter is set. The page filters the
+ * rows it read and does not read the list again.
+ */
+async function expectFilteredRows(page: Page, rows: number): Promise<void> {
+  if (rows === 0) {
+    await expect(page.getByRole('cell', { name: 'No IDevID certificate matches the filters' })).toBeVisible();
+  } else {
+    await expect(page.locator('tbody tr')).toHaveCount(rows);
+    await expect(page.getByRole('cell', { name: ROW_DEVICE, exact: true })).toBeVisible();
+  }
+}
+
+/** Records every list read the page sends from now on. */
+function watchListReads(page: Page): string[] {
+  const reads: string[] = [];
+  page.on('request', (req) => {
+    if (req.method() === 'GET' && new URL(req.url()).pathname === LIST_PATH) reads.push(req.url());
+  });
+  return reads;
+}
+
+/** Opens the menu of the node's row; resolves on the menu. */
+async function openRowMenu(page: Page) {
+  const row = page.locator('tbody tr').filter({ has: page.getByRole('cell', { name: ROW_DEVICE, exact: true }) });
+  await row.getByRole('button', { name: `Actions for ${ROW_DEVICE}` }).click();
+  const menu = page.getByRole('menu');
+  await expect(menu.getByRole('menuitem', { name: 'View Details' })).toBeVisible();
+  return menu;
 }
 
 /** Asserts what the page renders for the list answer the server gave. */
@@ -119,7 +207,16 @@ test.describe('Device IDevID, real server', () => {
       const answer = await openIDevID(page);
       // The server's list read is the daemon's IDevID info: it carries no `idevids` list.
       expect(Array.isArray(answer.body?.idevids)).toBe(false);
-      await expect(page.getByRole('cell', { name: 'No IDevID certificates found' })).toBeVisible();
+      expect(Array.isArray(answer.body?.payload?.idevids)).toBe(false);
+      // So the list is empty unless the daemon's own IDevID has a certificate,
+      // which is then its one row.
+      expect(rowsOf(answer)).toBeLessThanOrEqual(1);
+      if (rowsOf(answer) === 0) {
+        await expect(page.getByRole('cell', { name: 'No IDevID certificates found' })).toBeVisible();
+      } else {
+        await expect(page.getByRole('cell', { name: 'This node', exact: true })).toBeVisible();
+        await expect(page.getByRole('cell', { name: 'No IDevID certificates found' })).toHaveCount(0);
+      }
     });
 
     test('should display Issue IDevID button', async ({ adminPage: page }) => {
@@ -138,13 +235,17 @@ test.describe('Device IDevID, real server', () => {
 
   test.describe('IDevID Filtering UI', () => {
     test('should allow typing in search field', async ({ adminPage: page }) => {
-      await openIDevID(page);
-      // A filter change makes the page read the list again; it renders that answer.
-      const again = page.waitForResponse((r) => isGet(r, LIST_PATH));
-      await page.getByPlaceholder('Search certificates...').fill('e2e-idev-search');
-      const res = await again;
-      await expect(page.getByPlaceholder('Search certificates...')).toHaveValue('e2e-idev-search');
-      await expectListState(page, { ok: res.ok(), status: res.status(), body: await jsonOf(res) });
+      const answer = await openIDevID(page);
+      const reads = watchListReads(page);
+      const search = 'e2e-idev-search';
+      await page.getByPlaceholder('Search certificates...').fill(search);
+      await expect(page.getByPlaceholder('Search certificates...')).toHaveValue(search);
+      // The search looks in the row's device, subject and serial number.
+      const cert = certOf(answer);
+      const fields = cert ? [ROW_DEVICE, cert.subjectCn ?? '', cert.serialNumber ?? ''] : [];
+      await expectFilteredRows(page, fields.some((f) => f.toLowerCase().includes(search)) ? 1 : 0);
+      await expect(page.getByRole('button', { name: 'Clear filters' })).toBeVisible();
+      expect(reads).toEqual([]);
     });
 
     test('should open status filter dropdown', async ({ adminPage: page }) => {
@@ -164,17 +265,19 @@ test.describe('Device IDevID, real server', () => {
     });
 
     test('should show clear filters button when filter is applied', async ({ adminPage: page }) => {
-      await openIDevID(page);
+      const answer = await openIDevID(page);
       await expect(page.getByRole('button', { name: 'Clear filters' })).toHaveCount(0);
-      const again = page.waitForResponse((r) => isGet(r, LIST_PATH));
+      const reads = watchListReads(page);
       await filterSelect(page, 'status').click();
       await page.getByRole('option', { name: 'Active', exact: true }).click();
-      const res = await again;
-      await expectListState(page, { ok: res.ok(), status: res.status(), body: await jsonOf(res) });
       await expect(filterSelect(page, 'status')).toHaveText(/Active/);
+      const cert = certOf(answer);
+      await expectFilteredRows(page, cert && statusOf(cert) === 'active' ? 1 : 0);
       await page.getByRole('button', { name: 'Clear filters' }).click();
       await expect(page.getByRole('button', { name: 'Clear filters' })).toHaveCount(0);
       await expect(filterSelect(page, 'status')).toHaveText(/All statuses/);
+      await expectListState(page, answer);
+      expect(reads).toEqual([]);
     });
   });
 
@@ -265,30 +368,100 @@ test.describe('Device IDevID, real server', () => {
       await expect(page.getByRole('dialog')).toHaveCount(0);
     });
 
-    // gap: should issue certificate successfully: the form's submit generates the daemon's own IDevID key (POST /api/v1/idevid/generate) and a CSR; the daemon is shared by every real-server spec, so the harness cannot issue without changing state other specs read, and the server issues no per-device certificate the list would then show
+    // gap: should issue certificate successfully: the form's submit generates the daemon's own IDevID key (POST /api/v1/idevid/generate) and a CSR; the daemon is shared by every real-server spec, so the harness cannot issue without changing state other specs read, and the list shows only that one IDevID, not a per-device certificate
   });
 
   test.describe('IDevID Certificate Actions', () => {
-    // gap: should open actions menu: the row menu needs a certificate row; GET /api/v1/idevid answers the daemon's IDevID info, not the `idevids` list the page renders (route audit: the IDevID certificate list route)
-    // gap: should navigate to certificate details: needs a certificate row to open from; the server serves no IDevID certificate list
-    // gap: should download certificate: needs a certificate row to open the menu on; the server serves no IDevID certificate list
+    // These cases only read the node's own IDevID certificate: none confirms a
+    // renew or a revoke, so the certificate other specs read stays installed.
+    test('should open actions menu', async ({ adminPage: page, sdk }) => {
+      const cert = serverCert(await sdk.idevid.getIDevIDInfo());
+      await openIDevID(page);
+      const menu = await openRowMenu(page);
+      await expect(menu.getByText('Actions', { exact: true })).toBeVisible();
+      await expect(menu.getByRole('menuitem', { name: 'Download Certificate' })).toBeVisible();
+      // Renew and revoke are offered for an active certificate only.
+      const active = statusOf(cert) === 'active' ? 1 : 0;
+      await expect(menu.getByRole('menuitem', { name: 'Renew Certificate' })).toHaveCount(active);
+      await expect(menu.getByRole('menuitem', { name: 'Revoke Certificate' })).toHaveCount(active);
+      await page.keyboard.press('Escape');
+      await expect(page.getByRole('menu')).toHaveCount(0);
+    });
+
+    test('should navigate to certificate details', async ({ adminPage: page, sdk }) => {
+      const cert = serverCert(await sdk.idevid.getIDevIDInfo());
+      await openIDevID(page);
+      const menu = await openRowMenu(page);
+      await menu.getByRole('menuitem', { name: 'View Details' }).click();
+      await expect(page).toHaveURL(/\/devices\/idevid\/idevid\/?$/);
+      await expect(page.getByRole('heading', { level: 1 })).toHaveText(cert.subjectCn || 'IDevID');
+      await expect(page.getByText('Certificate Information')).toBeVisible();
+      const serial = page.locator('dt', { hasText: 'Serial Number' }).locator('xpath=..').locator('dd');
+      await expect(serial).toHaveText(cert.serialNumber || '—');
+    });
+
+    test('should download certificate', async ({ adminPage: page, sdk }) => {
+      const answer = await sdk.idevid.getIDevIDCertificate();
+      expect(answer.success).toBe(true);
+      const pem = answer.data?.certificate?.pem;
+      expect(pem, 'the server answers the certificate PEM').toBeTruthy();
+      await openIDevID(page);
+      const menu = await openRowMenu(page);
+      const download = page.waitForEvent('download');
+      await menu.getByRole('menuitem', { name: 'Download Certificate' }).click();
+      const file = await download;
+      expect(file.suggestedFilename()).toBe(`${ROW_DEVICE}-idevid.pem`);
+      expect(await fs.promises.readFile(await file.path(), 'utf8')).toBe(pem);
+      await expect(page.getByText('Certificate downloaded successfully').first()).toBeVisible();
+    });
+
     // gap: should renew certificate: needs an active certificate row; renew deletes and regenerates the daemon's own IDevID, which other specs share
     // gap: should revoke certificate with confirmation: needs an active certificate row; revoke deletes the daemon's own IDevID certificate, which other specs share
-    // gap: should cancel revoke when dialog is dismissed: needs an active certificate row; the server serves no IDevID certificate list
-    // gap: should not show renew/revoke for non-active certificates: needs a revoked or expired certificate row; the server serves no list and no per-certificate status
+
+    test('should cancel revoke when dialog is dismissed', async ({ adminPage: page, sdk }) => {
+      const before = serverCert(await sdk.idevid.getIDevIDInfo());
+      expect(statusOf(before), 'the pinned certificate is active, so the row offers revoke').toBe('active');
+      await openIDevID(page);
+      const sent = watchIssueRequests(page);
+      const asked: string[] = [];
+      page.once('dialog', async (dialog) => {
+        asked.push(`${dialog.type()}: ${dialog.message()}`);
+        await dialog.dismiss();
+      });
+      const menu = await openRowMenu(page);
+      await menu.getByRole('menuitem', { name: 'Revoke Certificate' }).click();
+      await expect.poll(() => asked).toEqual([
+        `confirm: Are you sure you want to revoke the certificate for ${ROW_DEVICE}? This action cannot be undone.`,
+      ]);
+      await expect(page.getByRole('cell', { name: ROW_DEVICE, exact: true })).toBeVisible();
+      await expect(page.getByRole('button', { name: `Actions for ${ROW_DEVICE}` })).toBeEnabled();
+      // Nothing was sent, and the server still has the same certificate.
+      expect(sent).toEqual([]);
+      const after = serverCert(await sdk.idevid.getIDevIDInfo());
+      expect(after.serialNumber).toBe(before.serialNumber);
+    });
+
+    // gap: should not show renew/revoke for non-active certificates: needs a revoked or expired certificate row; the one row is the daemon's own IDevID, whose pinned certificate is active; only one past its expiry would make it non-active
   });
 
   test.describe('IDevID Error States', () => {
     test('should show empty state when no certificates exist', async ({ adminPage: page, sdk }) => {
-      // Whatever the daemon's own IDevID is (generated or not), the server serves no list of certificates.
+      // The list is the daemon's own IDevID: empty unless it has a certificate installed.
       const has = await sdk.idevid.hasIDevID();
       const info = await sdk.idevid.getIDevIDInfo();
       expect(typeof has.success).toBe('boolean');
       expect(typeof info.success).toBe('boolean');
       const answer = await openIDevID(page);
-      expect(rowsOf(answer)).toBe(0);
+      const key = info.success ? info.data?.keyInfo : undefined;
+      if (answer.ok && info.success) {
+        expect(rowsOf(answer)).toBe(key?.hasCertificate && key.certificateInfo ? 1 : 0);
+      }
       await expect(page.locator('tbody tr')).toHaveCount(1);
-      await expect(page.getByRole('cell', { name: 'No IDevID certificates found' })).toBeVisible();
+      if (rowsOf(answer) === 0) {
+        await expect(page.getByRole('cell', { name: 'No IDevID certificates found' })).toBeVisible();
+      } else {
+        await expect(page.getByRole('cell', { name: 'This node', exact: true })).toBeVisible();
+      }
     });
 
     // gap: should handle revoke certificate error: needs a certificate row to revoke from, and an injected revoke failure the real server does not produce on demand
@@ -305,9 +478,33 @@ test.describe('Device IDevID, real server', () => {
   });
 
   test.describe('IDevID Table Display', () => {
-    // gap: should display certificate subject: needs a certificate row; the server serves no IDevID certificate list
-    // gap: should display serial number in monospace font: needs a certificate row; the server serves no IDevID certificate list
-    // gap: should display formatted dates: needs a certificate row with issued and expiry dates; the server serves no IDevID certificate list
-    // gap: should display multiple certificates: the daemon has one IDevID per host and the server serves no list, so there are never several rows
+    // One case for three mocked cases that read the same row:
+    // should display certificate subject,
+    // should display serial number in monospace font,
+    // should display formatted dates.
+    test('should display the subject, serial number and dates of the certificate', async ({ adminPage: page, sdk }) => {
+      const cert = serverCert(await sdk.idevid.getIDevIDInfo());
+      const answer = await openIDevID(page);
+      expect(rowsOf(answer)).toBe(1);
+      const cells = page.locator('tbody tr').getByRole('cell');
+      await expect(cells.nth(0)).toHaveText(ROW_DEVICE);
+      await expect(cells.nth(1)).toHaveText(cert.subjectCn ?? '');
+      const serial = cells.nth(2).locator('code');
+      await expect(serial).toHaveText(cert.serialNumber ?? '');
+      await expect(serial).toHaveCSS('font-family', /monospace/);
+      await expect(cells.nth(3)).toHaveText(statusOf(cert) === 'active' ? 'Active' : 'Expired');
+      // The dates as the page formats them, in the browser's own time zone.
+      expect(Number.isNaN(Date.parse(cert.issuedAt ?? ''))).toBe(false);
+      expect(Number.isNaN(Date.parse(cert.expiresAt ?? ''))).toBe(false);
+      const [issued, expires] = await page.evaluate(
+        (dates) =>
+          dates.map((d) => new Date(d).toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric' })),
+        [cert.issuedAt ?? '', cert.expiresAt ?? ''],
+      );
+      await expect(cells.nth(4)).toHaveText(issued);
+      await expect(cells.nth(5)).toHaveText(expires);
+    });
+
+    // gap: should display multiple certificates: the daemon has one IDevID per host, so the page shows at most one row
   });
 });

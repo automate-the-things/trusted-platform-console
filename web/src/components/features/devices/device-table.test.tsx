@@ -64,6 +64,20 @@ async function choose(item: string) {
   });
 }
 
+describe('DeviceTable row menus', () => {
+  afterEach(cleanup);
+
+  it('names the menu button of each row for the device it shows, or its serial without a name', () => {
+    render(
+      withControlPlane(
+        <DeviceTable devices={[device({ id: '7', name: 'node-07' }), device({ id: '8', name: '', serial: 'SN-08' })]} />,
+      ),
+    );
+    expect(screen.getByRole('button', { name: 'Actions for node-07' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Actions for SN-08' })).toBeTruthy();
+  });
+});
+
 describe('DeviceTable Enable / Disable Device', () => {
   beforeEach(() => {
     vi.stubGlobal('confirm', vi.fn(() => true));

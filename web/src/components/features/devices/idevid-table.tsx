@@ -37,12 +37,58 @@ import { useToast } from '@/hooks/use-toast';
 import { useIDevID, useMutation } from '@/hooks';
 import type { IDevID } from '@/types/device';
 
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/** Days before expiry from which a certificate is shown as expiring soon. */
+export const EXPIRY_WARNING_DAYS = 30;
+
+/**
+ * True while a certificate has not yet expired and expires within `days`
+ * days of `now`, counted to the millisecond: a certificate that expires in
+ * one hour is within any number of days. A missing or unreadable expiry
+ * never is.
+ */
+export function expiresWithin(expiresAt: string | undefined, days: number, now: number = Date.now()): boolean {
+  if (!expiresAt) return false;
+  const expiry = Date.parse(expiresAt);
+  if (Number.isNaN(expiry)) return false;
+  const left = expiry - now;
+  return left > 0 && left <= days * DAY_MS;
+}
+
+/** The expiry warning of the IDevID list and detail pages. */
+export function isExpiringSoon(expiresAt: string | undefined, now: number = Date.now()): boolean {
+  return expiresWithin(expiresAt, EXPIRY_WARNING_DAYS, now);
+}
+
+// An answer the server refused: the SDK's error, or the operation status the
+// server reports as failed. Nothing for an answer that succeeded.
+export interface IDevIDAnswer {
+  success?: boolean;
+  error?: { message?: string };
+  data?: { status?: { success?: boolean; message?: string; error?: { message?: string } } };
+}
+
+/** The refusal in an IDevID answer, with the server's reason, or undefined. */
+export function refusalOf(response: IDevIDAnswer, fallback: string): Error | undefined {
+  if (response.error || response.success === false) {
+    return new Error(response.error?.message || fallback);
+  }
+  const status = response.data?.status;
+  if (!status?.success) {
+    return new Error(status?.error?.message || status?.message || fallback);
+  }
+  return undefined;
+}
+
 interface IDevIDTableProps {
   idevids: IDevID[];
   onIDevIDChange?: () => void;
+  /** The line an empty table shows; a filtered list says that none matches. */
+  emptyMessage?: string;
 }
 
-export function IDevIDTable({ idevids, onIDevIDChange }: IDevIDTableProps) {
+export function IDevIDTable({ idevids, onIDevIDChange, emptyMessage }: IDevIDTableProps) {
   const router = useRouter();
   const { toast } = useToast();
   const idevid = useIDevID();
@@ -51,14 +97,11 @@ export function IDevIDTable({ idevids, onIDevIDChange }: IDevIDTableProps) {
   const renewMutation = useMutation(
     async (deviceName: string) => {
       // Renew by regenerating IDevID
-      const deleteResponse = await idevid.deleteIDevID();
-      if (deleteResponse.error) {
-        throw new Error(deleteResponse.error.message || 'Failed to delete IDevID');
-      }
+      const deleteRefusal = refusalOf(await idevid.deleteIDevID(), 'Failed to delete IDevID');
+      if (deleteRefusal) throw deleteRefusal;
       const generateResponse = await idevid.generateIDevID({});
-      if (generateResponse.error) {
-        throw new Error(generateResponse.error.message || 'Failed to generate IDevID');
-      }
+      const generateRefusal = refusalOf(generateResponse, 'Failed to generate IDevID');
+      if (generateRefusal) throw generateRefusal;
       return generateResponse;
     },
     {
@@ -72,7 +115,7 @@ export function IDevIDTable({ idevids, onIDevIDChange }: IDevIDTableProps) {
       onError: (error) => {
         toast({
           title: 'Error',
-          description: error instanceof Error ? error.message : 'Failed to renew certificate',
+          description: error.message || 'Failed to renew certificate',
           variant: 'destructive',
         });
       },
@@ -82,9 +125,8 @@ export function IDevIDTable({ idevids, onIDevIDChange }: IDevIDTableProps) {
   const revokeMutation = useMutation(
     async () => {
       const response = await idevid.deleteIDevIDCertificate();
-      if (response.error) {
-        throw new Error(response.error.message || 'Failed to revoke certificate');
-      }
+      const refusal = refusalOf(response, 'Failed to revoke certificate');
+      if (refusal) throw refusal;
       return response;
     },
     {
@@ -98,7 +140,7 @@ export function IDevIDTable({ idevids, onIDevIDChange }: IDevIDTableProps) {
       onError: (error) => {
         toast({
           title: 'Error',
-          description: error instanceof Error ? error.message : 'Failed to revoke certificate',
+          description: error.message || 'Failed to revoke certificate',
           variant: 'destructive',
         });
       },
@@ -109,6 +151,8 @@ export function IDevIDTable({ idevids, onIDevIDChange }: IDevIDTableProps) {
     setLoadingId(cert.id);
     try {
       await renewMutation.mutateAsync(cert.deviceName);
+    } catch {
+      // The mutation's onError has shown the message; nothing more to do.
     } finally {
       setLoadingId(null);
     }
@@ -122,6 +166,8 @@ export function IDevIDTable({ idevids, onIDevIDChange }: IDevIDTableProps) {
     setLoadingId(cert.id);
     try {
       await revokeMutation.mutateAsync(undefined);
+    } catch {
+      // The mutation's onError has shown the message; nothing more to do.
     } finally {
       setLoadingId(null);
     }
@@ -132,10 +178,12 @@ export function IDevIDTable({ idevids, onIDevIDChange }: IDevIDTableProps) {
     try {
       const response = await idevid.getIDevIDCertificate();
 
-      if (response.error) {
+      // A refusal can come without an error field; success false is a refusal
+      // whatever else the answer carries, so no file is saved.
+      if (response.error || !response.success) {
         toast({
           title: 'Error',
-          description: response.error.message || 'Failed to download certificate',
+          description: response.error?.message || 'Failed to download certificate: the server refused the request',
           variant: 'destructive',
         });
         return;
@@ -182,23 +230,19 @@ export function IDevIDTable({ idevids, onIDevIDChange }: IDevIDTableProps) {
       pending: { variant: 'outline', label: 'Pending' },
     };
 
-    const { variant, label } = variants[status];
+    // A row whose status is not known claims none.
+    const { variant, label } = variants[status] ?? { variant: 'outline', label: 'Unknown' };
     return <Badge variant={variant}>{label}</Badge>;
   };
 
   const formatDate = (date: string) => {
-    return new Date(date).toLocaleDateString('en-US', {
+    const d = new Date(date);
+    if (!date || Number.isNaN(d.getTime())) return '—';
+    return d.toLocaleDateString('en-US', {
       year: 'numeric',
       month: 'short',
       day: 'numeric',
     });
-  };
-
-  const isExpiringSoon = (expiresAt: string): boolean => {
-    const expiryDate = new Date(expiresAt);
-    const now = new Date();
-    const daysUntilExpiry = Math.floor((expiryDate.getTime() - now.getTime()) / (1000 * 60 * 60 * 24));
-    return daysUntilExpiry <= 30 && daysUntilExpiry > 0;
   };
 
   return (
@@ -219,7 +263,7 @@ export function IDevIDTable({ idevids, onIDevIDChange }: IDevIDTableProps) {
           {idevids.length === 0 ? (
             <TableRow>
               <TableCell colSpan={7} className="text-center text-muted-foreground">
-                No IDevID certificates found
+                {emptyMessage ?? 'No IDevID certificates found'}
               </TableCell>
             </TableRow>
           ) : (
@@ -251,9 +295,9 @@ export function IDevIDTable({ idevids, onIDevIDChange }: IDevIDTableProps) {
                         variant="ghost"
                         size="icon"
                         disabled={loadingId === idevid.id}
+                        aria-label={`Actions for ${idevid.deviceName || idevid.serialNumber}`}
                       >
                         <MoreHorizontal className="h-4 w-4" />
-                        <span className="sr-only">Open menu</span>
                       </Button>
                     </DropdownMenuTrigger>
                     <DropdownMenuContent align="end">

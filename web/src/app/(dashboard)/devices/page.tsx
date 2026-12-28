@@ -10,7 +10,8 @@
  */
 
 import { useState, useMemo } from 'react';
-import { Plus, Filter } from 'lucide-react';
+import { Plus, Filter, AlertCircle } from 'lucide-react';
+import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
@@ -59,6 +60,7 @@ export default function DevicesPage() {
   // The hook automatically refetches when filters change (via deps array)
   const {
     data: devicesResponse,
+    error: devicesError,
     isLoading,
     refetch,
   } = useApi(
@@ -276,6 +278,18 @@ export default function DevicesPage() {
         </div>
       ) : !listCap.enabled ? (
         <NotEnabled testId="devices-not-enabled" title="Devices" reason={listCap.reason} />
+      ) : devicesError ? (
+        // A failed read is not an empty fleet: say so where the list would be.
+        <Alert variant="destructive">
+          <AlertCircle className="h-4 w-4" />
+          <AlertTitle>Failed to load devices</AlertTitle>
+          <AlertDescription>
+            {devicesError.message || 'Failed to fetch devices'}
+            <Button variant="outline" size="sm" className="ml-4" onClick={() => refetch()}>
+              Retry
+            </Button>
+          </AlertDescription>
+        </Alert>
       ) : (
         <DeviceTable
           devices={devices}

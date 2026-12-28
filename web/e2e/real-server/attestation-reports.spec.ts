@@ -215,7 +215,7 @@ test.describe('Fleet table attestation column (#428), real server', () => {
       }
 
       // Refresh attestation from the first row's menu: a 202 re-reads the fleet.
-      await adminPage.getByRole('row').filter({ hasText: serials[0] }).getByRole('button', { name: 'Open menu' }).click();
+      await adminPage.getByRole('row').filter({ hasText: serials[0] }).getByRole('button', { name: `Actions for ${serials[0]}` }).click();
       const item = adminPage.getByRole('menuitem', { name: 'Refresh attestation' });
       if (res.status() === 503) {
         await expect(item).toHaveAttribute('aria-disabled', 'true');
