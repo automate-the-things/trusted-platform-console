@@ -360,3 +360,31 @@ describe("AppDetailClient Save", () => {
     expect(iam.updateApp).toHaveBeenCalledTimes(1);
   });
 });
+
+// #11: a refused read shows the server reason, a link back to the list and
+// a Retry that reads the application again and then shows it.
+describe("AppDetailClient when the application cannot be read", () => {
+  it("shows the reason, reads again on Retry and then shows the application", async () => {
+    let answer!: (value: Awaited<ReturnType<typeof iam.getApp>>) => void;
+    iam.getApp
+      .mockResolvedValueOnce({
+        success: false,
+        error: { code: "UNAVAILABLE", message: "iam store is down", status: 503 },
+      } as unknown as Awaited<ReturnType<typeof iam.getApp>>)
+      .mockReturnValueOnce(new Promise((resolve) => (answer = resolve)));
+    render(<AppDetailClient />);
+
+    expect(await screen.findByText("Error loading application: iam store is down")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Back to Applications" }));
+    expect(routerResult.push).toHaveBeenCalledWith("/iam/apps");
+
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(await screen.findByText("Reading the application again…")).toBeTruthy();
+    expect((screen.getByRole("button", { name: "Retrying…" }) as HTMLButtonElement).disabled).toBe(true);
+
+    answer({ success: true, data: { app: { client_id: "app-1", name: "old-name" } } });
+    expect(await screen.findByText("old-name")).toBeTruthy();
+    expect(screen.queryByTestId("app-load-error")).toBeNull();
+    expect(iam.getApp).toHaveBeenCalledTimes(2);
+  });
+});

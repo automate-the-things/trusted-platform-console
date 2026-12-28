@@ -90,7 +90,7 @@ export default function AppDetailClient() {
   const getCap = capability('GET /api/v1/iam/tenants/{tenant}/apps/{id}');
   const canGet = !capsLoading && getCap.enabled;
 
-  const { data: app, isLoading, error, mutate: setApp } = useApi(
+  const { data: app, isLoading, error, refetch, mutate: setApp } = useApi(
     () => {
       if (!tenantId) return Promise.reject(new Error('No tenant ID'));
       return iam.getApp(tenantId, clientId);
@@ -186,6 +186,8 @@ export default function AppDetailClient() {
   // Set only when the server answers 501/503 to a rename: the backend lacks
   // App Update on this deployment, so Save stays disabled with the reason.
   const [updateUnavailable, setUpdateUnavailable] = useState<string | undefined>(undefined);
+  // True from a press of Retry until the read it starts has answered.
+  const [retrying, setRetrying] = useState(false);
 
   const updateMutation = useMutation(
     async (name: string) => {
@@ -245,7 +247,7 @@ export default function AppDetailClient() {
     return <NotEnabled testId="app-not-enabled" title="Application" reason={getCap.reason} />;
   }
 
-  if (capsLoading || isLoading) {
+  if (capsLoading || (isLoading && !retrying)) {
     return (
       <div className="container mx-auto py-6 flex items-center gap-2">
         <Loader2 className="h-5 w-5 animate-spin" />
@@ -254,17 +256,32 @@ export default function AppDetailClient() {
     );
   }
 
-  if (error) {
+  // The page reads the application once; a later change uses the answer of
+  // that change (setApp), so only the first read can fail here.
+  if (error || retrying) {
+    const retryApp = async () => {
+      setRetrying(true);
+      try {
+        await refetch();
+      } finally {
+        setRetrying(false);
+      }
+    };
     return (
       <div className="container mx-auto py-6 space-y-4">
         <Button variant="ghost" size="sm" onClick={() => router.push('/iam/apps')}>
           <ArrowLeft className="h-4 w-4 mr-2" /> Back to Applications
         </Button>
-        <Card>
-          <CardContent className="py-6">
+        <Card data-testid="app-load-error">
+          <CardContent className="py-6 space-y-4" role="alert">
             <p className="text-destructive">
-              Error loading application: {error.message}
+              {retrying
+                ? 'Reading the application again…'
+                : `Error loading application: ${errorMessage(error, 'Failed to load application')}`}
             </p>
+            <Button variant="outline" size="sm" onClick={() => void retryApp()} disabled={retrying}>
+              {retrying ? 'Retrying…' : 'Retry'}
+            </Button>
           </CardContent>
         </Card>
       </div>
