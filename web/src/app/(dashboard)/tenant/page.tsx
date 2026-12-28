@@ -22,9 +22,14 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Badge } from "@/components/ui/badge";
 import { Separator } from "@/components/ui/separator";
 import { useAuth } from "@/contexts/AuthContext";
-import { useTenant, useIAM, useApi, useToast } from "@/hooks";
+import { useTenant, useIAM, useApi, useInvitation, useToast } from "@/hooks";
 import type { Tenant, TenantSettings } from "@/types/tenant";
-import type { Invitation } from "trusted-platform-sdk";
+import type {
+  ApiResponse,
+  Invitation,
+  ListInvitationsRequest,
+  ListInvitationsResponse,
+} from "trusted-platform-sdk";
 import { InitialAdminInvitationForm } from "@/components/features/tenant/initial-admin-invitation-form";
 import { NotEnabled } from "@/components/features/capabilities/not-enabled";
 import { useCapabilities } from "@/hooks/use-capabilities";
@@ -51,6 +56,95 @@ function MemberCount({ members, testId }: { members: RoleUsersState; testId: str
     );
   }
   return <span data-testid={testId}>{members.users.length}</span>;
+}
+
+/** The capability the invitations page checks for the same list call. */
+const LIST_INVITATIONS_OP = "GET /api/v1/invitations";
+const INVITATIONS_PAGE_SIZE = 100;
+const INVITATIONS_MAX_PAGES = 100;
+
+type ListInvitations = (request: ListInvitationsRequest) => Promise<ApiResponse<ListInvitationsResponse>>;
+
+type PendingInvitationsState =
+  | { status: "loading" }
+  | { status: "unavailable"; reason: string }
+  | { status: "ready"; count: number };
+
+// The list route writes the status by its protojson enum name
+// (INVITATION_STATUS_PENDING); the SDK's own type says "pending".
+function isPending(status: unknown): boolean {
+  const s = String(status ?? "").toUpperCase();
+  return s === "PENDING" || s === "INVITATION_STATUS_PENDING";
+}
+
+// A count from the answer: protojson may write a 64-bit count as a string.
+function knownCount(value: unknown): number | undefined {
+  const n = typeof value === "string" && /^[0-9]+$/.test(value) ? Number(value) : value;
+  return typeof n === "number" && Number.isSafeInteger(n) && n >= 0 ? n : undefined;
+}
+
+/**
+ * Reads every page of the invitation list and counts the pending ones. It
+ * answers a count only when the answers show the list is complete: the
+ * server's total is reached, or, without a total, an empty page ends it.
+ */
+async function countPendingInvitations(list: ListInvitations): Promise<ApiResponse<{ pending: number }>> {
+  const fail = (message: string, error?: ApiResponse<unknown>["error"]): ApiResponse<{ pending: number }> => ({
+    success: false,
+    error: error ?? { code: "INVITATIONS_INCOMPLETE", message },
+  });
+  const byId = new Map<string, Invitation>();
+  const count = () => [...byId.values()].filter((inv) => isPending(inv.status)).length;
+  for (let page = 1; page <= INVITATIONS_MAX_PAGES; page++) {
+    let answer: ApiResponse<ListInvitationsResponse>;
+    try {
+      answer = await list({ page, pageSize: INVITATIONS_PAGE_SIZE });
+    } catch (err) {
+      return fail(err instanceof Error ? err.message : "The invitations could not be read");
+    }
+    if (!answer?.success) {
+      return fail(answer?.error?.message || "The invitations could not be read", answer?.error);
+    }
+    const invitations = answer.data?.invitations;
+    if (!Array.isArray(invitations)) {
+      return fail("The server sent no invitation list");
+    }
+    const before = byId.size;
+    for (const inv of invitations) {
+      if (inv && (typeof inv.id === "string" || typeof inv.id === "number")) byId.set(String(inv.id), inv);
+    }
+    const total = knownCount(answer.data?.pagination?.totalItems) ?? knownCount(answer.data?.total);
+    if (total !== undefined && byId.size >= total) {
+      return { success: true, data: { pending: count() } };
+    }
+    if (byId.size === before) {
+      // A page with nothing new ends the list. Without a total only an empty
+      // page shows the end; with a total, the list fell short of it.
+      if (total === undefined && invitations.length === 0) {
+        return { success: true, data: { pending: count() } };
+      }
+      return fail("The invitation list ended before every invitation was read");
+    }
+  }
+  return fail("The invitation list is longer than the console reads");
+}
+
+function PendingInvitationsCount({ state, testId }: { state: PendingInvitationsState; testId: string }) {
+  if (state.status === "unavailable") {
+    return (
+      <span className="text-muted-foreground" title={state.reason} data-testid={`${testId}-unknown`}>
+        Unknown
+      </span>
+    );
+  }
+  if (state.status === "loading") {
+    return (
+      <span className="text-muted-foreground" aria-label="Loading invitations" data-testid={`${testId}-loading`}>
+        …
+      </span>
+    );
+  }
+  return <span data-testid={testId}>{state.count}</span>;
 }
 
 // Extended tenant type for UI with computed settings
@@ -198,8 +292,33 @@ export default function TenantPage() {
     return toUITenant(tenantData.tenant);
   }, [tenantData]);
 
-  // Note: Invitations endpoint not yet available in SDK, using placeholder
-  const pendingInvitations = 0;
+  // The pending invitations: read every page of the invitation list, so the
+  // count is known only when the list is complete.
+  const { service: invitationService } = useInvitation();
+  const invitationsCap = capability(LIST_INVITATIONS_OP);
+  const canListInvitations = canRead && invitationsCap.enabled;
+  const {
+    data: invitationsData,
+    isLoading: invitationsLoading,
+    error: invitationsError,
+  } = useApi(
+    () => canListInvitations
+      ? countPendingInvitations((request) => invitationService.list(request))
+      : Promise.resolve({ success: true, data: null }),
+    [canListInvitations],
+    { enabled: canListInvitations }
+  );
+  const pendingInvitations = React.useMemo<PendingInvitationsState>(() => {
+    if (capsLoading) return { status: "loading" };
+    if (!invitationsCap.enabled) {
+      return { status: "unavailable", reason: invitationsCap.reason || "This session may not list invitations" };
+    }
+    if (invitationsError) {
+      return { status: "unavailable", reason: invitationsError.message || "The invitations could not be read" };
+    }
+    if (invitationsLoading || typeof invitationsData?.pending !== "number") return { status: "loading" };
+    return { status: "ready", count: invitationsData.pending };
+  }, [capsLoading, invitationsCap.enabled, invitationsCap.reason, invitationsError, invitationsLoading, invitationsData]);
 
   const isLoading = authLoading || capsLoading || tenantLoading;
 
@@ -329,7 +448,9 @@ export default function TenantPage() {
                 </div>
                 <div className="space-y-1">
                   <p className="text-sm text-muted-foreground">Pending Invitations</p>
-                  <p className="text-2xl font-bold">{pendingInvitations}</p>
+                  <p className="text-2xl font-bold">
+                    <PendingInvitationsCount state={pendingInvitations} testId="tenant-pending-invitations" />
+                  </p>
                   <p className="text-xs text-muted-foreground">Awaiting acceptance</p>
                 </div>
               </div>
@@ -410,7 +531,9 @@ export default function TenantPage() {
                 <div className="space-y-4">
                   <div className="flex items-center justify-between">
                     <div>
-                      <p className="text-2xl font-bold">{pendingInvitations}</p>
+                      <p className="text-2xl font-bold">
+                        <PendingInvitationsCount state={pendingInvitations} testId="tenant-invitations-card-count" />
+                      </p>
                       <p className="text-sm text-muted-foreground">
                         Awaiting acceptance
                       </p>

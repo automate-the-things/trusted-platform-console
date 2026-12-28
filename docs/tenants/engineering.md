@@ -38,7 +38,7 @@ Two older pages, `/admin/tenant` and `/admin/invitations`, call `/api/v1/tenant`
 
 ## Known limits
 
-- `/tenant` always shows 0 pending invitations and shows the vCPU limit as the maximum number of members. Without a `plan` label it guesses the plan from the VM limit: over 10 is enterprise, over 5 is pro. Allowed domains and features are read from labels and annotations.
+- `/tenant` counts the pending invitations over every page of `GET /api/v1/invitations` and shows the number only when the list is complete: the ellipsis while it loads, and Unknown with the reason when the list is refused, not offered or ends early. It shows the vCPU limit as the maximum number of members. Without a `plan` label it guesses the plan from the VM limit: over 10 is enterprise, over 5 is pro. Allowed domains and features are read from labels and annotations.
 - `/tenant/members` asks for 100 users and shows the first role of each. `MemberRoleEditor` knows only owner, admin, member and viewer. It fails to render for any other first role.
 - The invitation dialog promises an email; nothing in the console sends one. `/tenant/members` shows the token after creation, `/tenant/invitations` does not.
 - `/tenant/quotas` always shows a disk limit of 0 and cannot set it.

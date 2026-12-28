@@ -19,6 +19,7 @@ const iam = { listUsers: vi.fn() };
 vi.mock('@/hooks', () => ({
   useTenant: () => tenantService,
   useIAM: () => iam,
+  useInvitation: () => ({ service: { list: vi.fn() } }),
   useToast: () => ({ toast: vi.fn() }),
   useApi: (fn: () => unknown, _deps: unknown[], opts?: { enabled?: boolean }) => {
     if (opts?.enabled === false) return { data: undefined, isLoading: false, error: null, refetch: vi.fn() };
