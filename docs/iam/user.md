@@ -65,7 +65,7 @@ To change the roles, open the user. Remove one role there, or choose **Edit User
 
 ### Create a role
 
-Open **Roles** and choose **Add Role**. Enter a name, a description and the permissions, separated by commas. You can change the name and description later with **Edit Role**. You cannot change the permissions there.
+Open **Roles** and choose **Add Role**. Enter a name, a description and the permissions, separated by commas. To change the name, the description or the permissions later, open the role and choose **Edit Role**. The permissions field holds the full list, separated by commas; **Save Changes** replaces the role's permissions with that list. The name cannot be empty.
 
 ### Manage a group
 
