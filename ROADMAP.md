@@ -39,6 +39,7 @@ No feature is shipped.
 - **tenants** — the members page shows custom roles — [#27](../../issues/27) — blocked: [#1](../../issues/1)
 - **networking** — SDN bridge detail with port state — [#12](../../issues/12), wiring [#15](../../issues/15) — open
 - **kms** — the key pages release with the web unit — [#1](../../issues/1) — open
+- **kms** — key status, versions, rewrap, batch, import and the crypto tools — [#73](../../issues/73) — blocked: [#1](../../issues/1)
 - **platform-operations** — the dashboard and platform pages release with the web unit — [#1](../../issues/1) — open
 - **storage** — the storage pages release with the web unit — [#1](../../issues/1) — open
 - **storage** — key-value entries keep their value through an edit — [#26](../../issues/26) — blocked: [#1](../../issues/1)
