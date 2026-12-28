@@ -48,7 +48,9 @@ const ada = { id: "u-1", email: "ada@example.test", name: "Ada Lovelace", roles:
 const alan = { id: "u-2", email: "alan@example.test", name: "Alan Turing", roles: [] };
 const grace = { id: "u-3", email: "grace@example.test", name: "Grace Hopper", roles: [] };
 
-type ListAnswer = { success: boolean; data?: { users: object[] }; error?: { message: string } };
+// #27: the page reads every page of the list; an answer carries the
+// list's total as the SDK reads it.
+type ListAnswer = { success: boolean; data?: { users: object[]; total?: number }; error?: { message: string } };
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -58,8 +60,8 @@ function deferred<T>() {
   return { promise, resolve };
 }
 
-function listed(users: object[]): ListAnswer {
-  return { success: true, data: { users } };
+function listed(users: object[], total = users.length): ListAnswer {
+  return { success: true, data: { users, total } };
 }
 
 function row(name: string) {
@@ -142,5 +144,63 @@ describe("MembersPage list reload", () => {
     });
     expect(await screen.findByText("Grace Hopper")).toBeTruthy();
     expect(screen.queryByText("Ada Lovelace")).toBeNull();
+  });
+});
+
+
+// #27: the page reads every page of the list, and says when it could not.
+describe("MembersPage complete list", () => {
+  beforeEach(() => {
+    iamResult.listUsers.mockReset();
+  });
+
+  it("reads a list of two pages and shows all of it with its count as a total", async () => {
+    iamResult.listUsers.mockImplementation(async ({ page }: { page?: number }) =>
+      page === 2 ? listed([grace], 3) : listed([ada, alan], 3),
+    );
+    render(<MembersPage />);
+
+    expect(await screen.findByText("Grace Hopper")).toBeTruthy();
+    expect(screen.getByText("Ada Lovelace")).toBeTruthy();
+    expect(iamResult.listUsers).toHaveBeenCalledTimes(2);
+    expect(iamResult.listUsers).toHaveBeenNthCalledWith(1, { tenantId: "tenant-1", page: 1, pageSize: 100 });
+    expect(iamResult.listUsers).toHaveBeenNthCalledWith(2, { tenantId: "tenant-1", page: 2, pageSize: 100 });
+    expect(screen.getByText("3 members in your tenant")).toBeTruthy();
+    expect(screen.queryByTestId("list-incomplete")).toBeNull();
+  });
+
+  it("keeps the first page when the second is refused, says why and offers Retry", async () => {
+    iamResult.listUsers.mockImplementation(async ({ page }: { page?: number }) =>
+      page === 2
+        ? { success: false, error: { message: "page refused by the server" } }
+        : listed([ada, alan], 3),
+    );
+    render(<MembersPage />);
+
+    const notice = await screen.findByTestId("list-incomplete");
+    expect(notice.textContent).toContain("page refused by the server");
+    expect(screen.getByText("Alan Turing")).toBeTruthy();
+    expect(screen.getByText("At least 2 members in your tenant")).toBeTruthy();
+    expect(screen.queryByText("Error loading members")).toBeNull();
+
+    iamResult.listUsers.mockImplementation(async ({ page }: { page?: number }) =>
+      page === 2 ? listed([grace], 3) : listed([ada, alan], 3),
+    );
+    fireEvent.click(within(notice).getByRole("button", { name: "Retry" }));
+    expect(await screen.findByText("Grace Hopper")).toBeTruthy();
+    expect(screen.queryByTestId("list-incomplete")).toBeNull();
+    expect(screen.getByText("3 members in your tenant")).toBeTruthy();
+  });
+
+  it("ends without duplicate rows when the server ignores the page parameter", async () => {
+    iamResult.listUsers.mockResolvedValue(listed([ada, alan], 3));
+    render(<MembersPage />);
+
+    const notice = await screen.findByTestId("list-incomplete");
+    expect(notice.textContent).toContain("entries already read");
+    expect(iamResult.listUsers).toHaveBeenCalledTimes(2);
+    expect(screen.getAllByText("Ada Lovelace")).toHaveLength(1);
+    expect(screen.getAllByText("Alan Turing")).toHaveLength(1);
+    expect(screen.getByText("At least 2 members in your tenant")).toBeTruthy();
   });
 });
