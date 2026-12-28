@@ -69,7 +69,7 @@ export default function NewAppPage() {
         .filter((s) => s.length > 0);
       return iam.registerApp({
         tenantId,
-        name,
+        name: name.trim(),
         redirectUris: uris.length > 0 ? uris : undefined,
         grantTypes: grants.length > 0 ? grants : undefined,
       });
@@ -178,7 +178,7 @@ export default function NewAppPage() {
             <Gated op="POST /api/v1/iam/tenants/{tenant}/apps">
               <Button
                 onClick={() => createMutation.mutate(undefined)}
-                disabled={!name || createMutation.isLoading}
+                disabled={!name.trim() || createMutation.isLoading}
               >
                 {createMutation.isLoading && (
                   <Loader2 className="mr-2 h-4 w-4 animate-spin" />

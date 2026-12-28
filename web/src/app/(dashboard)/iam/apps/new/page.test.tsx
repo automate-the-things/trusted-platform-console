@@ -35,8 +35,8 @@ vi.mock("@/hooks/use-capabilities", () => ({
   }),
 }));
 
-function register() {
-  fireEvent.change(screen.getByLabelText("Application Name *"), { target: { value: "App" } });
+function register(name = "App") {
+  fireEvent.change(screen.getByLabelText("Application Name *"), { target: { value: name } });
   fireEvent.click(screen.getByRole("button", { name: "Register Application" }));
 }
 
@@ -86,5 +86,20 @@ describe("NewAppPage", () => {
     expect(alert.textContent).toMatch(/returned no client secret/);
     expect(screen.queryByText("Save the client secret now")).toBeNull();
     expect(screen.getByText("c-3")).toBeTruthy();
+  });
+
+  it("refuses a name of only spaces as it refuses an empty one, and sends the trimmed name", async () => {
+    registerApp.mockResolvedValue({ data: { client_id: "c-4", client_secret: "s4", name: "App" } });
+    render(<NewAppPage />);
+    const button = () => screen.getByRole("button", { name: "Register Application" }) as HTMLButtonElement;
+
+    expect(button().disabled).toBe(true);
+    register("   ");
+    expect(button().disabled).toBe(true);
+    expect(registerApp).not.toHaveBeenCalled();
+
+    register("  App  ");
+    expect(await screen.findByText("s4")).toBeTruthy();
+    expect(registerApp).toHaveBeenCalledWith(expect.objectContaining({ name: "App" }));
   });
 });
