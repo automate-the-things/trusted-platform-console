@@ -42,11 +42,12 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { InvitationForm } from "@/components/features/tenant/invitation-form";
 import { useAuth } from "@/contexts/AuthContext";
-import { useApi, useIAM, useInvitation, useInvitationList, useToast } from "@/hooks";
+import { useApi, useIAM, useInvitation, useToast } from "@/hooks";
 import { useCapabilities } from "@/hooks/use-capabilities";
 import type { CapabilityAnswer } from "@/hooks/use-capabilities";
 import type { SendInvitationInput } from "@/types/tenant";
 import type { Invitation, InvitationStatus } from "trusted-platform-sdk";
+import { countLabel, IncompleteListNotice, listTotal, readAllPages } from "../read-all-pages";
 
 const roleIcons: Record<string, React.ElementType> = {
   owner: Crown,
@@ -126,10 +127,17 @@ export default function InvitationsPage() {
     isLoading,
     error: apiError,
     refetch,
-  } = useInvitationList({
+  } = useApi(
+    // #27: every page of the list, or the entries read and why the rest is missing.
+    () =>
+      readAllPages(
+        (page, pageSize) => invitationService.list({ page, pageSize }),
+        (data) => ({ items: data.invitations, total: listTotal(data) }),
+      ),
+    [],
     // Fetch once the server says it offers the list.
-    enabled: !authLoading && !capsLoading && listCap.enabled,
-  });
+    { enabled: !authLoading && !capsLoading && listCap.enabled },
+  );
 
   // Extract invitations from response
   // Normalize the server's protobuf status enum
@@ -137,11 +145,13 @@ export default function InvitationsPage() {
   // for filtering, badge colors, and per-row actions.
   const invitations: Invitation[] = React.useMemo(() => {
     // Reads the REST wire shape, which differs from the SDK/proto declaration — #445; typed once that contract is decided.
-    const raw = (invitationsResponse?.invitations || []) as unknown as InvitationWire[];
+    const raw = (invitationsResponse?.items || []) as unknown as InvitationWire[];
     return raw.map((inv) => ({ ...inv, status: normalizeStatus(inv.status) }) as Invitation);
   }, [invitationsResponse]);
 
   const error = apiError ? apiError.message : null;
+  // #27: set when a later page was refused or the list ended early.
+  const incomplete = invitationsResponse?.incomplete;
 
   const handleSendInvitation = async (data: SendInvitationInput) => {
     try {
@@ -458,7 +468,7 @@ export default function InvitationsPage() {
               {isLoading || authLoading || capsLoading ? (
                 <Skeleton className="h-8 w-12" />
               ) : (
-                invitations.length
+                countLabel(invitations.length, incomplete)
               )}
             </div>
           </CardContent>
@@ -472,7 +482,7 @@ export default function InvitationsPage() {
               {isLoading || authLoading || capsLoading ? (
                 <Skeleton className="h-8 w-12" />
               ) : (
-                pendingCount
+                countLabel(pendingCount, incomplete)
               )}
             </div>
           </CardContent>
@@ -486,7 +496,7 @@ export default function InvitationsPage() {
               {isLoading || authLoading || capsLoading ? (
                 <Skeleton className="h-8 w-12" />
               ) : (
-                expiredCount
+                countLabel(expiredCount, incomplete)
               )}
             </div>
           </CardContent>
@@ -504,11 +514,14 @@ export default function InvitationsPage() {
             {isLoading || authLoading || capsLoading ? (
               <Skeleton className="h-4 w-48" />
             ) : (
-              `${invitations.length} invitation${invitations.length !== 1 ? "s" : ""} sent`
+              `${countLabel(invitations.length, incomplete)} invitation${invitations.length !== 1 ? "s" : ""} sent`
             )}
           </div>
         </CardHeader>
-        <CardContent>
+        <CardContent className="space-y-4">
+          {!(isLoading || authLoading || capsLoading) && incomplete && (
+            <IncompleteListNotice what="invitations" reason={incomplete} onRetry={() => void refetch()} />
+          )}
           {isLoading || authLoading || capsLoading ? (
             <div className="space-y-4">
               <Skeleton className="h-10 w-full" />
