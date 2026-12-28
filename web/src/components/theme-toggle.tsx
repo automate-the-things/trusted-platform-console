@@ -12,6 +12,18 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 
+function subscribeNothing(): () => void {
+  return () => {};
+}
+
+function onClient(): boolean {
+  return true;
+}
+
+function onServer(): boolean {
+  return false;
+}
+
 /**
  * Theme toggle component with dropdown for Light, Dark, and System options
  *
@@ -25,12 +37,9 @@ import {
  */
 export function ThemeToggle() {
   const { setTheme, theme } = useTheme();
-  const [mounted, setMounted] = React.useState(false);
-
-  // Prevent hydration mismatch
-  React.useEffect(() => {
-    setMounted(true);
-  }, []);
+  // Prevent hydration mismatch: the server render and the first client
+  // render show the disabled button, later client renders the menu.
+  const mounted = React.useSyncExternalStore(subscribeNothing, onClient, onServer);
 
   if (!mounted) {
     return (

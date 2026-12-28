@@ -116,7 +116,7 @@ test.describe('Capability gates against the real platformd', () => {
   // sweep waits for the network to settle (bounded, as some pages poll) and for
   // no control to be "checking server capabilities" before it reads them.
   test('every gated control agrees with the server', async ({ adminPage, sdk }) => {
-    const routes = staticDashboardRoutes(path.join(__dirname, '..', '..', 'src', 'app', '(dashboard)'));
+    const routes = staticDashboardRoutes(path.join(import.meta.dirname, '..', '..', 'src', 'app', '(dashboard)'));
     test.setTimeout(routes.length * 15_000);
     const caps = await capabilityList(sdk);
     expect(caps.length, 'the daemon lists its operations').toBeGreaterThan(0);

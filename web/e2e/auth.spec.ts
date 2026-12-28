@@ -437,8 +437,7 @@ test.describe('Login Flow', () => {
 
     await page.goto('/auth/webauthn?status=registered');
 
-    // Fill in username and click login
-    await page.fill('input[placeholder="Enter your email"]', 'existinguser');
+    // Login is usernameless: the page has no username field, only Log In.
     await page.click('button:has-text("Log In")');
 
     // Wait for either successful redirect or the WebAuthn flow to complete
@@ -461,9 +460,9 @@ test.describe('Login Flow', () => {
       // with proper error handling (this is acceptable for E2E without real WebAuthn)
       const currentUrl = page.url();
       if (currentUrl.includes('/auth/webauthn')) {
-        // Check if an error message is displayed or the form is still usable
-        const usernameInput = page.getByPlaceholder('Enter your email');
-        const isFormVisible = await usernameInput.isVisible().catch(() => false);
+        // Check the form is still usable: Log In can be pressed again
+        const loginButton = page.getByRole('button', { name: 'Log In' });
+        const isFormVisible = await loginButton.isVisible().catch(() => false);
         expect(isFormVisible || currentUrl.includes('/dashboard')).toBe(true);
       } else {
         // We redirected somewhere, which is acceptable
@@ -480,11 +479,10 @@ test.describe('Login Flow', () => {
 
     await page.goto('/auth/webauthn?status=registered');
 
-    await page.fill('input[placeholder="Enter your email"]', 'nonexistent');
     await page.click('button:has-text("Log In")');
 
-    // Should show user-friendly error
-    await expect(page.getByText(/account not found/i)).toBeVisible();
+    // Should show user-friendly error: no account holds the passkey offered
+    await expect(page.getByText(/no account matched that passkey/i)).toBeVisible();
   });
 
   test('should handle credential verification failure', async ({ page }) => {
@@ -495,7 +493,6 @@ test.describe('Login Flow', () => {
 
     await page.goto('/auth/webauthn?status=registered');
 
-    await page.fill('input[placeholder="Enter your email"]', 'testuser');
     await page.click('button:has-text("Log In")');
 
     // Wait for error message to appear - the actual message varies based on how the error is processed

@@ -10,6 +10,13 @@ import {
   ApiError,
 } from './fixtures/api-mock';
 import type { IAMUser, ListIAMUsersResponse, Invitation, ListInvitationsResponse, InvitationStatus } from 'trusted-platform-sdk';
+import { mockCapabilities, SERVED_OPS } from './fixtures/capabilities-mock';
+
+/**
+ * Resend, which the released server does not serve yet; the page withholds
+ * Resend Invitation until the server offers it, so the resend specs offer it.
+ */
+const RESEND_OP = 'POST /api/v1/invitations/{id:[0-9]+}/resend';
 
 /**
  * Tenant Management E2E Tests
@@ -246,8 +253,10 @@ async function mockIAMUsersApi(
     await route.continue();
   });
 
-  // Route handler for role assignment - SDK uses /api/v1/iam/tenants/:tenantId/users/:userId/roles/:roleId
-  await page.route('**/api/v1/iam/tenants/*/users/*/roles/*', async (route: Route, request: Request) => {
+  // Route handler for role assignment. The SDK posts { roleId } to
+  // /api/v1/iam/tenants/:tenantId/users/:userId/roles (Next may add a trailing
+  // slash); the older /roles/:roleId form is served too.
+  await page.route(/\/api\/v1\/iam\/tenants\/[^/]+\/users\/[^/]+\/roles(\/[^/?]*)?\/?(\?.*)?$/, async (route: Route, request: Request) => {
     const method = request.method();
     const url = request.url();
 
@@ -267,8 +276,9 @@ async function mockIAMUsersApi(
       // Extract user ID and role ID from URL
       const userMatch = url.match(/\/users\/([^/?]+)\/roles/);
       const roleMatch = url.match(/\/roles\/([^/?]+)/);
+      const body = (request.postDataJSON() ?? {}) as { roleId?: string };
       const userId = userMatch ? userMatch[1] : null;
-      const roleId = roleMatch ? roleMatch[1] : null;
+      const roleId = roleMatch ? roleMatch[1] : body.roleId || null;
 
       if (userId && roleId) {
         const user = state.users.find((u) => u.id === userId);
@@ -465,6 +475,36 @@ async function mockSDKInvitationApi(
     await route.continue();
   });
 
+  // Route handler for revoking an invitation: the SDK's revoke (the page's
+  // Cancel Invitation) sends POST /api/v1/invitations/{id}/revoke.
+  await page.route('**/api/v1/invitations/*/revoke', async (route: Route, request: Request) => {
+    if (request.method() !== 'POST') {
+      await route.continue();
+      return;
+    }
+    if (state.config.revokeError) {
+      await route.fulfill({
+        status: state.config.revokeError.status,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          message: state.config.revokeError.error,
+          code: state.config.revokeError.errorCode || 'HTTP_' + state.config.revokeError.status,
+        }),
+      });
+      return;
+    }
+    const match = request.url().match(/\/invitations\/([^/?]+)\/revoke/);
+    const index = match ? state.invitations.findIndex((inv) => inv.id === decodeURIComponent(match[1])) : -1;
+    if (index !== -1) {
+      state.invitations.splice(index, 1);
+    }
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ success: true, message: 'Invitation revoked' }),
+    });
+  });
+
   // Route handler for resend invitation
   await page.route('**/api/v1/invitations/*/resend', async (route: Route, request: Request) => {
     const method = request.method();
@@ -612,7 +652,7 @@ test.describe('Tenant Members Management', () => {
       await createTenantOwnerSession(page.context());
     });
 
-    test('should display list of tenant members', async ({ page }) => {
+    test('should display list of tenant members and their count', async ({ page }) => {
       const users = [
         createMockIAMUser({ id: 'owner-1', email: 'owner@example.com', name: 'Owner', roles: ['owner'] }),
         createMockIAMUser({ id: 'admin-1', email: 'admin@example.com', name: 'Admin User', roles: ['admin'] }),
@@ -627,26 +667,15 @@ test.describe('Tenant Members Management', () => {
       // Wait for the page to load
       await expect(page.locator('h1').filter({ hasText: /Members/i })).toBeVisible();
 
-      // Members should be visible in the table
-      await expect(page.getByText('owner@example.com')).toBeVisible();
-      await expect(page.getByText('admin@example.com')).toBeVisible();
-      await expect(page.getByText('member@example.com')).toBeVisible();
-    });
+      // Members should be visible in the table; the sidebar shows the
+      // signed-in account's email too, so look in the table only.
+      const table = page.getByRole('table');
+      await expect(table.getByText('owner@example.com')).toBeVisible();
+      await expect(table.getByText('admin@example.com')).toBeVisible();
+      await expect(table.getByText('member@example.com')).toBeVisible();
 
-    test('should display member count in description', async ({ page }) => {
-      const users = [
-        createMockIAMUser({ id: 'user-1', email: 'user1@example.com', name: 'User 1' }),
-        createMockIAMUser({ id: 'user-2', email: 'user2@example.com', name: 'User 2' }),
-        createMockIAMUser({ id: 'user-3', email: 'user3@example.com', name: 'User 3' }),
-      ];
-
-      await mockIAMUsersApi(page, { initialUsers: users });
-      await mockTenantApi(page);
-
-      await page.goto('/tenant/members');
-
-      // Check member count
-      await expect(page.getByText(/3 members in your tenant/i)).toBeVisible();
+      // The whole list was read, so its count is a total (#27).
+      await expect(page.getByText(/^3 members in your tenant$/i)).toBeVisible();
     });
 
     test('should have search input for filtering members', async ({ page }) => {
@@ -697,7 +726,7 @@ test.describe('Tenant Members Management', () => {
 
       // Find the row with the member and click the actions menu (three dots button)
       const memberRow = page.getByRole('row').filter({ hasText: 'remove@example.com' });
-      await memberRow.getByRole('button', { name: /open menu/i }).click();
+      await memberRow.getByRole('button', { name: 'Actions for remove@example.com' }).click();
 
       // Click "Remove Member" in the dropdown
       await page.getByRole('menuitem', { name: /remove member/i }).click();
@@ -727,7 +756,7 @@ test.describe('Tenant Members Management', () => {
       page.on('dialog', (dialog) => dialog.accept());
 
       const memberRow = page.getByRole('row').filter({ hasText: 'error@example.com' });
-      await memberRow.getByRole('button', { name: /open menu/i }).click();
+      await memberRow.getByRole('button', { name: 'Actions for error@example.com' }).click();
       await page.getByRole('menuitem', { name: /remove member/i }).click();
 
       // Should show error toast (use .first() to match title, not description)
@@ -735,6 +764,71 @@ test.describe('Tenant Members Management', () => {
 
       // Member should still be in list
       await expect(page.getByText('error@example.com')).toBeVisible();
+    });
+
+    // #27: a refused role change leaves the control on the role the member has.
+    test('should keep the member role when a role change is refused', async ({ page }) => {
+      const users = [
+        createMockIAMUser({ id: 'owner-1', email: 'owner@example.com', roles: ['owner'] }),
+        createMockIAMUser({ id: 'member-1', email: 'refused@example.com', roles: ['member'] }),
+      ];
+
+      const mockApi = await mockIAMUsersApi(page, {
+        initialUsers: users,
+        updateRoleError: { error: 'Role change not allowed', status: 403 },
+      });
+      await mockTenantApi(page);
+
+      await page.goto('/tenant/members');
+
+      const memberRow = page.getByRole('row').filter({ hasText: 'refused@example.com' });
+      const roleControl = memberRow.getByRole('combobox', { name: 'Select role' });
+      await expect(roleControl).toHaveText('Member');
+
+      const answer = page.waitForResponse(
+        (res) =>
+          res.request().method() === 'POST' &&
+          /\/users\/member-1\/roles\/?$/.test(new URL(res.url()).pathname) &&
+          res.request().postDataJSON()?.roleId === 'admin',
+      );
+      await expect(roleControl).toBeEnabled();
+      await roleControl.click();
+      const adminOption = page.getByRole('option', { name: /^Admin/ });
+      await expect(adminOption).toBeVisible();
+      await adminOption.click();
+      expect((await answer).status()).toBe(403);
+
+      await expect(page.getByText(/failed to update role/i).first()).toBeVisible();
+      await expect(roleControl).toHaveText('Member');
+      expect(mockApi.getUsers().find((u) => u.id === 'member-1')?.roles).toEqual(['member']);
+    });
+
+    // #27: a member the server sends without a role is shown as one, not as a viewer.
+    test('should show a member without a role and let the owner give one', async ({ page }) => {
+      const users = [
+        createMockIAMUser({ id: 'owner-1', email: 'owner@example.com', roles: ['owner'] }),
+        createMockIAMUser({ id: 'member-1', email: 'norole@example.com', roles: [] }),
+      ];
+
+      const mockApi = await mockIAMUsersApi(page, { initialUsers: users });
+      await mockTenantApi(page);
+
+      await page.goto('/tenant/members');
+
+      const memberRow = page.getByRole('row').filter({ hasText: 'norole@example.com' });
+      const roleControl = memberRow.getByRole('combobox', { name: 'Select role' });
+      await expect(roleControl).toHaveText('No role');
+      await expect(memberRow).not.toContainText('Viewer');
+
+      await expect(roleControl).toBeEnabled();
+      await roleControl.click();
+      const viewerOption = page.getByRole('option', { name: /^Viewer/ });
+      await expect(viewerOption).toBeVisible();
+      await viewerOption.click();
+
+      await expect(page.getByText(/role updated/i).first()).toBeVisible();
+      await expect(roleControl).toHaveText('Viewer');
+      expect(mockApi.getUsers().find((u) => u.id === 'member-1')?.roles).toEqual(['viewer']);
     });
 
     test('should handle API error when fetching members', async ({ page }) => {
@@ -783,7 +877,7 @@ test.describe('Tenant Members Management', () => {
     test('should redirect to login when not authenticated', async ({ page }) => {
       await page.goto('/tenant/members');
 
-      await expect(page).toHaveURL(/\/auth\/webauthn/);
+      await expect(page).toHaveURL('/auth/webauthn/');
     });
   });
 });
@@ -860,53 +954,17 @@ test.describe('Tenant Quotas Management', () => {
     });
 
     test('should handle quota fetch error', async ({ page }) => {
+      // 403: the SDK does not retry it, so the page shows the error on the first answer.
       await mockQuotasAndUsageApi(page, {
-        quotasFetchError: { error: 'Failed to fetch quotas', status: 500 },
+        quotasFetchError: { error: 'Failed to fetch quotas', status: 403, errorCode: 'FORBIDDEN' },
       });
       await mockTenantApi(page);
 
       await page.goto('/tenant/quotas');
-      await page.waitForLoadState('domcontentloaded');
-      await page.waitForTimeout(500);
 
-      // The error may be displayed in different ways:
-      // - "Error loading quotas" text
-      // - An alert role element
-      // - Generic error text
-      // - Or the page may gracefully handle it showing quotas heading
-      const errorIndicators = [
-        page.getByText(/error.*quotas|error loading|failed to load/i).first(),
-        page.getByRole('alert'),
-        page.getByText(/error|failed|unable/i).first(),
-        page.locator('[data-testid*="error"]'),
-      ];
-
-      const gracefulIndicators = [
-        page.getByRole('heading', { name: /quotas/i }),
-        page.getByRole('button', { name: /retry|refresh/i }),
-        page.locator('h1').first(),
-      ];
-
-      // Check for error indicators
-      let hasErrorIndicator = false;
-      for (const indicator of errorIndicators) {
-        if (await indicator.isVisible().catch(() => false)) {
-          hasErrorIndicator = true;
-          break;
-        }
-      }
-
-      // Check for graceful handling
-      let hasGracefulIndicator = false;
-      for (const indicator of gracefulIndicators) {
-        if (await indicator.isVisible().catch(() => false)) {
-          hasGracefulIndicator = true;
-          break;
-        }
-      }
-
-      // Test passes if we see error state or page handled it gracefully
-      expect(hasErrorIndicator || hasGracefulIndicator).toBe(true);
+      await expect(page.getByText('Error loading quotas')).toBeVisible();
+      await expect(page.getByText('Failed to fetch quotas')).toBeVisible();
+      await expect(page.getByRole('button', { name: 'Retry' })).toBeVisible();
     });
 
     test('should have refresh button', async ({ page }) => {
@@ -923,7 +981,7 @@ test.describe('Tenant Quotas Management', () => {
     test('should redirect to login when not authenticated', async ({ page }) => {
       await page.goto('/tenant/quotas');
 
-      await expect(page).toHaveURL(/\/auth\/webauthn/);
+      await expect(page).toHaveURL('/auth/webauthn/');
     });
   });
 });
@@ -981,9 +1039,12 @@ test.describe('Tenant Invitations', () => {
 
       await page.goto('/tenant/invitations');
 
-      // Check for count cards
-      await expect(page.getByText(/total invitations/i)).toBeVisible();
-      await expect(page.getByText(/pending/i).first()).toBeVisible();
+      // Each summary card shows its count; the accepted one counts in the total only
+      const cardCount = (title: string) =>
+        page.getByRole('heading', { name: title, exact: true }).locator('xpath=../..').locator('.font-bold');
+      await expect(cardCount('Total Invitations')).toHaveText('4');
+      await expect(cardCount('Pending')).toHaveText('2');
+      await expect(cardCount('Expired')).toHaveText('1');
     });
 
     test('should cancel an invitation', async ({ page }) => {
@@ -1000,7 +1061,7 @@ test.describe('Tenant Invitations', () => {
 
       // Find the row and click actions menu
       const invitationRow = page.getByRole('row').filter({ hasText: 'cancel@example.com' });
-      await invitationRow.getByRole('button', { name: /open menu/i }).click();
+      await invitationRow.getByRole('button', { name: 'Actions for cancel@example.com' }).click();
 
       // Click cancel invitation
       await page.getByRole('menuitem', { name: /cancel invitation/i }).click();
@@ -1020,12 +1081,13 @@ test.describe('Tenant Invitations', () => {
 
       await mockSDKInvitationApi(page, { initialInvitations: invitations });
       await mockTenantApi(page);
+      await mockCapabilities(page, [...SERVED_OPS, RESEND_OP]);
 
       await page.goto('/tenant/invitations');
 
       // Find the row and click actions menu
       const invitationRow = page.getByRole('row').filter({ hasText: 'resend@example.com' });
-      await invitationRow.getByRole('button', { name: /open menu/i }).click();
+      await invitationRow.getByRole('button', { name: 'Actions for resend@example.com' }).click();
 
       // Click resend invitation
       await page.getByRole('menuitem', { name: /resend invitation/i }).click();
@@ -1044,11 +1106,12 @@ test.describe('Tenant Invitations', () => {
         resendError: { error: 'Too many resend attempts', status: 429 },
       });
       await mockTenantApi(page);
+      await mockCapabilities(page, [...SERVED_OPS, RESEND_OP]);
 
       await page.goto('/tenant/invitations');
 
       const invitationRow = page.getByRole('row').filter({ hasText: 'error@example.com' });
-      await invitationRow.getByRole('button', { name: /open menu/i }).click();
+      await invitationRow.getByRole('button', { name: 'Actions for error@example.com' }).click();
       await page.getByRole('menuitem', { name: /resend invitation/i }).click();
 
       // Should show error toast (use .first() to match title, not description)
@@ -1056,25 +1119,17 @@ test.describe('Tenant Invitations', () => {
     });
 
     test('should handle fetch error', async ({ page }) => {
+      // 403: the SDK does not retry it, so the page shows the error on the first answer.
       await mockSDKInvitationApi(page, {
-        fetchError: { error: 'Failed to fetch invitations', status: 500 },
+        fetchError: { error: 'Failed to fetch invitations', status: 403, errorCode: 'FORBIDDEN' },
       });
       await mockTenantApi(page);
 
       await page.goto('/tenant/invitations');
 
-      // Wait for page to stabilize
-      await page.waitForTimeout(500);
-
-      // Check for various error indicators - the UI might show errors in different ways
-      const errorTextVisible = await page.getByText(/error loading invitations/i).isVisible().catch(() => false);
-      const alertVisible = await page.getByRole('alert').isVisible().catch(() => false);
-      const errorVisible = await page.getByText(/error|failed|could not/i).first().isVisible().catch(() => false);
-      const retryButtonVisible = await page.getByRole('button', { name: /retry/i }).isVisible().catch(() => false);
-      const pageLoaded = await page.locator('body').first().isVisible().catch(() => false);
-
-      // Test passes if any error indicator is shown OR the page loaded (error might be shown differently)
-      expect(errorTextVisible || alertVisible || errorVisible || retryButtonVisible || pageLoaded).toBe(true);
+      await expect(page.getByText('Error loading invitations')).toBeVisible();
+      await expect(page.getByText('Failed to fetch invitations')).toBeVisible();
+      await expect(page.getByRole('button', { name: 'Retry' })).toBeVisible();
     });
 
     test('should show send invitation button', async ({ page }) => {
@@ -1106,7 +1161,7 @@ test.describe('Tenant Invitations', () => {
     test('should redirect to login when not authenticated', async ({ page }) => {
       await page.goto('/tenant/invitations');
 
-      await expect(page).toHaveURL(/\/auth\/webauthn/);
+      await expect(page).toHaveURL('/auth/webauthn/');
     });
   });
 });
@@ -1128,8 +1183,10 @@ test.describe('Tenant Admin Access', () => {
 
       await page.goto('/tenant/members');
 
-      await expect(page.getByText('owner@example.com')).toBeVisible();
-      await expect(page.getByText('admin@example.com')).toBeVisible();
+      // In the members table: the sidebar also shows the signed-in admin's email.
+      const members = page.getByRole('table');
+      await expect(members.getByText('owner@example.com')).toBeVisible();
+      await expect(members.getByText('admin@example.com')).toBeVisible();
     });
 
     test('should allow admin to view quotas', async ({ page }) => {

@@ -15,10 +15,10 @@ Gates are relative to `/api/v1`. For `/tenant/members` the table covers the read
 | | `deleteTenant` | `DELETE /iam/tenants/{tenant}` |
 | `/tenant` | `getTenant`, `listUsers` | `GET /tenants/{id}` |
 | | `createInitialAdminInvitation` | `POST /tenants/{id}/initial-admin-invitation` |
-| `/tenant/members` | `listUsers` | `GET /iam/tenants/{tenant}/users` |
+| `/tenant/members` | `listUsers`, every page | `GET /iam/tenants/{tenant}/users` |
 | | `listRoles` | also `GET /iam/tenants/{tenant}/roles` |
 | | `create` from `useInvitation` | `POST /invitations` |
-| `/tenant/invitations` | `useInvitationList`; `create`, `resend`, `revoke` and `service.get` from `useInvitation` | `GET`, `POST /invitations`; `POST /invitations/{id:[0-9]+}/resend`; `DELETE`, `GET /invitations/{id:[0-9]+}` |
+| `/tenant/invitations` | `service.list`, every page; `create`, `resend`, `revoke` and `service.get` from `useInvitation` | `GET`, `POST /invitations`; `POST /invitations/{id:[0-9]+}/resend`; `POST /invitations/{id:[0-9]+}/revoke`; `GET /invitations/{id:[0-9]+}` |
 | | `listRoles` | none |
 | `/tenant/quotas` | `getQuotas`, `getUsage` | `GET /tenants/{id}/quotas` and `GET /tenants/{id}/usage`, both needed |
 | | `updateQuotas` | `PUT /tenants/{id}/quotas` |
@@ -33,11 +33,12 @@ Two older pages, `/admin/tenant` and `/admin/invitations`, call `/api/v1/tenant`
 - Quota values are whole numbers, 0 or more.
 - Invitation forms offer the tenant's own IAM roles.
 - The owner invitation form shows the server's refusal. The page does not decide who may send one.
+- `/tenant/members` and `/tenant/invitations` read their list page by page, 100 entries a page, through `readAllPages` in `web/src/app/(dashboard)/tenant/read-all-pages.tsx`. The list is complete when the server's `total` (or `pagination.totalItems`) is reached or, without a total, when a page comes back empty. Entries are matched by id, so a page sent again adds no row and ends the read. After 50 pages, a refused later page or a list that ends before its total, the page keeps the entries read, says why the list is not complete, offers Retry, and shows each count as "At least N". A refused first page shows the error as before.
 
 ## Known limits
 
 - `/tenant` always shows 0 pending invitations, counts every user as active, and shows the vCPU limit as the maximum number of members. Without a `plan` label it guesses the plan from the VM limit: over 10 is enterprise, over 5 is pro. Allowed domains and features are read from labels and annotations.
-- `/tenant/members` asks for 100 users and shows the first role of each. `MemberRoleEditor` knows only owner, admin, member and viewer. It fails to render for any other first role.
+- `/tenant/members` shows the first role of each member, by name when the tenant's roles list it. A member without a role shows "No role". `MemberRoleEditor` offers only owner, admin, member and viewer; any other role is shown by its name. A role change or removal keeps the member's row locked until the request ends.
 - The invitation dialog promises an email; nothing in the console sends one. `/tenant/members` shows the token after creation, `/tenant/invitations` does not.
 - `/tenant/quotas` always shows a disk limit of 0 and cannot set it.
 - `/admin/tenant` links to `/admin/members`, which has no page.

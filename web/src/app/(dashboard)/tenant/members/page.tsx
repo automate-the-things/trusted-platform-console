@@ -6,7 +6,6 @@ import { PageHeader } from "@/components/layout/page-header";
 import {
   Card,
   CardContent,
-  CardDescription,
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
@@ -18,8 +17,18 @@ import { useAuth } from "@/contexts/AuthContext";
 import { useIAM, useApi, useMutation, useToast, useInvitation } from "@/hooks";
 import { useCapabilities } from "@/hooks/use-capabilities";
 import { NotEnabled } from "@/components/features/capabilities/not-enabled";
-import type { IAMUser } from "trusted-platform-sdk";
+import type { ApiResponse, IAMUser } from "trusted-platform-sdk";
 import type { Member, TenantRole, SendInvitationInput } from "@/types/tenant";
+import { countLabel, IncompleteListNotice, listTotal, readAllPages } from "../read-all-pages";
+
+// #27: an answer tagged with the tenant it was read for.
+function forTenant<T>(tenantId: string, res: ApiResponse<T>): ApiResponse<{ tenantId: string; data: T }> {
+  return {
+    success: res.success,
+    error: res.error,
+    data: res.data === undefined ? undefined : { tenantId, data: res.data },
+  };
+}
 
 export default function MembersPage() {
   const { tenantId, isLoading: authLoading } = useAuth();
@@ -34,10 +43,21 @@ export default function MembersPage() {
   const canListRoles = canList && capability("GET /api/v1/iam/tenants/{tenant}/roles").enabled;
 
   // #1992: invitations take one of the tenant's IAM roles.
-  const { data: rolesData } = useApi(
-    () => (tenantId ? iam.listRoles({ tenantId }) : Promise.resolve({ success: true, data: null })),
+  // #27: useApi keeps its last answer when tenantId changes, so each answer
+  // carries the tenant it was read for and one for another tenant is unused.
+  const { data: rolesAnswer } = useApi(
+    () => {
+      const forId = tenantId || "";
+      return iam.listRoles({ tenantId: forId }).then((res) => forTenant(forId, res));
+    },
     [tenantId, canListRoles],
-    { enabled: canListRoles },
+    { enabled: canListRoles && !!tenantId },
+  );
+  const rolesData = rolesAnswer?.tenantId === tenantId ? rolesAnswer.data : undefined;
+  // #27: a member's role may arrive as a role ID; show the role's name.
+  const roleNameById = React.useMemo(
+    () => new Map((rolesData?.roles ?? []).filter((r) => r.id && r.name).map((r) => [r.id, r.name])),
+    [rolesData],
   );
   const roleNames = React.useMemo(
     () => (rolesData?.roles ?? []).map((r) => r.name).filter((name): name is string => !!name),
@@ -46,15 +66,31 @@ export default function MembersPage() {
 
   // Fetch members (users) for the current tenant
   const {
-    data: usersResponse,
+    data: usersAnswer,
     isLoading,
     error: apiError,
     refetch,
   } = useApi(
-    () => iam.listUsers({ tenantId: tenantId || "", page: 1, pageSize: 100 }),
+    () => {
+      const forId = tenantId || "";
+      // #27: every page of the list, or the entries read and why the rest is missing.
+      return readAllPages(
+        (page, pageSize) => iam.listUsers({ tenantId: forId, page, pageSize }),
+        (data) => ({ items: data.users, total: listTotal(data) }),
+      ).then((res) =>
+        forTenant(forId, {
+          ...res,
+          data: res.data && { users: res.data.items, incomplete: res.data.incomplete },
+        }),
+      );
+    },
     [tenantId, canList],
     { enabled: !!tenantId && !authLoading && canList }
   );
+  // #27: the list read for this tenant, kept on screen while it is read again.
+  const usersResponse = usersAnswer?.tenantId === tenantId ? usersAnswer.data : undefined;
+  // Placeholders only while this tenant has no list yet, not during a reload.
+  const listPending = authLoading || capsLoading || (!!tenantId && !usersResponse);
 
   // Transform IAM users to Member format for UI compatibility
   const members: Member[] = React.useMemo(() => {
@@ -67,12 +103,16 @@ export default function MembersPage() {
         email: user.email,
         name: user.name || user.email,
       },
-      role: (user.roles?.[0] || "viewer") as TenantRole,
+      // A role outside the four built-in ones is shown by name; the editor handles it.
+      // #27: a member the server sends without a role has none; it is not a viewer.
+      role: user.roles?.[0] ? ((roleNameById.get(user.roles[0]) ?? user.roles[0]) as TenantRole) : null,
       joinedAt: user.createdAt || new Date().toISOString(),
     }));
-  }, [usersResponse]);
+  }, [usersResponse, roleNameById]);
 
   const error = apiError ? apiError.message : null;
+  // #27: set when a later page was refused or the list ended early.
+  const incomplete = usersResponse?.incomplete;
 
   // Update member role mutation
   const updateRoleMutation = useMutation(
@@ -123,14 +163,16 @@ export default function MembersPage() {
     if (!tenantId) {
       throw new Error("No tenant context");
     }
-    updateRoleMutation.mutate({ userId: memberId, role });
+    // #27: wait for the request, so the table keeps the row locked until it
+    // ends and sees a refusal. The mutation's onError has already shown it.
+    await updateRoleMutation.mutateAsync({ userId: memberId, role });
   };
 
   const handleRemove = async (memberId: string) => {
     if (!tenantId) {
       throw new Error("No tenant context");
     }
-    removeMemberMutation.mutate(memberId);
+    await removeMemberMutation.mutateAsync(memberId);
   };
 
   const handleSendInvitation = async (data: SendInvitationInput) => {
@@ -214,16 +256,20 @@ export default function MembersPage() {
             <Users className="h-5 w-5" />
             Team Members
           </CardTitle>
-          <CardDescription>
-            {isLoading || authLoading || capsLoading ? (
+          {/* A div, not CardDescription's paragraph: it may hold a Skeleton. */}
+          <div className="text-sm text-muted-foreground">
+            {listPending ? (
               <Skeleton className="h-4 w-48" />
             ) : (
-              `${members.length} member${members.length !== 1 ? "s" : ""} in your tenant`
+              `${countLabel(members.length, incomplete)} member${members.length !== 1 ? "s" : ""} in your tenant`
             )}
-          </CardDescription>
+          </div>
         </CardHeader>
-        <CardContent>
-          {isLoading || authLoading ? (
+        <CardContent className="space-y-4">
+          {!listPending && incomplete && (
+            <IncompleteListNotice what="members" reason={incomplete} onRetry={() => void refetch()} />
+          )}
+          {listPending ? (
             <div className="space-y-4">
               <Skeleton className="h-10 w-full" />
               <Skeleton className="h-12 w-full" />

@@ -460,8 +460,11 @@ test.describe('Tenant Isolation', () => {
 
       await page.goto('/admin/tenant');
 
-      // Should display N/A or handle gracefully
-      await expect(page.getByText('N/A')).toBeVisible();
+      // Without a tenant the page asks for none and shows no workspace ID
+      await expect(
+        page.getByText('Workspace ID', { exact: true }).locator('xpath=following-sibling::div[1]')
+      ).toHaveText('N/A');
+      await expect(page.getByText('No tenant found')).toHaveCount(0);
     });
   });
 });

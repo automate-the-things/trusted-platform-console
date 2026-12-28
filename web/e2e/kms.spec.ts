@@ -4,6 +4,7 @@ import {
   createTenantMemberSession,
 } from './fixtures/auth-setup';
 import { mockTenantApi, ApiError } from './fixtures/api-mock';
+import { openDetailPage } from './fixtures/static-export';
 
 /**
  * KMS (Key Management System) E2E Tests
@@ -841,7 +842,7 @@ test.describe('KMS (Key Management System)', () => {
 
       // Check if navigation happened, if not navigate directly
       if (!page.url().includes('/kms/test-key')) {
-        await page.goto('/kms/test-key');
+        await openDetailPage(page, '/kms', 'test-key');
         await page.waitForLoadState('domcontentloaded');
       }
 
@@ -877,7 +878,7 @@ test.describe('KMS (Key Management System)', () => {
       await mockKmsApi(page, { initialKeys: [key], keyMetadata: metadata });
       await mockTenantApi(page);
 
-      await page.goto('/kms/production-encryption-key');
+      await openDetailPage(page, '/kms', 'production-encryption-key');
 
       // Verify key name in header
       await expect(page.getByRole('heading', { name: /production-encryption-key/i })).toBeVisible();
@@ -893,7 +894,7 @@ test.describe('KMS (Key Management System)', () => {
       });
       await mockTenantApi(page);
 
-      await page.goto('/kms/nonexistent-key');
+      await openDetailPage(page, '/kms', 'nonexistent-key');
 
       // Should show error or not found message
       await expect(page.getByText(/key not found|error loading key/i).first()).toBeVisible();
@@ -918,7 +919,7 @@ test.describe('KMS (Key Management System)', () => {
       await mockKmsApi(page, { initialKeys: [key], keyMetadata: metadata });
       await mockTenantApi(page);
 
-      await page.goto(`/kms/${keyId}`);
+      await openDetailPage(page, '/kms', keyId);
 
       // Wait for page to load - page header shows the key name
       await expect(page.getByRole('heading', { name: /nav-test-key/i })).toBeVisible();
@@ -1081,7 +1082,7 @@ test.describe('KMS (Key Management System)', () => {
       page.on('dialog', (dialog) => dialog.accept());
 
       // Navigate to the key details page
-      await page.goto(`/kms/${keyId}`);
+      await openDetailPage(page, '/kms', keyId);
 
       // Wait for page to load - verify the key name in heading
       await expect(page.getByRole('heading', { name: new RegExp(keyId, 'i') })).toBeVisible({ timeout: 15000 });
@@ -1152,7 +1153,7 @@ test.describe('KMS (Key Management System)', () => {
       });
       await mockTenantApi(page);
 
-      await page.goto('/kms/key-1');
+      await openDetailPage(page, '/kms', 'key-1');
 
       // Should display error
       await expect(page.getByText(/error loading key/i)).toBeVisible();
@@ -1262,7 +1263,7 @@ test.describe('KMS (Key Management System)', () => {
       await createTenantOwnerSession(page.context());
     });
 
-    test('should disable key from details page', async ({ page }) => {
+    test('deletes the key from the details page after the confirmation', async ({ page }) => {
       const key = createMockKeyHandle({
         keyId: 'disable-from-details',
         status: 'ENABLED',
@@ -1271,16 +1272,26 @@ test.describe('KMS (Key Management System)', () => {
       await mockKmsApi(page, { initialKeys: [key] });
       await mockTenantApi(page);
 
-      await page.goto('/kms/disable-from-details');
+      await openDetailPage(page, '/kms', 'disable-from-details');
+      await expect(page.getByRole('heading', { level: 1, name: 'disable-from-details' })).toBeVisible();
 
-      // Set up dialog handler for confirmation
-      page.on('dialog', (dialog) => dialog.accept());
+      // The page has no separate Disable: its key control is Delete, which
+      // asks for confirmation and sends DELETE /api/v1/kms/keys/{name}.
+      await expect(page.getByRole('button', { name: 'Disable' })).toHaveCount(0);
+      const confirmations: string[] = [];
+      page.on('dialog', (dialog) => {
+        confirmations.push(dialog.message());
+        void dialog.accept();
+      });
+      const deleted = page.waitForRequest(
+        (r) => r.method() === 'DELETE' && r.url().includes('/api/v1/kms/keys/disable-from-details')
+      );
 
-      // Click disable button
-      await page.getByRole('button', { name: /disable/i }).click();
+      await page.getByRole('button', { name: 'Delete' }).click();
 
-      // Should show success message
-      await expect(page.getByText(/disabled|success/i).first()).toBeVisible();
+      await deleted;
+      expect(confirmations).toEqual(['Delete key "disable-from-details"? This cannot be undone.']);
+      await expect(page.getByText('Key deleted successfully')).toBeVisible();
     });
 
     test('should delete key from details page', async ({ page }) => {
@@ -1289,7 +1300,7 @@ test.describe('KMS (Key Management System)', () => {
       await mockKmsApi(page, { initialKeys: [key] });
       await mockTenantApi(page);
 
-      await page.goto('/kms/delete-from-details');
+      await openDetailPage(page, '/kms', 'delete-from-details');
 
       // Wait for page to load
       await expect(page.getByRole('heading', { name: /delete-from-details/i })).toBeVisible();

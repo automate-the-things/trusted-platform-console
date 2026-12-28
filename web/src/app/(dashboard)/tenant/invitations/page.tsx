@@ -25,7 +25,6 @@ import { PageHeader } from "@/components/layout/page-header";
 import {
   Card,
   CardContent,
-  CardDescription,
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
@@ -43,11 +42,12 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { InvitationForm } from "@/components/features/tenant/invitation-form";
 import { useAuth } from "@/contexts/AuthContext";
-import { useApi, useIAM, useInvitation, useInvitationList, useToast } from "@/hooks";
+import { useApi, useIAM, useInvitation, useToast } from "@/hooks";
 import { useCapabilities } from "@/hooks/use-capabilities";
 import type { CapabilityAnswer } from "@/hooks/use-capabilities";
 import type { SendInvitationInput } from "@/types/tenant";
 import type { Invitation, InvitationStatus } from "trusted-platform-sdk";
+import { countLabel, IncompleteListNotice, listTotal, readAllPages } from "../read-all-pages";
 
 const roleIcons: Record<string, React.ElementType> = {
   owner: Crown,
@@ -96,7 +96,8 @@ export default function InvitationsPage() {
   const listCap = capability("GET /api/v1/invitations");
   const createCap = capability("POST /api/v1/invitations");
   const resendCap = capability("POST /api/v1/invitations/{id:[0-9]+}/resend");
-  const deleteCap = capability("DELETE /api/v1/invitations/{id:[0-9]+}");
+  // Cancel Invitation sends revoke.mutateAsync, which is POST .../revoke.
+  const revokeCap = capability("POST /api/v1/invitations/{id:[0-9]+}/revoke");
   const getCap = capability("GET /api/v1/invitations/{id:[0-9]+}");
 
   // #1992: the server accepts only the tenant's IAM roles, so the form offers those.
@@ -126,10 +127,17 @@ export default function InvitationsPage() {
     isLoading,
     error: apiError,
     refetch,
-  } = useInvitationList({
+  } = useApi(
+    // #27: every page of the list, or the entries read and why the rest is missing.
+    () =>
+      readAllPages(
+        (page, pageSize) => invitationService.list({ page, pageSize }),
+        (data) => ({ items: data.invitations, total: listTotal(data) }),
+      ),
+    [],
     // Fetch once the server says it offers the list.
-    enabled: !authLoading && !capsLoading && listCap.enabled,
-  });
+    { enabled: !authLoading && !capsLoading && listCap.enabled },
+  );
 
   // Extract invitations from response
   // Normalize the server's protobuf status enum
@@ -137,11 +145,13 @@ export default function InvitationsPage() {
   // for filtering, badge colors, and per-row actions.
   const invitations: Invitation[] = React.useMemo(() => {
     // Reads the REST wire shape, which differs from the SDK/proto declaration — #445; typed once that contract is decided.
-    const raw = (invitationsResponse?.invitations || []) as unknown as InvitationWire[];
+    const raw = (invitationsResponse?.items || []) as unknown as InvitationWire[];
     return raw.map((inv) => ({ ...inv, status: normalizeStatus(inv.status) }) as Invitation);
   }, [invitationsResponse]);
 
   const error = apiError ? apiError.message : null;
+  // #27: set when a later page was refused or the list ended early.
+  const incomplete = invitationsResponse?.incomplete;
 
   const handleSendInvitation = async (data: SendInvitationInput) => {
     try {
@@ -329,8 +339,8 @@ export default function InvitationsPage() {
                 variant="ghost"
                 className="h-8 w-8 p-0"
                 disabled={isProcessing}
+                aria-label={`Actions for ${invitation.email}`}
               >
-                <span className="sr-only">Open menu</span>
                 <MoreHorizontal className="h-4 w-4" />
               </Button>
             </DropdownMenuTrigger>
@@ -355,8 +365,8 @@ export default function InvitationsPage() {
               )}
               {canCancel && (
                 <DropdownMenuItem
-                  {...gateProps(deleteCap)}
-                  onClick={deleteCap.enabled ? () => handleCancel(invitation.id) : undefined}
+                  {...gateProps(revokeCap)}
+                  onClick={revokeCap.enabled ? () => handleCancel(invitation.id) : undefined}
                   className="text-destructive focus:text-destructive"
                 >
                   <X className="h-4 w-4 mr-2" />
@@ -454,13 +464,13 @@ export default function InvitationsPage() {
             <CardTitle className="text-sm font-medium">Total Invitations</CardTitle>
           </CardHeader>
           <CardContent>
-            <p className="text-2xl font-bold">
+            <div className="text-2xl font-bold">
               {isLoading || authLoading || capsLoading ? (
                 <Skeleton className="h-8 w-12" />
               ) : (
-                invitations.length
+                countLabel(invitations.length, incomplete)
               )}
-            </p>
+            </div>
           </CardContent>
         </Card>
         <Card>
@@ -468,13 +478,13 @@ export default function InvitationsPage() {
             <CardTitle className="text-sm font-medium">Pending</CardTitle>
           </CardHeader>
           <CardContent>
-            <p className="text-2xl font-bold">
+            <div className="text-2xl font-bold">
               {isLoading || authLoading || capsLoading ? (
                 <Skeleton className="h-8 w-12" />
               ) : (
-                pendingCount
+                countLabel(pendingCount, incomplete)
               )}
-            </p>
+            </div>
           </CardContent>
         </Card>
         <Card>
@@ -482,13 +492,13 @@ export default function InvitationsPage() {
             <CardTitle className="text-sm font-medium">Expired</CardTitle>
           </CardHeader>
           <CardContent>
-            <p className="text-2xl font-bold text-destructive">
+            <div className="text-2xl font-bold text-destructive">
               {isLoading || authLoading || capsLoading ? (
                 <Skeleton className="h-8 w-12" />
               ) : (
-                expiredCount
+                countLabel(expiredCount, incomplete)
               )}
-            </p>
+            </div>
           </CardContent>
         </Card>
       </div>
@@ -499,15 +509,19 @@ export default function InvitationsPage() {
             <Mail className="h-5 w-5" />
             All Invitations
           </CardTitle>
-          <CardDescription>
+          {/* A div, not CardDescription's paragraph: it may hold a Skeleton. */}
+          <div className="text-sm text-muted-foreground">
             {isLoading || authLoading || capsLoading ? (
               <Skeleton className="h-4 w-48" />
             ) : (
-              `${invitations.length} invitation${invitations.length !== 1 ? "s" : ""} sent`
+              `${countLabel(invitations.length, incomplete)} invitation${invitations.length !== 1 ? "s" : ""} sent`
             )}
-          </CardDescription>
+          </div>
         </CardHeader>
-        <CardContent>
+        <CardContent className="space-y-4">
+          {!(isLoading || authLoading || capsLoading) && incomplete && (
+            <IncompleteListNotice what="invitations" reason={incomplete} onRetry={() => void refetch()} />
+          )}
           {isLoading || authLoading || capsLoading ? (
             <div className="space-y-4">
               <Skeleton className="h-10 w-full" />

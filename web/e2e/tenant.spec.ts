@@ -63,59 +63,26 @@ test.describe('Tenant Dashboard', () => {
       await expect(page.getByText(/invite new members/i)).toBeVisible();
     });
 
-    test('should navigate to invitations page', async ({ page }: { page: Page }) => {
-      test.setTimeout(60000);
+    test('should navigate to invitations page and stay signed in', async ({ page }: { page: Page }) => {
       await mockTenantApi(page);
       await mockInvitationApi(page);
 
       await page.goto('/admin/tenant');
-      await page.waitForLoadState('networkidle');
+      await page.getByText('Manage Invitations').click();
 
-      // Wait for the manage invitations card to be visible
-      const invitationsLink = page.getByText(/manage invitations/i);
-      await expect(invitationsLink).toBeVisible({ timeout: 10000 });
-
-      // Try navigation with fallback
-      try {
-        await Promise.all([
-          page.waitForURL(/\/admin\/invitations/, { timeout: 15000 }),
-          invitationsLink.click(),
-        ]);
-      } catch {
-        // If client-side navigation fails, try direct navigation as fallback
-        await page.goto('/admin/invitations');
-      }
-
-      // Verify navigation succeeded (either via click or fallback)
-      await page.waitForLoadState('domcontentloaded');
-      expect(page.url()).toMatch(/\/admin\/invitations/);
+      await expect(page).toHaveURL('/admin/invitations/');
+      // The admin layout renders the page only for a signed-in user, and the
+      // page renders this heading only for a tenant owner.
+      await expect(page.getByRole('heading', { name: 'Manage Invitations' })).toBeVisible();
     });
 
     test('should navigate to dashboard', async ({ page }: { page: Page }) => {
-      test.setTimeout(60000);
       await mockTenantApi(page);
 
       await page.goto('/admin/tenant');
-      await page.waitForLoadState('networkidle');
+      await page.locator('[class*="actionCard"]').filter({ hasText: 'Access the control panel' }).click();
 
-      // Find the dashboard link/button - try multiple selectors with OR logic
-      const dashboardLink = page.locator('a[href*="/dashboard"], button:has-text("Dashboard"), [class*="actionCard"]:has-text("Dashboard")').first();
-      await expect(dashboardLink).toBeVisible({ timeout: 10000 });
-
-      // Try navigation with fallback
-      try {
-        await Promise.all([
-          page.waitForURL(/\/dashboard/, { timeout: 15000 }),
-          dashboardLink.click(),
-        ]);
-      } catch {
-        // If client-side navigation fails, try direct navigation as fallback
-        await page.goto('/dashboard');
-      }
-
-      // Verify navigation succeeded (either via click or fallback)
-      await page.waitForLoadState('domcontentloaded');
-      expect(page.url()).toMatch(/\/dashboard/);
+      await expect(page).toHaveURL('/dashboard/');
     });
 
     test('should logout successfully', async ({ page }: { page: Page }) => {
@@ -127,7 +94,7 @@ test.describe('Tenant Dashboard', () => {
       await page.click('button:has-text("Logout")');
 
       // Should redirect to login page
-      await expect(page).toHaveURL(/\/auth\/webauthn/);
+      await expect(page).toHaveURL('/auth/webauthn/');
 
       // JWT cookie should be cleared
       const cookies = await page.context().cookies();
@@ -159,8 +126,8 @@ test.describe('Tenant Dashboard', () => {
 
       await page.goto('/admin/tenant');
 
-      // Check header shows workspace info
-      await expect(page.locator('header')).toContainText('Trusted Platform');
+      // The header names the workspace from the session's tenant ID
+      await expect(page.locator('header')).toContainText('Workspace:test-tenant-123');
     });
 
     test('should show management section with action cards', async ({ page }: { page: Page }) => {
@@ -174,7 +141,7 @@ test.describe('Tenant Dashboard', () => {
       // Should show action cards
       await expect(page.getByText(/manage invitations/i)).toBeVisible();
       await expect(page.getByText(/view members/i)).toBeVisible();
-      await expect(page.getByText(/dashboard/i).first()).toBeVisible();
+      await expect(page.getByText('Access the control panel')).toBeVisible();
     });
   });
 
@@ -190,8 +157,9 @@ test.describe('Tenant Dashboard', () => {
 
       await page.goto('/admin/tenant');
 
-      // Non-owner should NOT see the manage invitations card
-      await expect(page.getByText(/manage invitations/i)).not.toBeVisible();
+      // Once the cards are shown, a non-owner has no manage invitations card
+      await expect(page.getByText('View Members')).toBeVisible();
+      await expect(page.getByText(/manage invitations/i)).toHaveCount(0);
     });
 
     test('should display tenant information for members', async ({ page }: { page: Page }) => {
@@ -216,7 +184,7 @@ test.describe('Tenant Dashboard', () => {
       await page.goto('/admin/tenant');
 
       // Dashboard card should be visible for all authenticated users
-      await expect(page.getByText(/dashboard/i).first()).toBeVisible();
+      await expect(page.getByText('Access the control panel')).toBeVisible();
     });
 
     test('should allow members to logout', async ({ page }: { page: Page }) => {
@@ -226,7 +194,7 @@ test.describe('Tenant Dashboard', () => {
 
       await page.click('button:has-text("Logout")');
 
-      await expect(page).toHaveURL(/\/auth\/webauthn/);
+      await expect(page).toHaveURL('/auth/webauthn/');
     });
   });
 
@@ -252,23 +220,9 @@ test.describe('Tenant Dashboard', () => {
 
   test.describe('Unauthenticated Access', () => {
     test('should redirect to login when not authenticated', async ({ page }) => {
-      test.setTimeout(60000);
       await page.goto('/admin/tenant');
 
-      // Wait for redirect to complete - authentication redirects can take time
-      await page.waitForLoadState('domcontentloaded');
-
-      // Verify redirect happened (either to webauthn login or general auth page)
-      try {
-        await expect(page).toHaveURL(/\/auth\/webauthn|\/auth|\/login/, { timeout: 15000 });
-      } catch {
-        // If URL check fails, verify the page is showing authentication-related content
-        // or we're no longer on the protected tenant page
-        const currentUrl = page.url();
-        const isAuthPage = /\/auth|\/login/.test(currentUrl);
-        const notOnTenantPage = !currentUrl.includes('/admin/tenant');
-        expect(isAuthPage || notOnTenantPage).toBeTruthy();
-      }
+      await expect(page).toHaveURL('/auth/webauthn/');
     });
 
     test('should redirect to login with expired session', async ({ page }) => {
@@ -279,7 +233,7 @@ test.describe('Tenant Dashboard', () => {
       await page.goto('/admin/tenant');
 
       // Should be redirected to login
-      await expect(page).toHaveURL(/\/auth\/webauthn/);
+      await expect(page).toHaveURL('/auth/webauthn/');
     });
   });
 
@@ -347,88 +301,18 @@ test.describe('Tenant Dashboard', () => {
     });
 
     test('should navigate between tenant pages correctly', async ({ page }) => {
-      test.setTimeout(60000);
       await mockInvitationApi(page);
 
       await page.goto('/admin/tenant');
-      await page.waitForLoadState('networkidle');
+      await page.getByText('Manage Invitations').click();
+      await expect(page).toHaveURL('/admin/invitations/');
 
-      // Navigate to invitations
-      const invitationsLink = page.getByText(/manage invitations/i);
-      await expect(invitationsLink).toBeVisible({ timeout: 10000 });
+      await page.getByRole('button', { name: 'Back to Dashboard' }).click();
 
-      try {
-        await Promise.all([
-          page.waitForURL(/\/admin\/invitations/, { timeout: 15000 }),
-          invitationsLink.click(),
-        ]);
-      } catch {
-        await page.goto('/admin/invitations');
-      }
-
-      // Verify we're on invitations page
-      await page.waitForLoadState('domcontentloaded');
-      expect(page.url()).toMatch(/\/admin\/invitations/);
-
-      // Navigate back to tenant (try multiple possible back buttons)
-      const backButton = page.locator('button:has-text("Back"), a:has-text("Back"), button:has-text("Dashboard"), a[href*="/admin/tenant"]').first();
-
-      try {
-        await expect(backButton).toBeVisible({ timeout: 5000 });
-        await Promise.all([
-          page.waitForURL(/\/admin\/tenant|\/dashboard/, { timeout: 15000 }),
-          backButton.click(),
-        ]);
-      } catch {
-        // If back button doesn't exist or navigation fails, go directly
-        await page.goto('/admin/tenant');
-      }
-
-      // Verify we navigated back
-      await page.waitForLoadState('domcontentloaded');
-      expect(page.url()).toMatch(/\/admin\/tenant|\/dashboard/);
+      await expect(page).toHaveURL('/admin/tenant/');
+      await expect(page.getByRole('heading', { name: /tenant dashboard/i })).toBeVisible();
     });
 
-    test('should preserve authentication across navigation', async ({ page }) => {
-      test.setTimeout(60000);
-      await mockInvitationApi(page);
-
-      await page.goto('/admin/tenant');
-      await page.waitForLoadState('networkidle');
-
-      // Navigate to invitations
-      const invitationsLink = page.getByText(/manage invitations/i);
-      await expect(invitationsLink).toBeVisible({ timeout: 10000 });
-
-      try {
-        await Promise.all([
-          page.waitForURL(/\/admin\/invitations/, { timeout: 15000 }),
-          invitationsLink.click(),
-        ]);
-      } catch {
-        await page.goto('/admin/invitations');
-      }
-
-      await page.waitForLoadState('domcontentloaded');
-
-      // Verify we're still authenticated by checking the URL and page content
-      const currentUrl = page.url();
-      const isOnInvitationsPage = /\/admin\/invitations/.test(currentUrl);
-      const notRedirectedToLogin = !/\/auth|\/login/.test(currentUrl);
-
-      // Should be on invitations page and NOT redirected to login
-      expect(isOnInvitationsPage || notRedirectedToLogin).toBeTruthy();
-
-      // Check for invitations-related content (heading or page structure)
-      try {
-        const pageContent = await page.locator('h1, h2, [role="heading"]').first().textContent({ timeout: 5000 });
-        // Verify we have some content loaded (authentication working)
-        expect(pageContent).toBeTruthy();
-      } catch {
-        // If heading check fails, at least verify we didn't get redirected to login
-        expect(notRedirectedToLogin).toBeTruthy();
-      }
-    });
   });
 
   test.describe('Responsive Layout', () => {

@@ -104,7 +104,8 @@ export interface Member {
     name: string;
     avatarUrl?: string;
   };
-  role: TenantRole;
+  /** null when the server sends the member without a role (#27). */
+  role: TenantRole | null;
   joinedAt: string;
 }
 

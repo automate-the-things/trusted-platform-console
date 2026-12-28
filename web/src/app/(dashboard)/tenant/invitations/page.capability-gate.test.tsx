@@ -1,6 +1,6 @@
 // #2033: the tenant Invitations page reads the capability gate. The list is
 // not fetched when its GET op is off, Send Invitation follows POST, each row's
-// Resend follows POST .../resend and Cancel follows DELETE.
+// Resend follows POST .../resend and Cancel follows POST .../revoke.
 import * as React from 'react';
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -34,7 +34,8 @@ const invitationHooks = {
   resend: { mutateAsync: h.resend, isLoading: false },
   service: { get: h.get },
 };
-const listResult = { data: { invitations }, isLoading: false, error: null, refetch: vi.fn() };
+// #27: the list as the page reads it, every page of it.
+const listResult = { data: { items: invitations }, isLoading: false, error: null, refetch: vi.fn() };
 const toastResult = { toast: h.toast };
 const authResult = { isLoading: false, tenantId: 'tenant-1' };
 const iamResult = { listRoles: h.listRoles };
@@ -59,12 +60,14 @@ vi.mock('@/hooks', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/hooks')>()),
   useToast: () => toastResult,
   useInvitation: () => invitationHooks,
-  useInvitationList: (opts?: { enabled?: boolean }) => {
+  useIAM: () => iamResult,
+  // #27: the page reads the invitations through useApi with the capability
+  // gate as its options, and the roles without options.
+  useApi: (_fetch: unknown, _deps: unknown, opts?: { enabled?: boolean }) => {
+    if (!opts) return rolesResult;
     h.listOpts(opts);
     return listResult;
   },
-  useIAM: () => iamResult,
-  useApi: () => rolesResult,
 }));
 
 // The Radix menu does not settle in jsdom, so items render inline. The stand-in
@@ -101,7 +104,7 @@ vi.mock('@/components/ui/dropdown-menu', async (importOriginal) => {
 const listOp = 'GET /api/v1/invitations';
 const createOp = 'POST /api/v1/invitations';
 const resendOp = 'POST /api/v1/invitations/{id:[0-9]+}/resend';
-const deleteOp = 'DELETE /api/v1/invitations/{id:[0-9]+}';
+const revokeOp = 'POST /api/v1/invitations/{id:[0-9]+}/revoke';
 const getOp = 'GET /api/v1/invitations/{id:[0-9]+}';
 const reason = 'not-configured: invitation';
 
@@ -169,8 +172,8 @@ describe('InvitationsPage capability gate', () => {
     expect(h.resend).not.toHaveBeenCalled();
   });
 
-  it('withholds Cancel while the delete op is off', () => {
-    offOnly(deleteOp);
+  it('withholds Cancel while the revoke op is off', () => {
+    offOnly(revokeOp);
     render(<InvitationsPage />);
 
     const cancel = item('Cancel Invitation');

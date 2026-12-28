@@ -114,7 +114,7 @@ describe('MemberRoleEditor', () => {
     }
   });
 
-  it('reports the picked role, closes and shows it on the trigger', () => {
+  it('reports the picked role and closes', () => {
     const onRoleChange = vi.fn();
     render(<MemberRoleEditor currentRole="member" onRoleChange={onRoleChange} />);
     fireEvent.click(trigger());
@@ -123,6 +123,29 @@ describe('MemberRoleEditor', () => {
     expect(onRoleChange).toHaveBeenCalledWith('viewer');
     expect(screen.queryByRole('option')).toBeNull();
     expect(trigger().getAttribute('aria-expanded')).toBe('false');
+  });
+
+  // #27: the server may refuse the change; the control shows the role the
+  // member has until the page gives it the new one.
+  it('keeps the given role after a pick the page does not apply', () => {
+    const onRoleChange = vi.fn();
+    render(<MemberRoleEditor currentRole="member" onRoleChange={onRoleChange} />);
+    fireEvent.click(trigger());
+    fireEvent.click(option('Viewer'));
+    expect(onRoleChange).toHaveBeenCalledWith('viewer');
+    expect(trigger().textContent).toBe('Member');
+
+    fireEvent.click(trigger());
+    expect(option('Member').querySelector('svg.opacity-100')).not.toBeNull();
+    expect(option('Viewer').querySelector('svg.opacity-100')).toBeNull();
+  });
+
+  it('shows the picked role once the page gives it', () => {
+    const onRoleChange = vi.fn();
+    const { rerender } = render(<MemberRoleEditor currentRole="member" onRoleChange={onRoleChange} />);
+    fireEvent.click(trigger());
+    fireEvent.click(option('Viewer'));
+    rerender(<MemberRoleEditor currentRole="viewer" onRoleChange={onRoleChange} />);
     expect(trigger().textContent).toBe('Viewer');
 
     fireEvent.click(trigger());
@@ -156,5 +179,68 @@ describe('MemberRoleEditor', () => {
     expect(screen.queryByRole('option')).toBeNull();
     expect(onRoleChange).not.toHaveBeenCalled();
     expect(trigger().textContent).toBe('Admin');
+  });
+
+  // #27: a tenant may define roles beyond the four built-in ones.
+  it('shows a custom tenant role by its name', () => {
+    render(<MemberRoleEditor currentRole={'operator' as TenantRole} onRoleChange={vi.fn()} />);
+    expect(trigger().textContent).toBe('operator');
+  });
+
+  it('does not treat Object.prototype names as built-in roles', () => {
+    render(<MemberRoleEditor currentRole={'constructor' as TenantRole} onRoleChange={vi.fn()} />);
+    expect(trigger().textContent).toBe('constructor');
+  });
+
+  it('keeps a custom role when the menu opens and closes without a pick', () => {
+    const onRoleChange = vi.fn();
+    render(<MemberRoleEditor currentRole={'operator' as TenantRole} onRoleChange={onRoleChange} />);
+    fireEvent.click(trigger());
+    for (const label of Object.values(labels)) {
+      expect(option(label).querySelector('svg.opacity-100')).toBeNull();
+    }
+    fireEvent.click(trigger());
+    expect(onRoleChange).not.toHaveBeenCalled();
+    expect(trigger().textContent).toBe('operator');
+  });
+
+  it('follows the role it is given when the page resolves it later', () => {
+    const { rerender } = render(
+      <MemberRoleEditor currentRole={'role-7f3a' as TenantRole} onRoleChange={vi.fn()} />,
+    );
+    expect(trigger().textContent).toBe('role-7f3a');
+    rerender(<MemberRoleEditor currentRole={'operator' as TenantRole} onRoleChange={vi.fn()} />);
+    expect(trigger().textContent).toBe('operator');
+  });
+
+  it('reports a built-in role picked over a custom one', () => {
+    const onRoleChange = vi.fn();
+    render(<MemberRoleEditor currentRole={'operator' as TenantRole} onRoleChange={onRoleChange} />);
+    fireEvent.click(trigger());
+    fireEvent.click(option('Viewer'));
+    expect(onRoleChange).toHaveBeenCalledTimes(1);
+    expect(onRoleChange).toHaveBeenCalledWith('viewer');
+    expect(trigger().textContent).toBe('operator');
+  });
+
+  // #27: a member the server sends without a role is shown as one.
+  it('shows a member without a role as "No role" with a neutral icon', () => {
+    render(<MemberRoleEditor currentRole={null} onRoleChange={vi.fn()} />);
+    expect(trigger().textContent).toBe('No role');
+    expect(trigger().querySelector('svg.lucide-circle-dashed')).not.toBeNull();
+    expect(trigger().querySelector('svg.lucide-eye')).toBeNull();
+  });
+
+  it('marks no role as selected and reports the one picked for a member without a role', () => {
+    const onRoleChange = vi.fn();
+    render(<MemberRoleEditor currentRole={null} onRoleChange={onRoleChange} />);
+    fireEvent.click(trigger());
+    for (const label of Object.values(labels)) {
+      expect(option(label).querySelector('svg.opacity-100')).toBeNull();
+    }
+    fireEvent.click(option('Admin'));
+    expect(onRoleChange).toHaveBeenCalledTimes(1);
+    expect(onRoleChange).toHaveBeenCalledWith('admin');
+    expect(trigger().textContent).toBe('No role');
   });
 });

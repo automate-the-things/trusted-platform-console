@@ -2,7 +2,7 @@
 
 import { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
-import { getUserFromToken } from "@/utils/jwt";
+import { getUserFromToken, type User } from "@/utils/jwt";
 import { getBaseUrl } from "@/utils/getBaseUrl";
 import { getCookie } from "@/utils/cookie";
 import styles from "./InvitationsPage.module.css";
@@ -40,6 +40,50 @@ interface Notification {
   type: NotificationType;
 }
 
+// The token lives in a cookie only the browser holds, so the page reads the
+// user once it is mounted and acts on the answer.
+async function readUser(): Promise<User | null> {
+  return getUserFromToken();
+}
+
+// refusalReason reads the reason the server gave for a refused call from the
+// platform error envelope ({ error } or { message }, as the SDK reads it). An
+// answer without a readable reason (empty, not JSON, no string field) yields
+// the fallback text.
+async function refusalReason(response: Response, fallback: string): Promise<string> {
+  try {
+    const body: unknown = await response.json();
+    if (body && typeof body === "object") {
+      const { message, error } = body as Record<string, unknown>;
+      if (typeof message === "string" && message) return message;
+      if (typeof error === "string" && error) return error;
+    }
+  } catch {
+    // Not JSON: keep the fallback.
+  }
+  return fallback;
+}
+
+async function loadInvitations(): Promise<Invitation[]> {
+  const baseUrl = getBaseUrl();
+  const jwt = getCookie("jwt");
+
+  const response = await fetch(`${baseUrl}/api/v1/invitations`, {
+    headers: {
+      Authorization: `Bearer ${jwt}`,
+    },
+  });
+
+  if (!response.ok) {
+    throw new Error(await refusalReason(response, "Failed to fetch invitations"));
+  }
+
+  const data = await response.json();
+  const listed: Record<string, unknown>[] =
+    data?.payload?.invitations ?? data?.invitations ?? [];
+  return listed.map(toInvitation);
+}
+
 export default function InvitationsPage() {
   const router = useRouter();
   const [invitations, setInvitations] = useState<Invitation[]>([]);
@@ -48,62 +92,52 @@ export default function InvitationsPage() {
   const [loading, setLoading] = useState(false);
   const [fetchingInvitations, setFetchingInvitations] = useState(true);
   const [notification, setNotification] = useState<Notification | null>(null);
+  // A failed load stands in place of the list until a Retry reads it.
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [isTenantOwner, setIsTenantOwner] = useState(false);
-
-  useEffect(() => {
-    const user = getUserFromToken();
-    if (!user) {
-      router.push("/auth/webauthn");
-      return;
-    }
-
-    if (!user.isTenantOwner) {
-      setIsTenantOwner(false);
-      setNotification({
-        message: "Only tenant owners can manage invitations.",
-        type: "error",
-      });
-      setFetchingInvitations(false);
-      return;
-    }
-
-    setIsTenantOwner(true);
-    fetchInvitations();
-  }, [router]);
+  // No verdict until the token is read: neither Access Denied nor the form.
+  const [userRead, setUserRead] = useState(false);
 
   const showNotification = (message: string, type: NotificationType) => {
     setNotification({ message, type });
     setTimeout(() => setNotification(null), 5000);
   };
 
-  const fetchInvitations = async () => {
-    try {
-      const baseUrl = getBaseUrl();
-      const jwt = getCookie("jwt");
+  const fetchInvitations = () => {
+    setFetchingInvitations(true);
+    setLoadError(null);
+    return loadInvitations()
+      .then(setInvitations)
+      .catch((error: unknown) => {
+        setLoadError(
+          error instanceof Error ? error.message : "Failed to fetch invitations"
+        );
+      })
+      .finally(() => setFetchingInvitations(false));
+  };
 
-      const response = await fetch(`${baseUrl}/api/v1/invitations`, {
-        headers: {
-          Authorization: `Bearer ${jwt}`,
-        },
-      });
-
-      if (!response.ok) {
-        throw new Error("Failed to fetch invitations");
+  useEffect(() => {
+    void readUser().then((user) => {
+      if (!user) {
+        router.push("/auth/webauthn");
+        return;
       }
 
-      const data = await response.json();
-      const listed: Record<string, unknown>[] =
-        data?.payload?.invitations ?? data?.invitations ?? [];
-      setInvitations(listed.map(toInvitation));
-    } catch (error) {
-      showNotification(
-        error instanceof Error ? error.message : "Failed to fetch invitations",
-        "error"
-      );
-    } finally {
-      setFetchingInvitations(false);
-    }
-  };
+      setUserRead(true);
+      if (!user.isTenantOwner) {
+        setIsTenantOwner(false);
+        setNotification({
+          message: "Only tenant owners can manage invitations.",
+          type: "error",
+        });
+        setFetchingInvitations(false);
+        return;
+      }
+
+      setIsTenantOwner(true);
+      return fetchInvitations();
+    });
+  }, [router]);
 
   const handleCreateInvitation = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -129,8 +163,7 @@ export default function InvitationsPage() {
       });
 
       if (!response.ok) {
-        const errorData = await response.json();
-        throw new Error(errorData.error || "Failed to create invitation");
+        throw new Error(await refusalReason(response, "Failed to create invitation"));
       }
 
       const data = await response.json();
@@ -166,7 +199,7 @@ export default function InvitationsPage() {
       });
 
       if (!response.ok) {
-        throw new Error("Failed to revoke invitation");
+        throw new Error(await refusalReason(response, "Failed to revoke invitation"));
       }
 
       setInvitations(invitations.filter((inv) => inv.id !== id));
@@ -190,6 +223,14 @@ export default function InvitationsPage() {
     const date = new Date(dateString);
     return date.toLocaleDateString() + " " + date.toLocaleTimeString();
   };
+
+  if (!userRead) {
+    return (
+      <div className={styles.container}>
+        <div className={styles.loading}>Loading...</div>
+      </div>
+    );
+  }
 
   if (!isTenantOwner) {
     return (
@@ -282,6 +323,17 @@ export default function InvitationsPage() {
         <h2 className={styles.cardTitle}>Pending Invitations</h2>
         {fetchingInvitations ? (
           <div className={styles.loading}>Loading invitations...</div>
+        ) : loadError !== null ? (
+          <div className={styles.errorNotification} role="alert">
+            <p>{loadError}</p>
+            <button
+              type="button"
+              onClick={() => void fetchInvitations()}
+              className={styles.button}
+            >
+              Retry
+            </button>
+          </div>
         ) : invitations.length === 0 ? (
           <p className={styles.emptyMessage}>No pending invitations</p>
         ) : (

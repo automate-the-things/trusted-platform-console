@@ -30,6 +30,20 @@ interface UserFormProps {
   loading?: boolean;
 }
 
+/** The form fields for editing user, or empty ones for a new user. */
+function userFields(user: LegacyUser | undefined): CreateUserInput {
+  if (user) {
+    return {
+      name: user.name,
+      email: user.email,
+      password: '',
+      roleIds: user.roles.map((r) => r.id),
+      status: user.status,
+    };
+  }
+  return { name: '', email: '', password: '', roleIds: [], status: 'active' };
+}
+
 /**
  * User form component for create/edit operations
  */
@@ -43,36 +57,18 @@ export function UserForm({
 }: UserFormProps) {
   const isEdit = !!user;
 
-  const [formData, setFormData] = useState<CreateUserInput>({
-    name: user?.name || '',
-    email: user?.email || '',
-    password: '',
-    roleIds: user?.roles.map((r) => r.id) || [],
-    status: user?.status || 'active',
-  });
+  const [formData, setFormData] = useState<CreateUserInput>(() => userFields(user));
 
   const [errors, setErrors] = useState<Record<string, string>>({});
 
-  React.useEffect(() => {
-    if (user) {
-      setFormData({
-        name: user.name,
-        email: user.email,
-        password: '',
-        roleIds: user.roles.map((r) => r.id),
-        status: user.status,
-      });
-    } else {
-      setFormData({
-        name: '',
-        email: '',
-        password: '',
-        roleIds: [],
-        status: 'active',
-      });
-    }
+  // A new user, or the dialog opening or closing, resets the form during
+  // render.
+  const [shown, setShown] = useState({ user, open });
+  if (shown.user !== user || shown.open !== open) {
+    setShown({ user, open });
+    setFormData(userFields(user));
     setErrors({});
-  }, [user, open]);
+  }
 
   const validate = (): boolean => {
     const newErrors: Record<string, string> = {};

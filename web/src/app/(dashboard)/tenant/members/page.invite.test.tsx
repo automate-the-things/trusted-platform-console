@@ -11,7 +11,12 @@ import MembersPage from "./page";
 
 const toastResult = { toast: vi.fn() };
 const authResult = { tenantId: "tenant-1", isLoading: false };
-const apiResult = {
+const apiResult: {
+  data: { users: unknown[]; roles?: unknown[] };
+  isLoading: boolean;
+  error: null;
+  refetch: ReturnType<typeof vi.fn>;
+} = {
   data: { users: [] },
   isLoading: false,
   error: null,
@@ -34,7 +39,8 @@ vi.mock("@/contexts/AuthContext", async (importOriginal) => ({
 vi.mock("@/hooks", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/hooks")>()),
   useIAM: () => iamResult,
-  useApi: () => apiResult,
+  // The page reads answers tagged with the tenant they were read for (#27).
+  useApi: () => ({ ...apiResult, data: { tenantId: authResult.tenantId, data: apiResult.data } }),
   useMutation: () => mutationResult,
   useToast: () => toastResult,
   useInvitation: () => invitationHooks,
@@ -64,6 +70,30 @@ afterEach(() => {
   cleanup();
   vi.clearAllMocks();
   submitted = undefined;
+  apiResult.data = { users: [] };
+});
+
+// #27: the mocked useApi answers both the users and the roles request with
+// apiResult.data, so one object carries both lists.
+describe("MembersPage member roles", () => {
+  it("shows a member whose role is outside the four built-in ones", () => {
+    apiResult.data = {
+      users: [{ id: "u-1", email: "op@example.test", name: "Olive Operator", roles: ["operator"] }],
+    };
+    render(<MembersPage />);
+    expect(screen.getByText("Olive Operator")).toBeTruthy();
+    expect(screen.getByRole("combobox", { name: "Select role" }).textContent).toBe("operator");
+  });
+
+  it("shows the role's name when the server sends its ID", () => {
+    apiResult.data = {
+      users: [{ id: "u-1", email: "op@example.test", name: "Olive Operator", roles: ["role-7"] }],
+      roles: [{ id: "role-7", name: "operator" }],
+    };
+    render(<MembersPage />);
+    expect(screen.getByText("Olive Operator")).toBeTruthy();
+    expect(screen.getByRole("combobox", { name: "Select role" }).textContent).toBe("operator");
+  });
 });
 
 describe("MembersPage Invite Member", () => {

@@ -81,44 +81,69 @@ export function useReportedGateways(
     };
   }, []);
 
+  // Each time the effect below starts reading (on enable, or a new
+  // interval) the read is in flight and the last error is gone: set here,
+  // in the render that changes them, not in the effect.
+  const readKey = enabled ? refreshMs : null;
+  const [startedKey, setStartedKey] = React.useState<number | null>(null);
+  if (startedKey !== readKey) {
+    setStartedKey(readKey);
+    if (readKey !== null) {
+      setInFlight(true);
+      setError(null);
+    }
+  }
+
+  // One read; it sets state only once the answer is in.
+  const read = React.useCallback(() => {
+    const answer = async () => {
+      const res = await fetch('/api/v1/gateway/state', { credentials: 'include' });
+      if (!res.ok) {
+        throw new Error(`HTTP ${res.status}`);
+      }
+      return res.json();
+    };
+    return answer()
+      .then(
+        (body) => {
+          if (mounted.current) {
+            setGateways(body.payload?.gateways ?? body.gateways ?? []);
+          }
+        },
+        (e: unknown) => {
+          if (mounted.current) {
+            setError(e instanceof Error ? e.message : String(e));
+          }
+        }
+      )
+      .finally(() => {
+        if (mounted.current) {
+          setInFlight(false);
+          setLoaded(true);
+        }
+      });
+  }, []);
+
   const refetch = React.useCallback(async () => {
     if (!enabled) {
       return;
     }
     setInFlight(true);
     setError(null);
-    try {
-      const res = await fetch('/api/v1/gateway/state', { credentials: 'include' });
-      if (!res.ok) {
-        throw new Error(`HTTP ${res.status}`);
-      }
-      const body = await res.json();
-      if (mounted.current) {
-        setGateways(body.payload?.gateways ?? body.gateways ?? []);
-      }
-    } catch (e: unknown) {
-      if (mounted.current) {
-        setError(e instanceof Error ? e.message : String(e));
-      }
-    } finally {
-      if (mounted.current) {
-        setInFlight(false);
-        setLoaded(true);
-      }
-    }
-  }, [enabled]);
+    await read();
+  }, [enabled, read]);
 
   React.useEffect(() => {
     if (!enabled) {
       return;
     }
-    void refetch();
+    void read();
     if (!refreshMs) {
       return;
     }
     const id = setInterval(() => void refetch(), refreshMs);
     return () => clearInterval(id);
-  }, [enabled, refetch, refreshMs]);
+  }, [enabled, read, refetch, refreshMs]);
 
   return { gateways, isLoading, error, refetch };
 }

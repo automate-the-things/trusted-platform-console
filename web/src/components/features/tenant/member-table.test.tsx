@@ -75,7 +75,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-function member(id: string, name: string, role: TenantRole, overrides: Partial<Member> = {}): Member {
+function member(id: string, name: string, role: TenantRole | null, overrides: Partial<Member> = {}): Member {
   return {
     id,
     userId: `user-${id}`,
@@ -108,7 +108,7 @@ function roleButton(name: string) {
 }
 
 function menuButton(name: string) {
-  return within(row(name)).getByRole('button', { name: 'Open menu' }) as HTMLButtonElement;
+  return within(row(name)).getByRole('button', { name: /^Actions for / }) as HTMLButtonElement;
 }
 
 function pickRole(name: string, label: string) {
@@ -131,19 +131,21 @@ describe('MemberTable', () => {
     }
   });
 
-  it('renders each member with name, email, initials, role and join date', () => {
+  it('renders each member with name, email, initials, role, join date and a named menu', () => {
     renderTable();
     const ada = within(row('Ada Lovelace'));
     expect(ada.getByText('m1@example.com')).toBeTruthy();
     expect(ada.getByText('AL')).toBeTruthy();
     expect(ada.getByRole('combobox', { name: 'Select role' }).textContent).toBe('Owner');
     expect(ada.getByText('Mar 5, 2025')).toBeTruthy();
+    expect(ada.getByRole('button', { name: 'Actions for m1@example.com' })).toBeTruthy();
 
     const grace = within(row('Grace Hopper'));
     expect(grace.getByText('m2@example.com')).toBeTruthy();
     expect(grace.getByText('GH')).toBeTruthy();
     expect(grace.getByRole('combobox', { name: 'Select role' }).textContent).toBe('Member');
     expect(grace.getByText('Nov 20, 2024')).toBeTruthy();
+    expect(grace.getByRole('button', { name: 'Actions for m2@example.com' })).toBeTruthy();
   });
 
   it.each([
@@ -158,6 +160,16 @@ describe('MemberTable', () => {
   it('renders a member with an empty name without crashing', () => {
     renderTable({ members: [member('x', '', 'viewer')] });
     expect(screen.getByText('x@example.com')).toBeTruthy();
+  });
+
+  // #27: a member the server sends without a role is not shown as a viewer.
+  it('shows a member without a role as one and lets the operator pick a role', async () => {
+    const { onRoleChange } = renderTable({ members: [...members, member('m3', 'Alan Turing', null)] });
+    expect(roleButton('Alan Turing').textContent).toBe('No role');
+    expect(row('Alan Turing').textContent).not.toMatch(/Viewer/);
+    pickRole('Alan Turing', 'Member');
+    await waitFor(() => expect(onRoleChange).toHaveBeenCalledWith('m3', 'member'));
+    expect(onRoleChange).toHaveBeenCalledTimes(1);
   });
 
   it('shows the empty state when there are no members', () => {

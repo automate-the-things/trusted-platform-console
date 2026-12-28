@@ -1,6 +1,6 @@
 import * as React from "react";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import InvitationsPage from "./page";
 
@@ -40,13 +40,23 @@ const invitations = [
 const mutation = { mutateAsync: vi.fn(), isLoading: false };
 // #2056: View Details reads one invitation through the SDK's get.
 const getInvitation = vi.fn();
+// #27: the page reads every page of the list through the SDK's list, which
+// answers in the server's shape: the page's entries and the list's total.
+type ListAnswer = {
+  success: boolean;
+  data?: { invitations: object[]; total?: number };
+  error?: { message: string };
+};
+const listInvitations = vi.fn<(request?: { page?: number; pageSize?: number }) => Promise<ListAnswer>>();
+function listed(entries: object[], total = entries.length): ListAnswer {
+  return { success: true, data: { invitations: entries, total } };
+}
 const invitationHooks = {
   create: mutation,
   revoke: mutation,
   resend: mutation,
-  service: { get: getInvitation },
+  service: { get: getInvitation, list: listInvitations },
 };
-const listResult = { data: { invitations }, isLoading: false, error: null, refetch: vi.fn() };
 const toastResult = { toast: vi.fn() };
 const authResult = { isLoading: false, tenantId: "tenant-1" };
 // #1992: the page offers the tenant's IAM role names in the invitation form.
@@ -59,25 +69,28 @@ const iamResult = { listRoles };
 // A small stand-in for the SDK's useApi: it runs the fetcher on mount, keeps
 // the unwrapped data, the error of a rejected fetch and the loading flag, and
 // refetch runs the fetcher again.
-function useApiStub<T>(fetcher: () => Promise<{ data: T }>) {
+function useApiStub<T>(fetcher: () => Promise<{ data?: T }>) {
   const [state, setState] = React.useState<{ data?: T; isLoading: boolean; error: Error | null }>({
     isLoading: true,
     error: null,
   });
   const fetcherRef = React.useRef(fetcher);
-  fetcherRef.current = fetcher;
+  React.useLayoutEffect(() => {
+    fetcherRef.current = fetcher;
+  });
+  const read = React.useCallback(() => {
+    const ask = async () => fetcherRef.current();
+    return ask()
+      .then((res) => setState({ data: res.data, isLoading: false, error: null }))
+      .catch((err: unknown) => setState({ data: undefined, isLoading: false, error: err as Error }));
+  }, []);
   const refetch = React.useCallback(async () => {
     setState((s) => ({ ...s, isLoading: true, error: null }));
-    try {
-      const res = await fetcherRef.current();
-      setState({ data: res.data, isLoading: false, error: null });
-    } catch (err) {
-      setState({ data: undefined, isLoading: false, error: err as Error });
-    }
-  }, []);
+    await read();
+  }, [read]);
   React.useEffect(() => {
-    void refetch();
-  }, [refetch]);
+    void read();
+  }, [read]);
   return { ...state, refetch };
 }
 
@@ -100,9 +113,10 @@ vi.mock("@/hooks", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/hooks")>()),
   useToast: () => toastResult,
   useInvitation: () => invitationHooks,
-  useInvitationList: () => listResult,
+  // As the SDK's own hook: one list call with the filters it is given.
+  useInvitationList: (opts?: { filters?: object }) => useApiStub(() => listInvitations(opts?.filters)),
   useIAM: () => iamResult,
-  useApi: <T,>(fetcher: () => Promise<{ data: T }>) => useApiStub(fetcher),
+  useApi: <T,>(fetcher: () => Promise<{ data?: T }>) => useApiStub(fetcher),
 }));
 
 // The Radix menu's portal and popper do not settle in jsdom once opened, so
@@ -124,9 +138,21 @@ vi.mock("@/components/ui/dropdown-menu", async (importOriginal) => {
   };
 });
 
+beforeEach(() => {
+  listInvitations.mockReset();
+  listInvitations.mockResolvedValue(listed(invitations));
+});
+
 afterEach(() => {
   cleanup();
 });
+
+// Renders the page and waits until the list is shown.
+async function renderListed() {
+  const view = render(<InvitationsPage />);
+  await screen.findByText("pending-invitee");
+  return view;
+}
 
 function rowFor(email: string): HTMLElement {
   const row = screen.getByText(email).closest("tr");
@@ -143,19 +169,33 @@ function menuItems(row: HTMLElement): string[] {
 describe("InvitationsPage status mapping", () => {
   it.each(["revoked-invitee", "cancelled-invitee"])(
     "shows %s as Revoked with no resend or cancel action",
-    (email) => {
-      render(<InvitationsPage />);
+    async (email) => {
+      await renderListed();
       const row = rowFor(email);
       expect(within(row).getByText("Revoked")).toBeTruthy();
       expect(menuItems(row)).toEqual(["View Details", "No actions available"]);
     },
   );
 
-  it("keeps resend and cancel on a pending invitation", () => {
-    render(<InvitationsPage />);
+  it("keeps resend and cancel on a pending invitation, in a menu named for it", async () => {
+    await renderListed();
     const row = rowFor("pending-invitee");
     expect(within(row).getByText("Pending")).toBeTruthy();
+    expect(within(row).getByRole("button", { name: "Actions for pending-invitee" })).toBeTruthy();
     expect(menuItems(row)).toEqual(["View Details", "Resend Invitation", "Cancel Invitation"]);
+  });
+});
+
+// A loading count is a Skeleton (a div), which a paragraph may not hold.
+describe("InvitationsPage while loading", () => {
+  it("shows the counts and the list total as Skeletons outside any paragraph", () => {
+    listInvitations.mockReturnValue(new Promise<ListAnswer>(() => {}));
+    const { container } = render(<InvitationsPage />);
+    expect(container.querySelectorAll(".animate-pulse.h-8.w-12")).toHaveLength(3);
+    expect(container.querySelectorAll(".animate-pulse.h-4.w-48")).toHaveLength(1);
+    container
+      .querySelectorAll(".animate-pulse")
+      .forEach((skeleton) => expect(skeleton.closest("p")).toBeNull());
   });
 });
 
@@ -175,7 +215,7 @@ describe("InvitationsPage invitation details", () => {
         },
       },
     });
-    render(<InvitationsPage />);
+    await renderListed();
     fireEvent.click(within(rowFor("pending-invitee")).getByText("View Details"));
 
     const details = await screen.findByTestId("invitation-details");
@@ -189,7 +229,7 @@ describe("InvitationsPage invitation details", () => {
     getInvitation.mockReset();
     toastResult.toast.mockClear();
     getInvitation.mockResolvedValueOnce({ success: false, error: { message: "invitation not found" } });
-    render(<InvitationsPage />);
+    await renderListed();
     fireEvent.click(within(rowFor("pending-invitee")).getByText("View Details"));
 
     await waitFor(() =>
@@ -240,5 +280,68 @@ describe("InvitationsPage invitation roles", () => {
     expect(Array.from(select.options).map((o) => o.value)).toEqual(iamRoles);
     expect(within(dialog).queryByText(/roles unavailable/)).toBeNull();
     expect(submit.disabled).toBe(false);
+  });
+});
+
+
+// #27: the page reads every page of the list, and says when it could not.
+describe("InvitationsPage complete list", () => {
+  const [pending, revoked, cancelled] = invitations;
+
+  function card(title: string): string {
+    const heading = screen.getByRole("heading", { name: title });
+    return heading.closest(".pb-2")?.nextElementSibling?.textContent ?? "";
+  }
+
+  it("reads a list of two pages and shows all of it with its counts as totals", async () => {
+    listInvitations.mockImplementation(async (request) =>
+      request?.page === 2 ? listed([cancelled], 3) : listed([pending, revoked], 3),
+    );
+    await renderListed();
+
+    expect(await screen.findByText("cancelled-invitee")).toBeTruthy();
+    expect(listInvitations).toHaveBeenCalledTimes(2);
+    expect(listInvitations).toHaveBeenNthCalledWith(1, { page: 1, pageSize: 100 });
+    expect(listInvitations).toHaveBeenNthCalledWith(2, { page: 2, pageSize: 100 });
+    expect(screen.getByText("3 invitations sent")).toBeTruthy();
+    expect(card("Total Invitations")).toBe("3");
+    expect(screen.queryByTestId("list-incomplete")).toBeNull();
+  });
+
+  it("keeps the first page when the second is refused, says why and offers Retry", async () => {
+    listInvitations.mockImplementation(async (request) =>
+      request?.page === 2
+        ? { success: false, error: { message: "page refused by the server" } }
+        : listed([pending, revoked], 3),
+    );
+    await renderListed();
+
+    const notice = await screen.findByTestId("list-incomplete");
+    expect(notice.textContent).toContain("page refused by the server");
+    expect(screen.getByText("revoked-invitee")).toBeTruthy();
+    expect(screen.getByText("At least 2 invitations sent")).toBeTruthy();
+    expect(card("Total Invitations")).toBe("At least 2");
+    expect(card("Pending")).toBe("At least 1");
+    expect(screen.queryByText("Error loading invitations")).toBeNull();
+
+    listInvitations.mockImplementation(async (request) =>
+      request?.page === 2 ? listed([cancelled], 3) : listed([pending, revoked], 3),
+    );
+    fireEvent.click(within(notice).getByRole("button", { name: "Retry" }));
+    expect(await screen.findByText("cancelled-invitee")).toBeTruthy();
+    expect(screen.queryByTestId("list-incomplete")).toBeNull();
+    expect(screen.getByText("3 invitations sent")).toBeTruthy();
+  });
+
+  it("ends without duplicate rows when the server ignores the page parameter", async () => {
+    listInvitations.mockResolvedValue(listed([pending, revoked], 3));
+    await renderListed();
+
+    const notice = await screen.findByTestId("list-incomplete");
+    expect(notice.textContent).toContain("entries already read");
+    expect(listInvitations).toHaveBeenCalledTimes(2);
+    expect(screen.getAllByText("pending-invitee")).toHaveLength(1);
+    expect(screen.getAllByText("revoked-invitee")).toHaveLength(1);
+    expect(screen.getByText("At least 2 invitations sent")).toBeTruthy();
   });
 });

@@ -51,7 +51,7 @@ test.describe('Invitations against the real platformd', () => {
     await adminPage.goto('/tenant/invitations');
     const row = adminPage.getByRole('row').filter({ hasText: email });
     await expect(row).toBeVisible();
-    await row.getByRole('button', { name: 'Open menu' }).click();
+    await row.getByRole('button', { name: `Actions for ${email}` }).click();
     const view = adminPage.getByRole('menuitem', { name: 'View Details' });
     await expect(view).toBeVisible();
 

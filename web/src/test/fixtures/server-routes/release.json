@@ -1,0 +1,6 @@
+{
+  "repository": "https://github.com/automate-the-things/go-trusted-platform",
+  "path": "pkg/webservice/v1/testdata/routes.golden",
+  "release": "v0.2.99-alpha",
+  "sha256": "fca07a28ee22c3c76e0f2eaa11a3624c6faf70f99909cafbe9fd98f63c65e551"
+}
