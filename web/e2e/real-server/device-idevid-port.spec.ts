@@ -111,7 +111,7 @@ async function expectFilteredRows(page: Page, rows: number): Promise<void> {
     await expect(page.getByRole('cell', { name: 'No IDevID certificate matches the filters' })).toBeVisible();
   } else {
     await expect(page.locator('tbody tr')).toHaveCount(rows);
-    await expect(page.getByRole('cell', { name: ROW_DEVICE })).toBeVisible();
+    await expect(page.getByRole('cell', { name: ROW_DEVICE, exact: true })).toBeVisible();
   }
 }
 
@@ -126,7 +126,7 @@ function watchListReads(page: Page): string[] {
 
 /** Opens the menu of the node's row; resolves on the menu. */
 async function openRowMenu(page: Page) {
-  const row = page.locator('tbody tr').filter({ has: page.getByRole('cell', { name: ROW_DEVICE }) });
+  const row = page.locator('tbody tr').filter({ has: page.getByRole('cell', { name: ROW_DEVICE, exact: true }) });
   await row.getByRole('button', { name: `Actions for ${ROW_DEVICE}` }).click();
   const menu = page.getByRole('menu');
   await expect(menu.getByRole('menuitem', { name: 'View Details' })).toBeVisible();
@@ -214,7 +214,7 @@ test.describe('Device IDevID, real server', () => {
       if (rowsOf(answer) === 0) {
         await expect(page.getByRole('cell', { name: 'No IDevID certificates found' })).toBeVisible();
       } else {
-        await expect(page.getByRole('cell', { name: 'This node' })).toBeVisible();
+        await expect(page.getByRole('cell', { name: 'This node', exact: true })).toBeVisible();
         await expect(page.getByRole('cell', { name: 'No IDevID certificates found' })).toHaveCount(0);
       }
     });
@@ -433,7 +433,7 @@ test.describe('Device IDevID, real server', () => {
       await expect.poll(() => asked).toEqual([
         `confirm: Are you sure you want to revoke the certificate for ${ROW_DEVICE}? This action cannot be undone.`,
       ]);
-      await expect(page.getByRole('cell', { name: ROW_DEVICE })).toBeVisible();
+      await expect(page.getByRole('cell', { name: ROW_DEVICE, exact: true })).toBeVisible();
       await expect(page.getByRole('button', { name: `Actions for ${ROW_DEVICE}` })).toBeEnabled();
       // Nothing was sent, and the server still has the same certificate.
       expect(sent).toEqual([]);
@@ -460,7 +460,7 @@ test.describe('Device IDevID, real server', () => {
       if (rowsOf(answer) === 0) {
         await expect(page.getByRole('cell', { name: 'No IDevID certificates found' })).toBeVisible();
       } else {
-        await expect(page.getByRole('cell', { name: 'This node' })).toBeVisible();
+        await expect(page.getByRole('cell', { name: 'This node', exact: true })).toBeVisible();
       }
     });
 

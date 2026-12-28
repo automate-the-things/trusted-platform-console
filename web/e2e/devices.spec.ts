@@ -2227,8 +2227,8 @@ test.describe('Device IDevID', () => {
       const list = countListReads(page);
 
       await page.goto('/devices/idevid');
-      const gateway = page.getByRole('cell', { name: 'Gateway-Node' });
-      const sensor = page.getByRole('cell', { name: 'Sensor-Node' });
+      const gateway = page.getByRole('cell', { name: 'Gateway-Node', exact: true });
+      const sensor = page.getByRole('cell', { name: 'Sensor-Node', exact: true });
       await expect(gateway).toBeVisible();
       await expect(sensor).toBeVisible();
       const reads = list.reads();
@@ -2265,10 +2265,10 @@ test.describe('Device IDevID', () => {
       await mockTenantApi(page);
 
       await page.goto('/devices/idevid');
-      await expect(page.getByRole('cell', { name: 'Only-Node' })).toBeVisible();
+      await expect(page.getByRole('cell', { name: 'Only-Node', exact: true })).toBeVisible();
 
       await page.getByPlaceholder(/search certificates/i).fill('no-such-certificate');
-      await expect(page.getByRole('cell', { name: 'Only-Node' })).toHaveCount(0);
+      await expect(page.getByRole('cell', { name: 'Only-Node', exact: true })).toHaveCount(0);
       await expect(page.getByText(/no idevid certificate matches the filters/i)).toBeVisible();
       await expect(page.getByText(/no idevid certificates found/i)).toHaveCount(0);
     });
@@ -2517,7 +2517,7 @@ test.describe('Device IDevID', () => {
       await page.goto('/devices/idevid');
 
       // Wait for table to load
-      await expect(page.getByRole('cell', { name: 'Nav-Test-Device' })).toBeVisible();
+      await expect(page.getByRole('cell', { name: 'Nav-Test-Device', exact: true })).toBeVisible();
 
       // Open actions menu and click view details
       await page.getByRole('button', { name: /^Actions for / }).click();
@@ -2536,7 +2536,7 @@ test.describe('Device IDevID', () => {
       await page.goto('/devices/idevid');
 
       // Wait for table to load
-      await expect(page.getByRole('cell', { name: 'Download-Test-Device' })).toBeVisible();
+      await expect(page.getByRole('cell', { name: 'Download-Test-Device', exact: true })).toBeVisible();
 
       // Open actions menu and click download
       await page.getByRole('button', { name: /^Actions for / }).click();
@@ -2555,7 +2555,7 @@ test.describe('Device IDevID', () => {
       await page.goto('/devices/idevid');
 
       // Wait for table to load
-      await expect(page.getByRole('cell', { name: 'Renew-Test-Device' })).toBeVisible();
+      await expect(page.getByRole('cell', { name: 'Renew-Test-Device', exact: true })).toBeVisible();
 
       // Open actions menu and click renew
       await page.getByRole('button', { name: /^Actions for / }).click();
@@ -2574,7 +2574,7 @@ test.describe('Device IDevID', () => {
       await page.goto('/devices/idevid');
 
       // Wait for table to load
-      await expect(page.getByRole('cell', { name: 'Revoke-Test-Device' })).toBeVisible();
+      await expect(page.getByRole('cell', { name: 'Revoke-Test-Device', exact: true })).toBeVisible();
 
       // Set up dialog handler to accept confirmation
       page.on('dialog', async (dialog) => {
@@ -2599,7 +2599,7 @@ test.describe('Device IDevID', () => {
       await page.goto('/devices/idevid');
 
       // Wait for table to load
-      await expect(page.getByRole('cell', { name: 'Cancel-Revoke-Device' })).toBeVisible();
+      await expect(page.getByRole('cell', { name: 'Cancel-Revoke-Device', exact: true })).toBeVisible();
 
       // Set up dialog handler to dismiss confirmation
       page.on('dialog', async (dialog) => {
@@ -2611,7 +2611,7 @@ test.describe('Device IDevID', () => {
       await page.getByRole('menuitem', { name: /revoke certificate/i }).click();
 
       // Certificate should still be shown (not revoked)
-      await expect(page.getByRole('cell', { name: 'Cancel-Revoke-Device' })).toBeVisible();
+      await expect(page.getByRole('cell', { name: 'Cancel-Revoke-Device', exact: true })).toBeVisible();
       // No success message should appear
       await expect(page.getByText(/revoked successfully/i)).not.toBeVisible();
     });
@@ -2625,7 +2625,7 @@ test.describe('Device IDevID', () => {
       await page.goto('/devices/idevid');
 
       // Wait for table to load
-      await expect(page.getByRole('cell', { name: 'Revoked-Cert-Device' })).toBeVisible();
+      await expect(page.getByRole('cell', { name: 'Revoked-Cert-Device', exact: true })).toBeVisible();
 
       // Open actions menu
       await page.getByRole('button', { name: /^Actions for / }).click();
@@ -2683,7 +2683,7 @@ test.describe('Device IDevID', () => {
       await page.goto('/devices/idevid');
 
       // Wait for table to load
-      await expect(page.getByRole('cell', { name: 'Renew-Error-Device' })).toBeVisible();
+      await expect(page.getByRole('cell', { name: 'Renew-Error-Device', exact: true })).toBeVisible();
 
       // Open actions menu and click renew
       await page.getByRole('button', { name: /^Actions for / }).click();
@@ -2705,7 +2705,7 @@ test.describe('Device IDevID', () => {
       await page.goto('/devices/idevid');
 
       // Wait for table to load
-      await expect(page.getByRole('cell', { name: 'Revoke-Error-Device' })).toBeVisible();
+      await expect(page.getByRole('cell', { name: 'Revoke-Error-Device', exact: true })).toBeVisible();
 
       // Set up dialog handler to accept confirmation
       page.on('dialog', async (dialog) => {
@@ -2732,7 +2732,7 @@ test.describe('Device IDevID', () => {
       await page.goto('/devices/idevid');
 
       // Wait for table to load
-      await expect(page.getByRole('cell', { name: 'Download-Error-Device' })).toBeVisible();
+      await expect(page.getByRole('cell', { name: 'Download-Error-Device', exact: true })).toBeVisible();
 
       // Open actions menu and click download
       await page.getByRole('button', { name: /^Actions for / }).click();
@@ -2789,7 +2789,7 @@ test.describe('Device IDevID', () => {
       await page.goto('/devices/idevid');
 
       // Wait for table to load
-      await expect(page.getByRole('cell', { name: 'Subject-Test-Device' })).toBeVisible();
+      await expect(page.getByRole('cell', { name: 'Subject-Test-Device', exact: true })).toBeVisible();
 
       // Verify subject is displayed
       await expect(page.getByText('CN=Test Device,O=Test Organization,C=US')).toBeVisible();
@@ -2807,7 +2807,7 @@ test.describe('Device IDevID', () => {
       await page.goto('/devices/idevid');
 
       // Wait for table to load
-      await expect(page.getByRole('cell', { name: 'Serial-Test-Device' })).toBeVisible();
+      await expect(page.getByRole('cell', { name: 'Serial-Test-Device', exact: true })).toBeVisible();
 
       // Verify serial number is displayed in a code/monospace element
       const serialCell = page.locator('code').filter({ hasText: 'SN-12345678' });
@@ -2829,7 +2829,7 @@ test.describe('Device IDevID', () => {
       await page.goto('/devices/idevid');
 
       // Wait for table to load
-      await expect(page.getByRole('cell', { name: 'Date-Test-Device' })).toBeVisible();
+      await expect(page.getByRole('cell', { name: 'Date-Test-Device', exact: true })).toBeVisible();
 
       // Verify formatted dates are displayed (format: "Jan 15, 2024")
       await expect(page.getByText('Jan 15, 2024')).toBeVisible();
