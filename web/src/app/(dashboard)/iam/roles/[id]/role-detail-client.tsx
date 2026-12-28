@@ -13,6 +13,7 @@ import { useParams, usePathname, useRouter } from 'next/navigation';
 import { resolveDynamicId } from '@/utils/dynamic-route';
 import { useAuth } from '@/contexts/AuthContext';
 import { useIAM, useApi, useMutation, useToast } from '@/hooks';
+import { errorMessage } from '@/lib/backend-unavailable';
 import { useCapabilities } from '@/hooks/use-capabilities';
 import { Gated } from '@/components/features/capabilities/gated';
 import { LegacyRole, UpdateRoleInput, Permission } from '@/types/iam';
@@ -67,9 +68,17 @@ export default function RoleDetailPage() {
   const [editedName, setEditedName] = useState<string | null>(null);
   const [editedDescription, setEditedDescription] = useState<string | null>(null);
   const [editedPermissions, setEditedPermissions] = useState<string | null>(null);
+  // True from a press of Retry until the read it starts has answered.
+  const [retrying, setRetrying] = useState(false);
 
   // Fetch role using SDK
-  const { data: role, isLoading: roleLoading, error: roleError, refetch: refetchRole } = useApi(
+  const {
+    data: role,
+    isLoading: roleLoading,
+    error: roleError,
+    refetch: refetchRole,
+    mutate: setRole,
+  } = useApi(
     () => {
       if (!tenantId) return Promise.reject(new Error('No tenant ID'));
       return iam.getRole(tenantId, roleId);
@@ -144,18 +153,29 @@ export default function RoleDetailPage() {
       });
     },
     {
-      onSuccess: () => {
+      onSuccess: (_answer, saved) => {
         toast({
           title: 'Role updated',
           description: 'The role has been updated successfully',
           variant: 'success',
         });
-        // The next edit starts from the role the server answers to the
-        // refetch, not from the text of this edit.
+        // Show the saved values at once; the refetch below then replaces
+        // them with the role the server holds, and the next edit starts
+        // from that, not from the text of this edit.
+        setRole((prev) => {
+          const values = {
+            name: saved.name,
+            description: saved.description,
+            permissions: saved.permissionIds,
+          };
+          const raw = prev as unknown as (RoleWire & { role?: RoleWire }) | undefined;
+          const next = raw?.role ? { ...raw, role: { ...raw.role, ...values } } : { ...raw, ...values };
+          return next as unknown as typeof prev;
+        });
         setEditedName(null);
         setEditedDescription(null);
         setEditedPermissions(null);
-        refetchRole();
+        void refetchRole();
         setIsEditing(false);
       },
       onError: (error) => {
@@ -213,15 +233,39 @@ export default function RoleDetailPage() {
     );
   }
 
-  if (roleError) {
+  // The SDK answers a refused read with a plain { code, message } object,
+  // not an Error, so the reason is read from its message field.
+  const roleErrorReason = roleError ? errorMessage(roleError, 'Failed to load role') : undefined;
+  const retryRole = async () => {
+    setRetrying(true);
+    try {
+      await refetchRole();
+    } finally {
+      setRetrying(false);
+    }
+  };
+  const loadError = (roleErrorReason !== undefined || retrying) && (
+    <div className="space-y-4" role="alert">
+      <p className="text-destructive">
+        {retrying ? 'Reading the role again…' : `Error loading role: ${roleErrorReason}`}
+      </p>
+      <Button variant="outline" size="sm" onClick={() => void retryRole()} disabled={retrying}>
+        {retrying ? 'Retrying…' : 'Retry'}
+      </Button>
+    </div>
+  );
+
+  // A first read that failed leaves no record to show. A later read that
+  // fails (after a save) keeps the record: useApi keeps its data, and the
+  // reason shows above it.
+  if (loadError && !legacyRole) {
     return (
-      <div className="container mx-auto py-6">
-        <Card>
-          <CardContent className="py-6">
-            <p className="text-destructive">
-              Error loading role: {roleError instanceof Error ? roleError.message : 'Failed to load role'}
-            </p>
-          </CardContent>
+      <div className="container mx-auto py-6 space-y-4">
+        <Button variant="ghost" size="sm" onClick={() => router.push('/iam/roles')}>
+          <ArrowLeft className="h-4 w-4 mr-2" /> Back to Roles
+        </Button>
+        <Card data-testid="role-load-error">
+          <CardContent className="py-6">{loadError}</CardContent>
         </Card>
       </div>
     );
@@ -283,6 +327,12 @@ export default function RoleDetailPage() {
           </Gated>
         )}
       </div>
+
+      {loadError && (
+        <Card data-testid="role-load-error">
+          <CardContent className="py-4">{loadError}</CardContent>
+        </Card>
+      )}
 
       {/* Role Info Card */}
       <Card>

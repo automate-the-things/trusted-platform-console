@@ -44,6 +44,7 @@ vi.mock('@/hooks', () => ({
       isLoading: false,
       error: null,
       refetch: vi.fn(),
+      mutate: vi.fn(),
     };
   },
   useMutation: (
