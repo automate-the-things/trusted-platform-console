@@ -215,3 +215,29 @@ describe('TenantPage pending invitations', () => {
     expect((await screen.findByTestId('tenant-pending-invitations-loading')).textContent).toBe('…');
   });
 });
+
+describe('TenantPage header', () => {
+  beforeEach(() => {
+    h.tenantService.getTenant.mockReset();
+    h.tenantService.getTenant.mockResolvedValue({ success: true, data: { tenant: { id: 't-1', name: 'acme', state: 'active' } } });
+    h.iam.listUsers.mockReset();
+    h.iam.listUsers.mockImplementation(pagedServer(three));
+    h.invitations.list.mockReset();
+    h.invitations.list.mockImplementation(invitationServer([]));
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+  });
+
+  it('shows the tenant state outside the description paragraph, without a nesting warning', async () => {
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+    render(<TenantPage />);
+
+    const state = await screen.findByText('active');
+    expect(state.closest('p')).toBeNull();
+    expect(screen.getByText(/^Created/).tagName).toBe('P');
+    expect(errors.mock.calls.flat().join(' ')).not.toMatch(/cannot be a descendant of|cannot contain a nested/);
+  });
+});

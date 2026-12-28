@@ -416,7 +416,8 @@ export default function TenantPage() {
                   <Building2 className="h-5 w-5" />
                   {tenant.display_name || tenant.name}
                 </CardTitle>
-                <CardDescription>
+                {/* The Badge renders a div, which a p (CardDescription) may not hold. */}
+                <div className="flex items-center">
                   {tenant.state && (
                     <Badge
                       variant={tenant.state === "active" ? "default" : "secondary"}
@@ -425,13 +426,15 @@ export default function TenantPage() {
                       {tenant.state}
                     </Badge>
                   )}
-                  Created{" "}
-                  {new Date(tenant.created_at).toLocaleDateString("en-US", {
-                    month: "long",
-                    day: "numeric",
-                    year: "numeric",
-                  })}
-                </CardDescription>
+                  <CardDescription>
+                    Created{" "}
+                    {new Date(tenant.created_at).toLocaleDateString("en-US", {
+                      month: "long",
+                      day: "numeric",
+                      year: "numeric",
+                    })}
+                  </CardDescription>
+                </div>
               </div>
               <Badge variant="outline">{tenant.plan}</Badge>
             </CardHeader>
