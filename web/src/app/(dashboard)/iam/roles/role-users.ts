@@ -37,32 +37,52 @@ function knownNumber(value: unknown): number | undefined {
   return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : undefined;
 }
 
+/** What one read of the whole user list found. */
+export interface UserListRead {
+  /** The users read, from every page that could be read. */
+  users: IAMUser[];
+  /** True only when the answers show that these are all the users. */
+  complete: boolean;
+  /** Why the list is not known to be complete; set when `complete` is false. */
+  reason?: string;
+  /** The server's error, when a page was refused. */
+  error?: ApiResponse<unknown>['error'];
+}
+
 /**
- * Reads every page of the user list. Answers success only when the list is
- * known to be complete: the pages reached the total the server gave, or, when
+ * Reads every page of the user list and keeps what it read. The list is
+ * complete only when the pages reached the total the server gave, or, when
  * it gave none, a page came back empty. A server may send fewer users per
- * page than asked for, so a short page alone does not end the list.
+ * page than asked for, so a short page alone does not end the list. When a
+ * page cannot be read, the users of the pages before it are kept, with the
+ * reason the list is not complete.
  */
-export async function listAllUsers(
+export async function readAllUsers(
   listUsers: ListUsers,
   tenantId: string,
   pageSize: number = USERS_PAGE_SIZE,
   maxPages: number = USERS_MAX_PAGES,
-): Promise<ApiResponse<AllUsers>> {
+): Promise<UserListRead> {
   const byId = new Map<string, IAMUser>();
+  const stop = (reason: string, error?: ApiResponse<unknown>['error']): UserListRead => ({
+    users: [...byId.values()],
+    complete: false,
+    reason,
+    ...(error ? { error } : {}),
+  });
   for (let page = 1; page <= maxPages; page++) {
     let answer: ApiResponse<ListIAMUsersResponse>;
     try {
       answer = await listUsers({ tenantId, page, pageSize });
     } catch (err) {
-      return failure(err instanceof Error ? err.message : 'The users could not be read');
+      return stop(err instanceof Error ? err.message : 'The users could not be read');
     }
     if (!answer?.success) {
-      return failure('The users could not be read', answer?.error);
+      return stop(answer?.error?.message || 'The users could not be read', answer?.error);
     }
     const users = answer.data?.users;
     if (!Array.isArray(users)) {
-      return failure('The server sent no user list');
+      return stop('The server sent no user list');
     }
     const before = byId.size;
     for (const user of users) {
@@ -70,19 +90,35 @@ export async function listAllUsers(
     }
     const total = knownNumber(answer.data?.pagination?.totalItems) ?? knownNumber(answer.data?.total);
     if (total !== undefined && byId.size >= total) {
-      return { success: true, data: { users: [...byId.values()] } };
+      return { users: [...byId.values()], complete: true };
     }
     if (byId.size === before) {
       // A page with nothing new ends the list. Without a total, only an
       // empty page shows the end: a page that repeats users may be a server
       // that ignores the page asked for. With a total, the list fell short.
       if (total === undefined && users.length === 0) {
-        return { success: true, data: { users: [...byId.values()] } };
+        return { users: [...byId.values()], complete: true };
       }
-      return failure('The user list ended before every user was read');
+      return stop('The user list ended before every user was read');
     }
   }
-  return failure('The user list is longer than the console reads');
+  return stop('The user list is longer than the console reads');
+}
+
+/**
+ * Reads every page of the user list. Answers success only when the list is
+ * known to be complete (see readAllUsers); otherwise a failure with the
+ * server's error or the reason, and no users.
+ */
+export async function listAllUsers(
+  listUsers: ListUsers,
+  tenantId: string,
+  pageSize: number = USERS_PAGE_SIZE,
+  maxPages: number = USERS_MAX_PAGES,
+): Promise<ApiResponse<AllUsers>> {
+  const read = await readAllUsers(listUsers, tenantId, pageSize, maxPages);
+  if (read.complete) return { success: true, data: { users: read.users } };
+  return failure(read.error ? 'The users could not be read' : read.reason || 'The users could not be read', read.error);
 }
 
 /** The users that hold the role with this ID. */

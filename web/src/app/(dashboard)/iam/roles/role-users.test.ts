@@ -7,6 +7,7 @@ import {
   countUsersByRole,
   countUsersWithAnyRole,
   listAllUsers,
+  readAllUsers,
   roleUsersState,
   usersWithRole,
 } from './role-users';
@@ -150,6 +151,30 @@ describe('listAllUsers', () => {
 
     expect((await listAllUsers(throws, 't-1')).error?.message).toBe('network down');
     expect((await listAllUsers(empty, 't-1')).success).toBe(false);
+  });
+});
+
+describe('readAllUsers', () => {
+  it('keeps the users of the pages before a refused page, with the reason', async () => {
+    const server = pagedServer([user('a', []), user('b', []), user('c', [])]);
+    const listUsers = vi.fn(async (request: ListIAMUsersRequest) =>
+      request.page === 2
+        ? { success: false, error: { code: 'FORBIDDEN', message: 'forbidden', status: 403 } }
+        : server(request),
+    );
+
+    const read = await readAllUsers(listUsers, 't-1', 1);
+
+    expect(read.complete).toBe(false);
+    expect(read.users.map((u) => u.id)).toEqual(['a']);
+    expect(read.reason).toBe('forbidden');
+    expect(read.error?.code).toBe('FORBIDDEN');
+  });
+
+  it('is complete with every user when every page is read', async () => {
+    const read = await readAllUsers(pagedServer([user('a', []), user('b', [])]), 't-1', 1);
+
+    expect(read).toEqual({ users: [user('a', []), user('b', [])], complete: true });
   });
 });
 
