@@ -34,7 +34,8 @@ const invitationHooks = {
   resend: { mutateAsync: h.resend, isLoading: false },
   service: { get: h.get },
 };
-const listResult = { data: { invitations }, isLoading: false, error: null, refetch: vi.fn() };
+// #27: the list as the page reads it, every page of it.
+const listResult = { data: { items: invitations }, isLoading: false, error: null, refetch: vi.fn() };
 const toastResult = { toast: h.toast };
 const authResult = { isLoading: false, tenantId: 'tenant-1' };
 const iamResult = { listRoles: h.listRoles };
@@ -59,12 +60,14 @@ vi.mock('@/hooks', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/hooks')>()),
   useToast: () => toastResult,
   useInvitation: () => invitationHooks,
-  useInvitationList: (opts?: { enabled?: boolean }) => {
+  useIAM: () => iamResult,
+  // #27: the page reads the invitations through useApi with the capability
+  // gate as its options, and the roles without options.
+  useApi: (_fetch: unknown, _deps: unknown, opts?: { enabled?: boolean }) => {
+    if (!opts) return rolesResult;
     h.listOpts(opts);
     return listResult;
   },
-  useIAM: () => iamResult,
-  useApi: () => rolesResult,
 }));
 
 // The Radix menu does not settle in jsdom, so items render inline. The stand-in
