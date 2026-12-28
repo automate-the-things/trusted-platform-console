@@ -39,6 +39,9 @@ async function jwtCookie(page: Page): Promise<string | undefined> {
   return cookies.find((c) => c.name === 'jwt')?.value;
 }
 
+// The Register and Log In locators match exactly: the switches between the
+// cards are buttons whose names hold the same words, and the page shows the
+// Login card until it has read ?status from the URL.
 test.describe('WebAuthn registration and sign-in page', () => {
   let cdpSession: CDPSession;
   let authenticatorId: string;
@@ -94,7 +97,7 @@ test.describe('WebAuthn registration and sign-in page', () => {
     await page.goto('/auth/webauthn?status=not_registered');
     await expect(page.getByRole('heading', { name: 'Create Account' })).toBeVisible();
     await page.getByPlaceholder('Enter your email').fill(email);
-    await page.getByRole('button', { name: 'Register' }).click();
+    await page.getByRole('button', { name: 'Register', exact: true }).click();
 
     await page.waitForURL(/\/dashboard\/?$/);
     expect(await jwtCookie(page)).toBe(registrationJwt);
@@ -146,7 +149,7 @@ test.describe('WebAuthn registration and sign-in page', () => {
 
     await page.goto('/auth/webauthn?status=registered');
     await expect(page.getByRole('heading', { name: 'Login' })).toBeVisible();
-    await page.getByRole('button', { name: 'Log In' }).click();
+    await page.getByRole('button', { name: 'Log In', exact: true }).click();
 
     await page.waitForURL(/\/dashboard\/?$/);
     expect(await jwtCookie(page)).toBe(loginBearer);
@@ -164,7 +167,7 @@ test.describe('WebAuthn registration and sign-in page', () => {
     const begins = await answer(page, BEGIN_REGISTRATION, {});
 
     await page.goto('/auth/webauthn?status=not_registered');
-    await page.getByRole('button', { name: 'Register' }).click();
+    await page.getByRole('button', { name: 'Register', exact: true }).click();
 
     await expect(page.getByText('Please enter your email address.')).toBeVisible();
     expect(begins).toHaveLength(0);
@@ -175,7 +178,7 @@ test.describe('WebAuthn registration and sign-in page', () => {
 
     await page.goto('/auth/webauthn?status=not_registered');
     await page.getByPlaceholder('Enter your email').fill('offline@example.com');
-    await page.getByRole('button', { name: 'Register' }).click();
+    await page.getByRole('button', { name: 'Register', exact: true }).click();
 
     await expect(
       page.getByText('Unable to connect to the server. Please check your connection and try again.'),
