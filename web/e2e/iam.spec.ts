@@ -1214,40 +1214,25 @@ test.describe('IAM Management', () => {
 
       await page.goto('/iam/users');
 
-      // Verify page header - use exact match to avoid matching "Total Users", "Active Users", etc.
+      // Verify page header - use exact match to avoid matching "Total Users".
       await expect(page.getByRole('heading', { name: 'Users', exact: true })).toBeVisible();
 
       // Verify table headers - the actual table has "User" column not separate "Name" and "Email"
       await expect(page.getByRole('columnheader', { name: /user/i })).toBeVisible();
       await expect(page.getByRole('columnheader', { name: /roles/i })).toBeVisible();
-      await expect(page.getByRole('columnheader', { name: /status/i })).toBeVisible();
 
       // Verify users are displayed
       await expect(page.getByText('admin@example.com')).toBeVisible();
       await expect(page.getByText('developer@example.com')).toBeVisible();
-    });
 
-    test('should display user status badges correctly', async ({ page }) => {
-      // Users with mfaVerified can be shown as 'active'
-      const users = [
-        createMockIAMUser({ id: 'user-1', email: 'active@example.com', mfaVerified: true }),
-        createMockIAMUser({ id: 'user-2', email: 'pending@example.com', mfaVerified: false }),
-      ];
-
-      await mockExtendedIAMApi(page, { initialUsers: users });
-      await mockTenantApi(page);
-
-      await page.goto('/iam/users');
-
-      // Wait for the table to load first
-      await expect(page.getByText('active@example.com')).toBeVisible();
-      await expect(page.getByText('pending@example.com')).toBeVisible();
-
-      // The server keeps no user status, so every account shows the Active badge.
-      for (const email of ['active@example.com', 'pending@example.com']) {
-        const row = page.getByRole('row', { name: new RegExp(email.replace('.', '\\.')) });
-        await expect(row.getByText('Active', { exact: true })).toBeVisible();
-      }
+      // The server keeps no user status: no Status column, badge, filter or
+      // status count is shown (this covers the former status badge and
+      // status filter cases).
+      await expect(page.getByRole('columnheader', { name: /status/i })).toHaveCount(0);
+      await expect(page.getByText('Active', { exact: true })).toHaveCount(0);
+      await expect(page.locator('button.border-dashed', { hasText: 'Status' })).toHaveCount(0);
+      await expect(page.getByText(/Active Users|Pending Users/)).toHaveCount(0);
+      await expect(page.getByTestId('users-total')).toHaveText('2');
     });
 
     test('should show empty state when no users', async ({ page }) => {
@@ -1266,7 +1251,8 @@ test.describe('IAM Management', () => {
       const held = new Promise<void>((resolve) => {
         release = resolve;
       });
-      await page.route('**/api/v1/iam/tenants/*/users', async (route) => {
+      // The list is read by page, so the request carries ?page=&limit=.
+      await page.route(/\/api\/v1\/iam\/tenants\/[^/]+\/users(\?.*)?$/, async (route) => {
         await held;
         const response: ListIAMUsersResponse = {
           users: [],
@@ -1318,45 +1304,10 @@ test.describe('IAM Management', () => {
       await expect(page.getByText('viewer@example.com')).toHaveCount(0);
     });
 
-    test('should filter users by status', async ({ page }) => {
-      const users = [
-        createMockIAMUser({ id: 'user-1', email: 'active@example.com', mfaVerified: true }),
-        createMockIAMUser({ id: 'user-2', email: 'pending@example.com', mfaVerified: false }),
-      ];
-
-      await mockExtendedIAMApi(page, { initialUsers: users });
-      await mockTenantApi(page);
-
-      await page.goto('/iam/users');
-
-      // Wait for users to load
-      await expect(page.getByText('active@example.com')).toBeVisible();
-      await expect(page.getByText('pending@example.com')).toBeVisible();
-
-      // The toolbar's Status filter (not the column header's sort button).
-      const statusFilter = page.locator('button.border-dashed', { hasText: 'Status' });
-      await expect(statusFilter).toBeVisible();
-
-      // The server keeps no user status, so the console shows every account
-      // as Active: Pending leaves no rows.
-      await statusFilter.click();
-      await page.getByRole('option', { name: 'Pending' }).click();
-      await page.keyboard.press('Escape');
-      await expect(page.getByRole('cell', { name: 'No results.' })).toBeVisible();
-      await expect(page.getByText('active@example.com')).toHaveCount(0);
-      await expect(page.getByText('pending@example.com')).toHaveCount(0);
-
-      // Active instead of Pending brings both rows back.
-      await statusFilter.click();
-      await page.getByRole('option', { name: 'Pending' }).click();
-      await page.getByRole('option', { name: 'Active' }).click();
-      await page.keyboard.press('Escape');
-      await expect(page.getByText('active@example.com')).toBeVisible();
-      await expect(page.getByText('pending@example.com')).toBeVisible();
-    });
-
     test('should support pagination', async ({ page }) => {
-      // One more page than the table's 25 rows a page
+      // One more page than the table's 25 rows a page. The server sends ten
+      // users a page, so users 11 to 30 are only listed when every page of
+      // the user list is read.
       const users = Array.from({ length: 30 }, (_, i) =>
         createMockIAMUser({
           id: `user-${i + 1}`,
@@ -1365,7 +1316,7 @@ test.describe('IAM Management', () => {
         })
       );
 
-      await mockExtendedIAMApi(page, { initialUsers: users });
+      await mockExtendedIAMApi(page, { initialUsers: users, userPageLimit: 10 });
       await mockTenantApi(page);
 
       await page.goto('/iam/users');

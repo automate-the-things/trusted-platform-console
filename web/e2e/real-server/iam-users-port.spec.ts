@@ -15,7 +15,7 @@ import { unwrapPayload } from './fixtures/wire';
  * and the message the page shows on a refusal.
  *
  * The server's user record (userToResponse, pkg/webservice/v1/rest/iam) has
- * no status: the console maps every user to "active".
+ * no status: the console shows none and offers no status filter.
  */
 
 /** A user record as the server answers it: res.data is the user itself. */
@@ -151,19 +151,14 @@ test.describe('IAM users, real server', () => {
 
       await expect(adminPage.getByRole('columnheader', { name: /user/i })).toBeVisible();
       await expect(adminPage.getByRole('columnheader', { name: /roles/i })).toBeVisible();
-      await expect(adminPage.getByRole('columnheader', { name: /status/i })).toBeVisible();
       await expect(adminPage.getByText(a.email)).toBeVisible();
       await expect(adminPage.getByText(b.email)).toBeVisible();
+      // The server's user record carries no status: no Status column or filter.
+      await expect(adminPage.getByRole('columnheader', { name: /status/i })).toHaveCount(0);
+      await expect(adminPage.locator('button[aria-haspopup="dialog"]').filter({ hasText: /^Status/ })).toHaveCount(0);
     });
 
-    test('should display user status badges correctly', async ({ adminPage, sdk, tenant }) => {
-      // The server's user record carries no status, so the console renders
-      // every user it lists as Active; disabled and pending have no server
-      // state behind them (see the gap note on the status filter below).
-      const a = await seedUser(sdk, tenant, seeded);
-      await openUsers(adminPage);
-      await expect(rowOf(adminPage, a.email).getByText('Active', { exact: true })).toBeVisible();
-    });
+    // covered: should display user status badges correctly: the server keeps no user status, so the page shows none; 'should display user table with columns' checks that no Status column is shown.
 
     // gap: should show empty state when no users: the harness tenant always holds the signed-in admin, so the server never lists an empty tenant to it.
     // gap: should show loading state: the real server answers the list at once; a delayed answer for the spinner needs an injected delay.
@@ -185,20 +180,7 @@ test.describe('IAM users, real server', () => {
       await expect(adminPage.getByText(b.email)).toBeVisible();
     });
 
-    test('should filter users by status', async ({ adminPage, sdk, tenant }) => {
-      const a = await seedUser(sdk, tenant, seeded);
-      await openUsers(adminPage);
-      await expect(adminPage.getByText(a.email)).toBeVisible();
-
-      // Every listed user is Active (no server status): the Active facet keeps
-      // the seeded user, the Disabled facet hides it.
-      await adminPage.locator('button[aria-haspopup="dialog"]').filter({ hasText: /^Status/ }).click();
-      await adminPage.getByRole('option', { name: /^active/i }).click();
-      await expect(adminPage.getByText(a.email)).toBeVisible();
-      await adminPage.getByRole('option', { name: /^active/i }).click();
-      await adminPage.getByRole('option', { name: /^disabled/i }).click();
-      await expect(adminPage.getByText(a.email)).toBeHidden();
-    });
+    // covered: should filter users by status: the server keeps no user status, so the page offers no status filter; 'should display user table with columns' checks that none is shown.
 
     test('should support pagination', async ({ adminPage, sdk, tenant }) => {
       const pageSize = 25;
@@ -317,7 +299,7 @@ test.describe('IAM users, real server', () => {
       // Coverage gap: the server keeps no user status (its UpdateUserRequest
       // has no status field), so an account cannot be disabled. The console
       // offers Disable disabled, with that reason, and sends nothing; the
-      // user stays Active on a fresh read.
+      // user is still listed on a fresh read.
       const a = await seedUser(sdk, tenant, seeded);
       await openUsers(adminPage);
       await expect(adminPage.getByText(a.email)).toBeVisible();
@@ -338,7 +320,7 @@ test.describe('IAM users, real server', () => {
       const after = await sdk.iam.getUser(tenant.id, a.id);
       expect(after.success).toBe(true);
       expect(userOf(after.data).email).toBe(a.email);
-      await expect(rowOf(adminPage, a.email).getByText('Active', { exact: true })).toBeVisible();
+      await expect(rowOf(adminPage, a.email)).toBeVisible();
     });
   });
 
