@@ -19,6 +19,7 @@ import { useCapabilities } from "@/hooks/use-capabilities";
 import { NotEnabled } from "@/components/features/capabilities/not-enabled";
 import type { ApiResponse, IAMUser } from "trusted-platform-sdk";
 import type { Member, TenantRole, SendInvitationInput } from "@/types/tenant";
+import { countLabel, IncompleteListNotice, listTotal, readAllPages } from "../read-all-pages";
 
 // #27: an answer tagged with the tenant it was read for.
 function forTenant<T>(tenantId: string, res: ApiResponse<T>): ApiResponse<{ tenantId: string; data: T }> {
@@ -72,7 +73,16 @@ export default function MembersPage() {
   } = useApi(
     () => {
       const forId = tenantId || "";
-      return iam.listUsers({ tenantId: forId, page: 1, pageSize: 100 }).then((res) => forTenant(forId, res));
+      // #27: every page of the list, or the entries read and why the rest is missing.
+      return readAllPages(
+        (page, pageSize) => iam.listUsers({ tenantId: forId, page, pageSize }),
+        (data) => ({ items: data.users, total: listTotal(data) }),
+      ).then((res) =>
+        forTenant(forId, {
+          ...res,
+          data: res.data && { users: res.data.items, incomplete: res.data.incomplete },
+        }),
+      );
     },
     [tenantId, canList],
     { enabled: !!tenantId && !authLoading && canList }
@@ -101,6 +111,8 @@ export default function MembersPage() {
   }, [usersResponse, roleNameById]);
 
   const error = apiError ? apiError.message : null;
+  // #27: set when a later page was refused or the list ended early.
+  const incomplete = usersResponse?.incomplete;
 
   // Update member role mutation
   const updateRoleMutation = useMutation(
@@ -249,11 +261,14 @@ export default function MembersPage() {
             {listPending ? (
               <Skeleton className="h-4 w-48" />
             ) : (
-              `${members.length} member${members.length !== 1 ? "s" : ""} in your tenant`
+              `${countLabel(members.length, incomplete)} member${members.length !== 1 ? "s" : ""} in your tenant`
             )}
           </div>
         </CardHeader>
-        <CardContent>
+        <CardContent className="space-y-4">
+          {!listPending && incomplete && (
+            <IncompleteListNotice what="members" reason={incomplete} onRetry={() => void refetch()} />
+          )}
           {listPending ? (
             <div className="space-y-4">
               <Skeleton className="h-10 w-full" />
