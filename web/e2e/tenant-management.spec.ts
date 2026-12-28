@@ -652,7 +652,7 @@ test.describe('Tenant Members Management', () => {
       await createTenantOwnerSession(page.context());
     });
 
-    test('should display list of tenant members', async ({ page }) => {
+    test('should display list of tenant members and their count', async ({ page }) => {
       const users = [
         createMockIAMUser({ id: 'owner-1', email: 'owner@example.com', name: 'Owner', roles: ['owner'] }),
         createMockIAMUser({ id: 'admin-1', email: 'admin@example.com', name: 'Admin User', roles: ['admin'] }),
@@ -667,26 +667,15 @@ test.describe('Tenant Members Management', () => {
       // Wait for the page to load
       await expect(page.locator('h1').filter({ hasText: /Members/i })).toBeVisible();
 
-      // Members should be visible in the table
-      await expect(page.getByText('owner@example.com')).toBeVisible();
-      await expect(page.getByText('admin@example.com')).toBeVisible();
-      await expect(page.getByText('member@example.com')).toBeVisible();
-    });
+      // Members should be visible in the table; the sidebar shows the
+      // signed-in account's email too, so look in the table only.
+      const table = page.getByRole('table');
+      await expect(table.getByText('owner@example.com')).toBeVisible();
+      await expect(table.getByText('admin@example.com')).toBeVisible();
+      await expect(table.getByText('member@example.com')).toBeVisible();
 
-    test('should display member count in description', async ({ page }) => {
-      const users = [
-        createMockIAMUser({ id: 'user-1', email: 'user1@example.com', name: 'User 1' }),
-        createMockIAMUser({ id: 'user-2', email: 'user2@example.com', name: 'User 2' }),
-        createMockIAMUser({ id: 'user-3', email: 'user3@example.com', name: 'User 3' }),
-      ];
-
-      await mockIAMUsersApi(page, { initialUsers: users });
-      await mockTenantApi(page);
-
-      await page.goto('/tenant/members');
-
-      // Check member count
-      await expect(page.getByText(/3 members in your tenant/i)).toBeVisible();
+      // The whole list was read, so its count is a total (#27).
+      await expect(page.getByText(/^3 members in your tenant$/i)).toBeVisible();
     });
 
     test('should have search input for filtering members', async ({ page }) => {
