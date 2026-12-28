@@ -3,12 +3,12 @@
 /**
  * User Table Component
  *
- * Displays users in a sortable, filterable DataTable with actions.
+ * Displays users in a sortable, searchable DataTable with actions.
  */
 
 import React from 'react';
 import { ColumnDef } from '@tanstack/react-table';
-import { LegacyUser, UserStatus } from '@/types/iam';
+import type { LegacyUser } from '@/types/iam';
 import { DataTable, createSelectColumn } from '@/components/ui/data-table';
 import { DataTableColumnHeader } from '@/components/ui/data-table-column-header';
 import { DataTableRowActions } from '@/components/ui/data-table-row-actions';
@@ -32,36 +32,35 @@ function gateProps(gate?: CapabilityAnswer) {
   };
 }
 
+/**
+ * A user as the table shows it. The server keeps no user status, so a row
+ * carries none: the table shows no status and offers no status filter.
+ */
+export type UserRow = Omit<LegacyUser, 'status'>;
+
 interface UserTableProps {
-  users: LegacyUser[];
+  users: UserRow[];
   loading?: boolean;
-  onView?: (user: LegacyUser) => void;
-  onEdit?: (user: LegacyUser) => void;
-  onDisable?: (user: LegacyUser) => void;
-  onDelete?: (user: LegacyUser) => void;
-  onBulkDelete?: (users: LegacyUser[]) => void;
+  onView?: (user: UserRow) => void;
+  onEdit?: (user: UserRow) => void;
+  onDisable?: (user: UserRow) => void;
+  onDelete?: (user: UserRow) => void;
+  onBulkDelete?: (users: UserRow[]) => void;
   gates?: UserTableGates;
 }
-
-// Status badge mapping
-const statusVariants: Record<UserStatus, 'default' | 'secondary' | 'destructive' | 'outline'> = {
-  active: 'default',
-  disabled: 'destructive',
-  pending: 'secondary',
-};
 
 /**
  * User table columns definition
  */
 export function createUserColumns(
-  onView?: (user: LegacyUser) => void,
-  onEdit?: (user: LegacyUser) => void,
-  onDisable?: (user: LegacyUser) => void,
-  onDelete?: (user: LegacyUser) => void,
+  onView?: (user: UserRow) => void,
+  onEdit?: (user: UserRow) => void,
+  onDisable?: (user: UserRow) => void,
+  onDelete?: (user: UserRow) => void,
   gates: UserTableGates = {}
-): ColumnDef<LegacyUser>[] {
+): ColumnDef<UserRow>[] {
   return [
-    createSelectColumn<LegacyUser>(),
+    createSelectColumn<UserRow>(),
     {
       accessorKey: 'name',
       header: ({ column }) => (
@@ -110,20 +109,6 @@ export function createUserColumns(
         );
       },
       enableSorting: false,
-    },
-    {
-      accessorKey: 'status',
-      header: ({ column }) => (
-        <DataTableColumnHeader column={column} title="Status" />
-      ),
-      cell: ({ row }) => {
-        const status = row.original.status;
-        return (
-          <Badge variant={statusVariants[status]}>
-            {status.charAt(0).toUpperCase() + status.slice(1)}
-          </Badge>
-        );
-      },
     },
     {
       accessorKey: 'createdAt',
@@ -178,18 +163,11 @@ export function createUserColumns(
           });
         }
 
-        if (onDisable && user.status === 'active') {
+        // The server keeps no user status: Disable is offered for every
+        // user and follows its gate, which gives the reason it is withheld.
+        if (onDisable) {
           actions.push({
             label: 'Disable',
-            onClick: () => onDisable(user),
-            separator: true,
-            ...gateProps(gates.disable),
-          });
-        }
-
-        if (onDisable && user.status === 'disabled') {
-          actions.push({
-            label: 'Enable',
             onClick: () => onDisable(user),
             separator: true,
             ...gateProps(gates.disable),
@@ -249,17 +227,6 @@ export function UserTable({
       data={users}
       searchKey="name"
       searchPlaceholder="Search users..."
-      filterableColumns={[
-        {
-          id: 'status',
-          title: 'Status',
-          options: [
-            { label: 'Active', value: 'active' },
-            { label: 'Disabled', value: 'disabled' },
-            { label: 'Pending', value: 'pending' },
-          ],
-        },
-      ]}
       bulkActions={bulkActions}
       loading={loading}
       pagination

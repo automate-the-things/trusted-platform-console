@@ -47,8 +47,9 @@ vi.mock('@/hooks', () => ({
     return {
       data: {
         users: [
-          { id: 'u1', username: 'alice', email: 'alice@example.com', status: 'active', roles: [] },
+          { id: 'u1', username: 'alice', email: 'alice@example.com', roles: [] },
         ],
+        complete: true,
       },
       loading: false,
       isLoading: false,

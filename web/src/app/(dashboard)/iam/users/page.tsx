@@ -3,7 +3,8 @@
 /**
  * Users List Page
  *
- * Displays all users in a searchable, filterable table with actions.
+ * Displays every user of the tenant in a searchable table with actions, or
+ * the users read with a note that the list is not complete.
  * Uses the trusted-platform-sdk for API interactions.
  */
 
@@ -14,11 +15,11 @@ import { useAuth } from '@/contexts/AuthContext';
 import { useCapabilities, type CapabilityAnswer } from '@/hooks/use-capabilities';
 import { Gated } from '@/components/features/capabilities/gated';
 import type {
-  LegacyUser,
   LegacyRole,
   CreateUserInput,
 } from '@/types/iam';
-import { UserTable } from '@/components/features/iam/user-table';
+import { UserTable, type UserRow } from '@/components/features/iam/user-table';
+import { readAllUsers } from '../roles/role-users';
 import { UserForm } from '@/components/features/iam/user-form';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -39,14 +40,27 @@ export default function UsersPage() {
   const updateCap = capability('PUT /api/v1/iam/tenants/{tenant}/users/{id}');
   const deleteCap = capability('DELETE /api/v1/iam/tenants/{tenant}/users/{id}');
 
-  // Fetch users using SDK, once the server says it offers the list
+  // Read every page of the user list, once the server says it offers the
+  // list. A page that cannot be read keeps the users read before it, and the
+  // page says that the list is not complete; with no user read at all, the
+  // read failed.
   const {
     data: usersData,
     isLoading: usersLoading,
     error: usersError,
     refetch: refetchUsers,
   } = useApi(
-    () => tenantId && listCap.enabled ? iam.listUsers({ tenantId }) : Promise.resolve({ success: true, data: null }),
+    async () => {
+      if (!tenantId || !listCap.enabled) return { success: true, data: null };
+      const read = await readAllUsers((request) => iam.listUsers(request), tenantId);
+      if (!read.complete && read.users.length === 0) {
+        return {
+          success: false,
+          error: read.error ?? { code: 'USERS_INCOMPLETE', message: read.reason || 'The users could not be read' },
+        };
+      }
+      return { success: true, data: read };
+    },
     [tenantId, listCap.enabled],
     {
       enabled: !capsLoading && listCap.enabled,
@@ -68,8 +82,9 @@ export default function UsersPage() {
     [isFormOpen, tenantId]
   );
 
-  // Transform SDK users to LegacyUser for UI compatibility
-  const users: LegacyUser[] = useMemo(() => {
+  // Transform SDK users to table rows. The server sends no user status, so
+  // the rows carry none.
+  const users: UserRow[] = useMemo(() => {
     if (!usersData?.users) return [];
     return usersData.users.map((user) => ({
       id: user.id,
@@ -84,7 +99,6 @@ export default function UsersPage() {
         userCount: 0,
       })),
       permissions: [],
-      status: 'active' as const,
       createdAt: user.createdAt || new Date().toISOString(),
       updatedAt: user.updatedAt || new Date().toISOString(),
       lastLoginAt: user.lastAuth,
@@ -180,15 +194,15 @@ export default function UsersPage() {
     reason: 'This server keeps no user status: accounts cannot be disabled or enabled',
   };
 
-  const handleView = (user: LegacyUser) => {
+  const handleView = (user: UserRow) => {
     router.push(`/iam/users/${user.id}`);
   };
 
-  const handleEdit = (user: LegacyUser) => {
+  const handleEdit = (user: UserRow) => {
     router.push(`/iam/users/${user.id}`);
   };
 
-  const handleDisable = (_user: LegacyUser) => {
+  const handleDisable = (_user: UserRow) => {
     toast({
       title: 'Cannot change user status',
       description: disableGate.reason,
@@ -196,13 +210,13 @@ export default function UsersPage() {
     });
   };
 
-  const handleDelete = (user: LegacyUser) => {
+  const handleDelete = (user: UserRow) => {
     if (window.confirm(`Are you sure you want to delete ${user.name}?`)) {
       deleteUserMutation.mutate(user.id);
     }
   };
 
-  const handleBulkDelete = useCallback(async (usersToDelete: LegacyUser[]) => {
+  const handleBulkDelete = useCallback(async (usersToDelete: UserRow[]) => {
     if (!tenantId) {
       toast({
         title: 'Error',
@@ -217,23 +231,35 @@ export default function UsersPage() {
         `Are you sure you want to delete ${usersToDelete.length} user(s)?`
       )
     ) {
-      try {
-        await Promise.all(
-          usersToDelete.map((user) => iam.deleteUser(tenantId, user.id))
-        );
+      // The SDK answers a refused delete with success false, not by
+      // throwing: each answer is checked, and the list is read again
+      // whatever the outcome, so it shows what the server kept.
+      const outcomes = await Promise.allSettled(
+        usersToDelete.map((user) => iam.deleteUser(tenantId, user.id))
+      );
+      const reasons: string[] = [];
+      for (const outcome of outcomes) {
+        if (outcome.status === 'rejected') {
+          reasons.push(outcome.reason instanceof Error ? outcome.reason.message : 'The delete failed');
+        } else if (!outcome.value?.success) {
+          reasons.push(outcome.value?.error?.message || 'The server refused the delete');
+        }
+      }
+      const deleted = usersToDelete.length - reasons.length;
+      if (reasons.length === 0) {
         toast({
           title: 'Users deleted',
-          description: `${usersToDelete.length} user(s) have been deleted successfully`,
+          description: `${deleted} user(s) have been deleted`,
           variant: 'success',
         });
-        refetchUsers();
-      } catch {
+      } else {
         toast({
           title: 'Error deleting users',
-          description: 'Some users could not be deleted',
+          description: `${reasons.length} of ${usersToDelete.length} user(s) could not be deleted: ${[...new Set(reasons)].join('; ')}`,
           variant: 'destructive',
         });
       }
+      refetchUsers();
     }
   }, [tenantId, iam, toast, refetchUsers]);
 
@@ -331,7 +357,26 @@ export default function UsersPage() {
         </Gated>
       </div>
 
-      {/* Stats Cards */}
+      {/* The list is not complete: the users read are shown, with the reason. */}
+      {usersData && !usersData.complete && (
+        <Alert variant="destructive" data-testid="users-incomplete">
+          <AlertCircle className="h-4 w-4" />
+          <AlertTitle>The user list is not complete</AlertTitle>
+          <AlertDescription>
+            {users.length} user(s) were read, but not every user: {usersData.reason}
+            <Button
+              variant="outline"
+              size="sm"
+              className="ml-4"
+              onClick={() => refetchUsers()}
+            >
+              Retry
+            </Button>
+          </AlertDescription>
+        </Alert>
+      )}
+
+      {/* Stats Cards: the server keeps no user status, so only the total is shown. */}
       <div className="grid gap-4 md:grid-cols-3">
         <Card>
           <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
@@ -339,28 +384,8 @@ export default function UsersPage() {
             <Users className="h-4 w-4 text-muted-foreground" />
           </CardHeader>
           <CardContent>
-            <div className="text-2xl font-bold">
-              {users?.length || 0}
-            </div>
-          </CardContent>
-        </Card>
-        <Card>
-          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-            <CardTitle className="text-sm font-medium">Active Users</CardTitle>
-          </CardHeader>
-          <CardContent>
-            <div className="text-2xl font-bold">
-              {users?.filter((u) => u.status === 'active').length || 0}
-            </div>
-          </CardContent>
-        </Card>
-        <Card>
-          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-            <CardTitle className="text-sm font-medium">Pending Users</CardTitle>
-          </CardHeader>
-          <CardContent>
-            <div className="text-2xl font-bold">
-              {users?.filter((u) => u.status === 'pending').length || 0}
+            <div className="text-2xl font-bold" data-testid="users-total">
+              {usersData && !usersData.complete ? `At least ${users.length}` : users.length}
             </div>
           </CardContent>
         </Card>
@@ -370,7 +395,7 @@ export default function UsersPage() {
       <Card>
         <CardContent className="pt-6">
           <UserTable
-            users={users || []}
+            users={users}
             loading={usersLoading}
             onView={handleView}
             onEdit={handleEdit}
