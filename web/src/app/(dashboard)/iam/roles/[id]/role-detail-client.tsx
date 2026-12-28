@@ -170,7 +170,7 @@ export default function RoleDetailPage() {
           };
           const raw = prev as unknown as (RoleWire & { role?: RoleWire }) | undefined;
           const next = raw?.role ? { ...raw, role: { ...raw.role, ...values } } : { ...raw, ...values };
-          return next as unknown as typeof prev;
+          return next as unknown as NonNullable<typeof prev>;
         });
         setEditedName(null);
         setEditedDescription(null);
