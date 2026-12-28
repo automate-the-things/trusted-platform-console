@@ -28,6 +28,30 @@ import type { Invitation } from "trusted-platform-sdk";
 import { InitialAdminInvitationForm } from "@/components/features/tenant/initial-admin-invitation-form";
 import { NotEnabled } from "@/components/features/capabilities/not-enabled";
 import { useCapabilities } from "@/hooks/use-capabilities";
+import { LIST_USERS_OP, listAllUsers, roleUsersState, type RoleUsersState } from "../iam/roles/role-users";
+
+/**
+ * The member count: shown only when every user was read, the ellipsis while
+ * they load, and Unknown with the reason when the list cannot be shown to be
+ * complete.
+ */
+function MemberCount({ members, testId }: { members: RoleUsersState; testId: string }) {
+  if (members.status === "unavailable") {
+    return (
+      <span className="text-muted-foreground" title={members.reason} data-testid={`${testId}-unknown`}>
+        Unknown
+      </span>
+    );
+  }
+  if (members.status === "loading") {
+    return (
+      <span className="text-muted-foreground" aria-label="Loading members" data-testid={`${testId}-loading`}>
+        …
+      </span>
+    );
+  }
+  return <span data-testid={testId}>{members.users.length}</span>;
+}
 
 // Extended tenant type for UI with computed settings
 interface UITenant extends Tenant {
@@ -142,14 +166,30 @@ export default function TenantPage() {
     }
   );
 
-  // Fetch users (members) using SDK
+  // The members are the tenant's users: read every page of the list, so the
+  // count is known only when the list is complete.
+  const listCap = capability(LIST_USERS_OP);
+  const canList = canRead && listCap.enabled;
   const {
     data: usersData,
     isLoading: usersLoading,
+    error: usersError,
   } = useApi(
-    () => tenantId ? iam.listUsers({ tenantId }) : Promise.resolve({ success: true, data: null }),
-    [tenantId, canRead],
-    { enabled: canRead }
+    () => tenantId && canList
+      ? listAllUsers((request) => iam.listUsers(request), tenantId)
+      : Promise.resolve({ success: true, data: null }),
+    [tenantId, canList],
+    { enabled: canList }
+  );
+  const members = React.useMemo(
+    () => roleUsersState({
+      capsLoading,
+      listCap: { enabled: listCap.enabled, reason: listCap.reason },
+      isLoading: usersLoading,
+      error: usersError,
+      data: usersData,
+    }),
+    [capsLoading, listCap.enabled, listCap.reason, usersLoading, usersError, usersData]
   );
 
   // Transform data
@@ -158,12 +198,10 @@ export default function TenantPage() {
     return toUITenant(tenantData.tenant);
   }, [tenantData]);
 
-  const members = usersData?.users || [];
-  const activeMembers = members.length;
   // Note: Invitations endpoint not yet available in SDK, using placeholder
   const pendingInvitations = 0;
 
-  const isLoading = authLoading || capsLoading || tenantLoading || usersLoading;
+  const isLoading = authLoading || capsLoading || tenantLoading;
 
   const fetchData = () => {
     refetchTenant();
@@ -282,19 +320,11 @@ export default function TenantPage() {
               <div className="grid grid-cols-3 gap-4">
                 <div className="space-y-1">
                   <p className="text-sm text-muted-foreground">Total Members</p>
-                  <p className="text-2xl font-bold">{members.length}</p>
+                  <p className="text-2xl font-bold">
+                    <MemberCount members={members} testId="tenant-member-count" />
+                  </p>
                   <p className="text-xs text-muted-foreground">
                     Max: {tenant.settings.maxMembers}
-                  </p>
-                </div>
-                <div className="space-y-1">
-                  <p className="text-sm text-muted-foreground">Active</p>
-                  <p className="text-2xl font-bold">{activeMembers}</p>
-                  <p className="text-xs text-green-500">
-                    {members.length > 0
-                      ? Math.round((activeMembers / members.length) * 100)
-                      : 0}
-                    % active
                   </p>
                 </div>
                 <div className="space-y-1">
@@ -353,7 +383,9 @@ export default function TenantPage() {
                 <div className="space-y-4">
                   <div className="flex items-center justify-between">
                     <div>
-                      <p className="text-2xl font-bold">{members.length}</p>
+                      <p className="text-2xl font-bold">
+                        <MemberCount members={members} testId="tenant-members-card-count" />
+                      </p>
                       <p className="text-sm text-muted-foreground">
                         Total members
                       </p>
