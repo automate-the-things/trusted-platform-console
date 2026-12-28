@@ -509,12 +509,13 @@ export default function WebAuthnUI() {
               >
                 {loading ? "Registering..." : "Register"}
               </button>
-              <p
+              <button
+                type="button"
                 onClick={() => setStatus("registered")}
-                className={styles.clickableText}
+                className={`${styles.clickableText} block mx-auto`}
               >
                 Already have an account? Log In
-              </p>
+              </button>
             </>
           )}
 
@@ -547,12 +548,13 @@ export default function WebAuthnUI() {
               >
                 {loading ? "Authenticating..." : "Log In"}
               </button>
-              <p
+              <button
+                type="button"
                 onClick={() => setStatus("not_registered")}
-                className={styles.clickableText}
+                className={`${styles.clickableText} block mx-auto`}
               >
                 Don&apos;t have an account? Register
-              </p>
+              </button>
             </>
           )}
 

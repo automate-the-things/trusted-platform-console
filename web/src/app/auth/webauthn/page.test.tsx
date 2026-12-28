@@ -7,9 +7,15 @@ import WebAuthnUI from "./page";
 // server refuses an address IAM would reject. These tests pin the form to
 // that contract at the fetch boundary.
 
+// One router and one query for every render, as Next.js keeps them while the
+// URL holds: the page sets its card from the query in an effect on both.
+const nav = vi.hoisted(() => ({
+  router: { push: () => undefined },
+  searchParams: new URLSearchParams("status=not_registered"),
+}));
 vi.mock("next/navigation", () => ({
-  useRouter: () => ({ push: vi.fn() }),
-  useSearchParams: () => new URLSearchParams("status=not_registered"),
+  useRouter: () => nav.router,
+  useSearchParams: () => nav.searchParams,
 }));
 
 function jsonResponse(status: number, body: unknown): Response {
@@ -57,6 +63,23 @@ describe("WebAuthnUI registration form", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Register" }));
 
     expect(await screen.findByText("Please enter your email address.")).toBeTruthy();
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  // #11: the switches between the two cards are buttons, so the keyboard
+  // reaches them, and pressing one starts nothing on the server.
+  it("offers Log In and Register switches as buttons", async () => {
+    render(<WebAuthnUI />);
+
+    const toLogin = await screen.findByRole("button", { name: "Already have an account? Log In" });
+    expect(toLogin.getAttribute("type")).toBe("button");
+    fireEvent.click(toLogin);
+    expect(await screen.findByRole("heading", { name: "Login" })).toBeTruthy();
+
+    const toRegister = screen.getByRole("button", { name: "Don't have an account? Register" });
+    expect(toRegister.getAttribute("type")).toBe("button");
+    fireEvent.click(toRegister);
+    expect(await screen.findByRole("heading", { name: "Create Account" })).toBeTruthy();
     expect(fetchMock).not.toHaveBeenCalled();
   });
 });
