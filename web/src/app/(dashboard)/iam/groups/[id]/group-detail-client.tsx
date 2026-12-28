@@ -100,6 +100,8 @@ export default function GroupDetailClient() {
   const [updateUnavailable, setUpdateUnavailable] = useState<string | undefined>(undefined);
   // The server's reason for the last refused save; the typed text stays.
   const [updateError, setUpdateError] = useState<string | undefined>(undefined);
+  // True from a press of Retry until the read it starts has answered.
+  const [retrying, setRetrying] = useState(false);
 
   const updateMutation = useMutation(
     async (changes: GroupEditChanges) => {
@@ -196,7 +198,7 @@ export default function GroupDetailClient() {
 
   // Only the first read swaps the page for the spinner: a later read keeps
   // the form and the typed text.
-  if (capsLoading || (isLoading && !group)) {
+  if (capsLoading || (isLoading && !group && !retrying)) {
     return (
       <div className="container mx-auto py-6 flex items-center gap-2">
         <Loader2 className="h-5 w-5 animate-spin" />
@@ -223,18 +225,36 @@ export default function GroupDetailClient() {
     );
   }
 
-  if (error) {
+  const retryGroup = async () => {
+    setRetrying(true);
+    try {
+      await refetch();
+    } finally {
+      setRetrying(false);
+    }
+  };
+  const loadError = (error || retrying) && (
+    <div className="space-y-4" role="alert">
+      <p className="text-destructive">
+        {retrying ? 'Reading the group again…' : `Error loading group: ${errorMessage(error, 'Failed to load group')}`}
+      </p>
+      <Button variant="outline" size="sm" onClick={() => void retryGroup()} disabled={retrying}>
+        {retrying ? 'Retrying…' : 'Retry'}
+      </Button>
+    </div>
+  );
+
+  // A first read that failed leaves no group to show. A later read that
+  // fails (after a member change) keeps the group: useApi keeps its data,
+  // and the reason shows above it.
+  if (loadError && !group) {
     return (
       <div className="container mx-auto py-6 space-y-4">
         <Button variant="ghost" size="sm" onClick={() => router.push('/iam/groups')}>
           <ArrowLeft className="h-4 w-4 mr-2" /> Back to Groups
         </Button>
-        <Card>
-          <CardContent className="py-6">
-            <p className="text-destructive">
-              Error loading group: {error.message}
-            </p>
-          </CardContent>
+        <Card data-testid="group-load-error">
+          <CardContent className="py-6">{loadError}</CardContent>
         </Card>
       </div>
     );
@@ -269,6 +289,12 @@ export default function GroupDetailClient() {
           </Button>
         </Gated>
       </div>
+
+      {loadError && (
+        <Card data-testid="group-load-error">
+          <CardContent className="py-4">{loadError}</CardContent>
+        </Card>
+      )}
 
       <Card>
         <CardHeader>
