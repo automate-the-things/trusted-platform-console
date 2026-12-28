@@ -106,6 +106,7 @@ function invitation(id: string, status: string): Invitation {
     status: status as Invitation['status'],
     expiresAt: '2027-01-01T00:00:00Z',
     createdAt: '2026-01-01T00:00:00Z',
+    invitedById: 'a',
   };
 }
 
