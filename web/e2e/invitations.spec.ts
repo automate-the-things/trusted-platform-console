@@ -166,14 +166,14 @@ test.describe('Invitations Management', () => {
 
     test('should handle API error when fetching invitations', async ({ page }) => {
       await mockInvitationApi(page, {
-        fetchError: { error: 'Failed to fetch invitations', status: 500 },
+        fetchError: { error: 'Invitation store is unavailable', status: 500 },
       });
       await mockTenantApi(page);
 
       await page.goto('/admin/invitations');
 
-      // Should display error notification
-      await expect(page.getByText(/failed to fetch invitations/i)).toBeVisible();
+      // The page shows the server's own reason, not its fallback text
+      await expect(page.getByText('Invitation store is unavailable')).toBeVisible();
     });
 
     test('should handle API error when creating invitation', async ({ page }) => {
@@ -200,7 +200,7 @@ test.describe('Invitations Management', () => {
 
       await mockInvitationApi(page, {
         initialInvitations: [existingInvitation],
-        revokeError: { error: 'Failed to revoke invitation', status: 500 },
+        revokeError: { error: 'Invitation was already accepted', status: 500 },
       });
       await mockTenantApi(page);
 
@@ -210,8 +210,8 @@ test.describe('Invitations Management', () => {
 
       await page.click('button:has-text("Revoke")');
 
-      // Should show error notification
-      await expect(page.getByText(/failed to revoke invitation/i)).toBeVisible();
+      // The page shows the server's own reason, not its fallback text
+      await expect(page.getByText('Invitation was already accepted')).toBeVisible();
     });
 
     test('should require email input before creating invitation', async ({ page }) => {
