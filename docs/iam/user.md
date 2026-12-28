@@ -1,6 +1,6 @@
 # Identity and access: user guide
 
-> **Status: NORMATIVE** · Scope: sign-in, account security, users, roles, groups, policies, applications and API tokens in the web console · Last verified: 2026-12-27
+> **Status: NORMATIVE** · Scope: sign-in, account security, users, roles, groups, policies, applications and API tokens in the web console · Last verified: 2026-12-28
 > Conflicts with this document are defects. Fix them here first.
 
 These pages manage how you sign in, and the users, roles, groups, policies and applications of your tenant.
@@ -59,7 +59,9 @@ PIV needs the desktop application. You can also rename, rotate or remove a facto
 
 The console's sign-in pages accept passkeys, FIDO2 keys and client certificates. They do not accept a password.
 
-After you delete several users at once, reload the list and check that they are gone.
+After you delete several users at once, the list is read again. If the server refused some deletes, the message says how many and gives the server's reasons.
+
+If the console could not read every user, the Users page says the list is not complete, gives the reason, and shows the users it read. Choose **Retry** to read again.
 
 To change the roles, open the user. Remove one role there, or choose **Edit User** to change the set.
 
@@ -97,7 +99,7 @@ Open `/iam/permissions`, enter a user ID, a resource and an action, and choose *
 
 | What you see | What it means |
 |---|---|
-| **Disable** is greyed out for a user | The server keeps no user status. Every user is shown as active |
+| **Disable** is greyed out for a user | The server keeps no user status. The console shows none |
 | A role's user count shows **Unknown** | The console could not read all users: your account may not list users, or the server refused a page of the list. Hover over **Unknown** for the reason. The role itself still works |
 | A role's user count shows **…** | The console is still reading the users |
 | A user's activity log or direct permissions are empty | The console does not read them |

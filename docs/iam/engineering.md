@@ -1,6 +1,6 @@
 # Identity and access: engineering
 
-> **Status: NORMATIVE** · Scope: the sign-in, account security and IAM routes, their calls and limits in `web/src` · Last verified: 2026-12-27
+> **Status: NORMATIVE** · Scope: the sign-in, account security and IAM routes, their calls and limits in `web/src` · Last verified: 2026-12-28
 > Conflicts with this document are defects. Fix them here first.
 
 Administration pages are under `web/src/app/(dashboard)/iam/`; account security is `web/src/app/(dashboard)/account/security/`; sign-in is `web/src/app/auth/`. Forms and cards are in `web/src/components/features/iam/` and `web/src/components/security/`. Gating, dynamic routes and the session are common to all features: see [web/README.md](../../web/README.md). Tenant administration is in [Tenants](../tenants/engineering.md).
@@ -49,6 +49,8 @@ The factor calls are raw requests in `web/src/utils/auth-factors-api.ts` and `we
 - The console shows an application secret only after `registerApp` or `rotateAppSecret`.
 - `updatePolicy` sends only the changed fields among description, priority and labels. The policy's rules are read only.
 - `/iam/groups/[id]` shows members that the server did not return as unavailable, not as an empty list. `/iam/permissions` marks a list that failed to load.
+- `/iam/users` reads every page of `listUsers` (`readAllUsers` in `web/src/app/(dashboard)/iam/roles/role-users.ts`, same limits as the role pages). When the read stops early it keeps the users already read, says the list is not complete with the reason, and shows the total as **At least** that number.
+- Bulk delete on `/iam/users` checks each `deleteUser` result. It reports how many deletes failed with the server's reasons, and reads the list again after every bulk delete.
 - A 501, or a 503 with the reason `SERVICE_NOT_CONFIGURED`, disables only the control that received it, with the server's message. This covers group members, group edit, application rename, permission check and policy validation. See `web/src/lib/backend-unavailable.ts`.
 
 ## Error semantics
@@ -57,7 +59,7 @@ The SDK reports an HTTP refusal as a response with `success: false`; it does not
 
 ## Known limits
 
-- The user status is always shown as active, and **Disable** is always off.
+- The server sends no user status. `/iam/users` shows no status column, status filter or active and pending counts, and **Disable** is always off.
 - `/iam/users/[id]` always shows empty direct permissions and activity.
 - `/iam/roles` and `/iam/roles/[id]` find the users of a role by reading every page of `iam.listUsers` and matching each user's `roles` (role IDs) to the role, in `web/src/app/(dashboard)/iam/roles/role-users.ts`. The SDK names no call for the users of one role, so each page load reads the whole user list. A count is shown only when the list is known to be complete: the pages reach the `total` (or `pagination.totalItems`) the server sends, or, without a total, a page comes back empty. The pages ask for 100 users at a time and read at most 100 pages; a longer list counts as not read. While the users load, the pages show `…`; when the session may not list users (`GET /api/v1/iam/tenants/{tenant}/users` is off) or a page is refused, they show **Unknown** with the reason, never 0, and the role stays usable. The list's **Users with a role** tile counts a user with several roles once. The SDK lists no permission catalogue, so the edit form on `/iam/roles/[id]` takes the permissions as comma-separated text, as `/iam/roles/new` does: entries are trimmed, empty and repeated ones are dropped, and Save sends the full list the field shows (an emptied field sends an empty list).
 - The lists on `/iam/groups` and `/iam/permissions` show 0 members when the server returned none.
