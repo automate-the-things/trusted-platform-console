@@ -284,7 +284,7 @@ test.describe('Devices Management', () => {
       await page.goto('/devices');
 
       // The device's name button opens its detail page with router.push.
-      await page.getByRole('button', { name: 'SN-NAV-0001' }).click();
+      await page.getByRole('button', { name: 'SN-NAV-0001', exact: true }).click();
 
       await expect(page).toHaveURL(/\/devices\/1\/?$/);
       await expect(page.getByRole('heading', { level: 1, name: 'SN-NAV-0001' })).toBeVisible();
@@ -457,7 +457,7 @@ test.describe('Devices Management', () => {
       await expect(page.getByText(/device registered successfully/i)).toBeVisible();
 
       // Device should appear in list under its serial
-      await expect(page.getByRole('button', { name: 'SN-NEW-12345' })).toBeVisible();
+      await expect(page.getByRole('button', { name: 'SN-NEW-12345', exact: true })).toBeVisible();
 
       // Verify device was added to mock state
       const devices = mockApi.getDevices();
@@ -495,7 +495,7 @@ test.describe('Devices Management', () => {
       page.on('dialog', (dialog) => dialog.accept());
 
       // Click on actions menu using row-based selector
-      await page.getByRole('row').filter({ hasText: 'Delete-Me' }).getByRole('button', { name: /open menu/i }).click();
+      await page.getByRole('row').filter({ hasText: 'Delete-Me' }).getByRole('button', { name: /^Actions for / }).click();
 
       // Click delete
       await page.getByRole('menuitem', { name: /delete/i }).click();
@@ -523,7 +523,7 @@ test.describe('Devices Management', () => {
       page.on('dialog', (dialog) => dialog.dismiss());
 
       // Click on actions menu using row-based selector
-      await page.getByRole('row').filter({ hasText: 'Keep-Me' }).getByRole('button', { name: /open menu/i }).click();
+      await page.getByRole('row').filter({ hasText: 'Keep-Me' }).getByRole('button', { name: /^Actions for / }).click();
 
       // Click delete
       await page.getByRole('menuitem', { name: /delete/i }).click();
@@ -562,7 +562,7 @@ test.describe('Devices Management', () => {
       await page.goto('/devices');
 
       // Click on actions menu using row-based selector
-      await page.getByRole('row').filter({ hasText: 'Toggle-Device' }).getByRole('button', { name: /open menu/i }).click();
+      await page.getByRole('row').filter({ hasText: 'Toggle-Device' }).getByRole('button', { name: /^Actions for / }).click();
 
       // Disable asks for confirmation before it sends POST .../disable.
       const confirmations: string[] = [];
@@ -691,7 +691,7 @@ test.describe('Devices Management', () => {
       page.on('dialog', (dialog) => dialog.accept());
 
       // Click on actions menu using row-based selector
-      await page.getByRole('row').filter({ hasText: 'Error-Delete' }).getByRole('button', { name: /open menu/i }).click();
+      await page.getByRole('row').filter({ hasText: 'Error-Delete' }).getByRole('button', { name: /^Actions for / }).click();
 
       // Click delete
       await page.getByRole('menuitem', { name: /delete/i }).click();
@@ -1091,7 +1091,7 @@ test.describe('Device Profiles', () => {
       page.on('dialog', (dialog) => dialog.accept());
 
       // Click on actions menu
-      await page.getByRole('row').filter({ hasText: 'Delete-Me-Profile' }).getByRole('button', { name: /open menu/i }).click();
+      await page.getByRole('row').filter({ hasText: 'Delete-Me-Profile' }).getByRole('button', { name: /^Actions for / }).click();
 
       // Click delete
       await page.getByRole('menuitem', { name: /delete/i }).click();
@@ -1119,7 +1119,7 @@ test.describe('Device Profiles', () => {
       await expect(page.getByText('Original-Profile')).toBeVisible();
 
       // Click on actions menu
-      await page.getByRole('row').filter({ hasText: 'Original-Profile' }).getByRole('button', { name: /open menu/i }).click();
+      await page.getByRole('row').filter({ hasText: 'Original-Profile' }).getByRole('button', { name: /^Actions for / }).click();
 
       // Click duplicate
       await page.getByRole('menuitem', { name: /duplicate/i }).click();
@@ -1180,7 +1180,7 @@ test.describe('Device Profiles', () => {
 
       await page.goto('/devices/profiles');
 
-      await page.getByRole('row').filter({ hasText: 'View-Profile' }).getByRole('button', { name: /open menu/i }).click();
+      await page.getByRole('row').filter({ hasText: 'View-Profile' }).getByRole('button', { name: /^Actions for / }).click();
       await page.getByRole('menuitem', { name: /view details/i }).click();
 
       await expect(page).toHaveURL(/\/devices\/profiles\/1\/$/);
@@ -1195,7 +1195,7 @@ test.describe('Device Profiles', () => {
 
       await page.goto('/devices/profiles');
 
-      await page.getByRole('row').filter({ hasText: 'Edit-Profile' }).getByRole('button', { name: /open menu/i }).click();
+      await page.getByRole('row').filter({ hasText: 'Edit-Profile' }).getByRole('button', { name: /^Actions for / }).click();
       await page.getByRole('menuitem', { name: /edit profile/i }).click();
 
       // Edit Profile opens a dialog on the list page, filled from the profile.
@@ -1216,7 +1216,7 @@ test.describe('Device Profiles', () => {
       page.on('dialog', (dialog) => dialog.dismiss());
 
       // Click on actions menu
-      await page.getByRole('row').filter({ hasText: 'Keep-Profile' }).getByRole('button', { name: /open menu/i }).click();
+      await page.getByRole('row').filter({ hasText: 'Keep-Profile' }).getByRole('button', { name: /^Actions for / }).click();
 
       // Click delete
       await page.getByRole('menuitem', { name: /delete/i }).click();
@@ -1383,7 +1383,7 @@ test.describe('Device Profiles', () => {
       page.on('dialog', (dialog) => dialog.accept());
 
       // Click on actions menu
-      await page.getByRole('row').filter({ hasText: 'Error-Delete-Profile' }).getByRole('button', { name: /open menu/i }).click();
+      await page.getByRole('row').filter({ hasText: 'Error-Delete-Profile' }).getByRole('button', { name: /^Actions for / }).click();
 
       // Click delete
       await page.getByRole('menuitem', { name: /delete/i }).click();
@@ -2501,7 +2501,7 @@ test.describe('Device IDevID', () => {
       await expect(page.getByRole('cell', { name: 'Actions-Test-Device', exact: true })).toBeVisible();
 
       // Click the actions button
-      await page.getByRole('button', { name: /open menu/i }).click();
+      await page.getByRole('button', { name: /^Actions for / }).click();
 
       // Actions menu should be visible
       await expect(page.getByRole('menuitem', { name: /view details/i })).toBeVisible();
@@ -2520,7 +2520,7 @@ test.describe('Device IDevID', () => {
       await expect(page.getByRole('cell', { name: 'Nav-Test-Device' })).toBeVisible();
 
       // Open actions menu and click view details
-      await page.getByRole('button', { name: /open menu/i }).click();
+      await page.getByRole('button', { name: /^Actions for / }).click();
       await page.getByRole('menuitem', { name: /view details/i }).click();
 
       // Should navigate to certificate details page
@@ -2539,7 +2539,7 @@ test.describe('Device IDevID', () => {
       await expect(page.getByRole('cell', { name: 'Download-Test-Device' })).toBeVisible();
 
       // Open actions menu and click download
-      await page.getByRole('button', { name: /open menu/i }).click();
+      await page.getByRole('button', { name: /^Actions for / }).click();
       await page.getByRole('menuitem', { name: /download certificate/i }).click();
 
       // Should show success toast (download triggered)
@@ -2558,7 +2558,7 @@ test.describe('Device IDevID', () => {
       await expect(page.getByRole('cell', { name: 'Renew-Test-Device' })).toBeVisible();
 
       // Open actions menu and click renew
-      await page.getByRole('button', { name: /open menu/i }).click();
+      await page.getByRole('button', { name: /^Actions for / }).click();
       await page.getByRole('menuitem', { name: /renew certificate/i }).click();
 
       // Should show success toast
@@ -2583,7 +2583,7 @@ test.describe('Device IDevID', () => {
       });
 
       // Open actions menu and click revoke
-      await page.getByRole('button', { name: /open menu/i }).click();
+      await page.getByRole('button', { name: /^Actions for / }).click();
       await page.getByRole('menuitem', { name: /revoke certificate/i }).click();
 
       // Should show success toast
@@ -2607,7 +2607,7 @@ test.describe('Device IDevID', () => {
       });
 
       // Open actions menu and click revoke
-      await page.getByRole('button', { name: /open menu/i }).click();
+      await page.getByRole('button', { name: /^Actions for / }).click();
       await page.getByRole('menuitem', { name: /revoke certificate/i }).click();
 
       // Certificate should still be shown (not revoked)
@@ -2628,7 +2628,7 @@ test.describe('Device IDevID', () => {
       await expect(page.getByRole('cell', { name: 'Revoked-Cert-Device' })).toBeVisible();
 
       // Open actions menu
-      await page.getByRole('button', { name: /open menu/i }).click();
+      await page.getByRole('button', { name: /^Actions for / }).click();
 
       // View Details and Download should be visible
       await expect(page.getByRole('menuitem', { name: /view details/i })).toBeVisible();
@@ -2686,7 +2686,7 @@ test.describe('Device IDevID', () => {
       await expect(page.getByRole('cell', { name: 'Renew-Error-Device' })).toBeVisible();
 
       // Open actions menu and click renew
-      await page.getByRole('button', { name: /open menu/i }).click();
+      await page.getByRole('button', { name: /^Actions for / }).click();
       await page.getByRole('menuitem', { name: /renew certificate/i }).click();
 
       // Should show error toast - either the API error message or the fallback
@@ -2713,7 +2713,7 @@ test.describe('Device IDevID', () => {
       });
 
       // Open actions menu and click revoke
-      await page.getByRole('button', { name: /open menu/i }).click();
+      await page.getByRole('button', { name: /^Actions for / }).click();
       await page.getByRole('menuitem', { name: /revoke certificate/i }).click();
 
       // Should show error toast - either the API error message or the fallback
@@ -2735,7 +2735,7 @@ test.describe('Device IDevID', () => {
       await expect(page.getByRole('cell', { name: 'Download-Error-Device' })).toBeVisible();
 
       // Open actions menu and click download
-      await page.getByRole('button', { name: /open menu/i }).click();
+      await page.getByRole('button', { name: /^Actions for / }).click();
       await page.getByRole('menuitem', { name: /download certificate/i }).click();
 
       // Should show error toast - either the API error message or the fallback
