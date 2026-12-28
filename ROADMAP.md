@@ -27,7 +27,7 @@ No feature is shipped.
 - **tpm** — clear errors and intact text on the lockout, seal and NV RAM pages — [#13](../../issues/13) — open
 - **devices** — error-state and form fixes — [#14](../../issues/14) — open
 - **devices** — the IDevID list and detail pages show the server's data — [#24](../../issues/24), [#25](../../issues/25) — blocked: [#1](../../issues/1)
-- **iam** — edit a group's name and description; error-state and form fixes — [#11](../../issues/11), [#14](../../issues/14) — open
+- **iam** — the group pages are removed; error-state and form fixes — [#14](../../issues/14) — open
 - **iam**, **networking**, **storage** — bulk actions act only on the ticked rows — [#28](../../issues/28) — blocked: [#1](../../issues/1)
 - **compute** — error-state and form fixes — [#14](../../issues/14) — open
 
