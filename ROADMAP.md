@@ -38,6 +38,7 @@ No feature is shipped.
 - **tenants** — lifecycle page for the tenant owner — [#10](../../issues/10) — blocked: needs an accepted plan
 - **tenants** — the members page shows custom roles — [#27](../../issues/27) — blocked: [#1](../../issues/1)
 - **networking** — SDN bridge detail with port state — [#12](../../issues/12), wiring [#15](../../issues/15) — open
+- **networking** — load balancer, NAT64 and datapath cards on the gateway page — [#69](../../issues/69) — blocked: [#1](../../issues/1)
 - **kms** — the key pages release with the web unit — [#1](../../issues/1) — open
 - **platform-operations** — the dashboard and platform pages release with the web unit — [#1](../../issues/1) — open
 - **storage** — the storage pages release with the web unit — [#1](../../issues/1) — open
