@@ -26,6 +26,7 @@ No feature is shipped.
 - **attestation** — the verify page shows only stored verdicts; PCR baseline labels are guarded — [#7](../../issues/7) — blocked: needs an accepted plan
 - **tpm** — clear errors and intact text on the lockout, seal and NV RAM pages — [#13](../../issues/13) — open
 - **devices** — error-state and form fixes — [#14](../../issues/14) — open
+- **devices** — the certificate chain of a device's identity and the server's verdict on it — [#75](../../issues/75), [docs/plans/75.md](docs/plans/75.md) — blocked: [#24](../../issues/24), go-trusted-platform `idevid-chain`
 - **devices** — the IDevID list and detail pages show the server's data — [#24](../../issues/24), [#25](../../issues/25) — blocked: [#1](../../issues/1)
 - **iam** — edit a group's name and description; error-state and form fixes — [#11](../../issues/11), [#14](../../issues/14) — open
 - **iam**, **networking**, **storage** — bulk actions act only on the ticked rows — [#28](../../issues/28) — blocked: [#1](../../issues/1)
